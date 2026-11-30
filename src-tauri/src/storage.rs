@@ -1967,7 +1967,9 @@ mod live_tests {
         assert_eq!(storage.ensure_expiry_rules().await.unwrap().0, RulesStatus::Active);
         let rules = crate::expiry::parse_rules(&lifecycle_xml(&storage).await.unwrap());
         let ids: Vec<&str> = rules.iter().filter_map(|rule| rule.id.as_deref()).collect();
-        assert_eq!(ids, ["user-logs", "aktar-expire-1d", "aktar-expire-7d", "aktar-expire-14d", "aktar-expire-30d"]);
+        let mut expected = vec!["user-logs".to_string()];
+        expected.extend(crate::expiry::DURATIONS.iter().map(|days| format!("aktar-expire-{days}d")));
+        assert_eq!(ids, expected);
         assert_eq!(crate::expiry::merged_rules(&rules), None);
 
         // Removing keeps the user's rule; removing again changes nothing.
@@ -1982,7 +1984,7 @@ mod live_tests {
         assert_eq!(lifecycle_xml(&storage).await, None);
         storage.remove_expiry_rules().await.unwrap();
         assert_eq!(storage.ensure_expiry_rules().await.unwrap().0, RulesStatus::Active);
-        assert_eq!(crate::expiry::parse_rules(&lifecycle_xml(&storage).await.unwrap()).len(), 4);
+        assert_eq!(crate::expiry::parse_rules(&lifecycle_xml(&storage).await.unwrap()).len(), crate::expiry::DURATIONS.len());
 
         // With only Aktar's rules left, the configuration goes entirely.
         storage.remove_expiry_rules().await.unwrap();
