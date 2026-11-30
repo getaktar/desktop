@@ -83,7 +83,7 @@ hmac = "0.13"
 # does. Already built for `url` (idna).
 icu_normalizer = "2"
 base64 = "0.23"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 mime_guess = "2"
 sys-locale = "0.3"
 rand = "0.10"
