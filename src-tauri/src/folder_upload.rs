@@ -228,7 +228,7 @@ mod tests {
         let zipped = zip(&folder, ImageMetadataPolicy::RemoveLocation).unwrap();
         assert_eq!(zipped.file_name().unwrap(), "Project.zip");
         let mut archive = zip::ZipArchive::new(std::fs::File::open(&zipped).unwrap()).unwrap();
-        let mut names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        let mut names: Vec<String> = archive.file_names().filter_map(Result::ok).map(|name| name.into_owned()).collect();
         names.sort();
         assert_eq!(names, ["Project/css/photo.jpg", "Project/css/site.css", "Project/index.html"]);
         let mut photo = Vec::new();

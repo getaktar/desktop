@@ -237,7 +237,7 @@ pub fn read_picked(path: &Path) -> Result<String, String> {
         return Err(invalid());
     }
     let mut archive = zip::ZipArchive::new(file).map_err(|_| invalid())?;
-    let name = archive.file_names().find(|name| name.eq_ignore_ascii_case(CONFIG_FILE)).map(str::to_string).ok_or_else(invalid)?;
+    let name = archive.file_names().filter_map(Result::ok).find(|name| name.eq_ignore_ascii_case(CONFIG_FILE)).map(|name| name.into_owned()).ok_or_else(invalid)?;
     let entry = archive.by_name(&name).map_err(|_| invalid())?;
     if entry.size() > MAX_CONFIG_BYTES {
         return Err(t!("This file is too large to be ShareX’s settings."));
