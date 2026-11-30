@@ -748,11 +748,24 @@ impl S3Provider {
     /// was. Saves nothing when they're already in place. A key that isn't
     /// allowed to manage rules, or a provider without them, is a status
     /// rather than an error.
-    pub async fn ensure_expiry_rules(&self) -> Result<RulesStatus, StorageError> {
+    /// The status, and with `Active` the durations whose rule is in place.
+    /// A key that can't write rules but can read them still gets the
+    /// durations an older version set up (desktop 0.18.0 had four).
+    pub async fn ensure_expiry_rules(&self) -> Result<(RulesStatus, Option<Vec<u32>>), StorageError> {
         match self.write_expiry_rules().await {
-            Ok(()) => Ok(RulesStatus::Active),
-            Err(error @ StorageError::LifecycleNotAllowed) => Ok(RulesStatus::Denied { message: error.to_string() }),
-            Err(error @ StorageError::LifecycleUnsupported) => Ok(RulesStatus::Unsupported { message: error.to_string() }),
+            Ok(()) => Ok((RulesStatus::Active, Some(crate::expiry::DURATIONS.to_vec()))),
+            Err(error @ StorageError::LifecycleNotAllowed) => {
+                let in_place = match self.lifecycle_rules().await {
+                    Ok(rules) => crate::expiry::durations_in_place(&rules.unwrap_or_default()),
+                    Err(_) => Vec::new(),
+                };
+                if in_place.is_empty() {
+                    Ok((RulesStatus::Denied { message: error.to_string() }, None))
+                } else {
+                    Ok((RulesStatus::Active, Some(in_place)))
+                }
+            }
+            Err(error @ StorageError::LifecycleUnsupported) => Ok((RulesStatus::Unsupported { message: error.to_string() }, None)),
             Err(error) => Err(error),
         }
     }
@@ -1432,6 +1445,7 @@ mod tests {
             short_links: None,
             share_page: None,
             encryption: None,
+            copied_link: None,
             request_cors_origin: None,
             ssh_host_key: None,
         }
@@ -1565,6 +1579,7 @@ mod live_tests {
             short_links: None,
             share_page: None,
             encryption: None,
+            copied_link: None,
             request_cors_origin: None,
             ssh_host_key: None,
         };
@@ -1944,8 +1959,8 @@ mod live_tests {
         let configuration = format!(r#"<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule>{own}</Rule></LifecycleConfiguration>"#);
         storage.put_lifecycle(Some(configuration)).await.unwrap();
 
-        assert_eq!(storage.ensure_expiry_rules().await.unwrap(), RulesStatus::Active);
-        assert_eq!(storage.ensure_expiry_rules().await.unwrap(), RulesStatus::Active);
+        assert_eq!(storage.ensure_expiry_rules().await.unwrap().0, RulesStatus::Active);
+        assert_eq!(storage.ensure_expiry_rules().await.unwrap().0, RulesStatus::Active);
         let rules = crate::expiry::parse_rules(&lifecycle_xml(&storage).await.unwrap());
         let ids: Vec<&str> = rules.iter().filter_map(|rule| rule.id.as_deref()).collect();
         assert_eq!(ids, ["user-logs", "aktar-expire-1d", "aktar-expire-7d", "aktar-expire-14d", "aktar-expire-30d"]);
@@ -1962,7 +1977,7 @@ mod live_tests {
         assert!(response.is_success());
         assert_eq!(lifecycle_xml(&storage).await, None);
         storage.remove_expiry_rules().await.unwrap();
-        assert_eq!(storage.ensure_expiry_rules().await.unwrap(), RulesStatus::Active);
+        assert_eq!(storage.ensure_expiry_rules().await.unwrap().0, RulesStatus::Active);
         assert_eq!(crate::expiry::parse_rules(&lifecycle_xml(&storage).await.unwrap()).len(), 4);
 
         // With only Aktar's rules left, the configuration goes entirely.
@@ -1977,7 +1992,7 @@ mod live_tests {
         assert!((written - crate::util::now_millis()).abs() < 10 * 60_000);
         assert!(storage.object_info("tmp/7d/existing").await.unwrap().is_none());
         // ...and not once the rules are in place.
-        assert_eq!(storage.ensure_expiry_rules().await.unwrap(), RulesStatus::Active);
+        assert_eq!(storage.ensure_expiry_rules().await.unwrap().0, RulesStatus::Active);
         assert!(storage.expiry_prefixes_in_use().await.unwrap().is_empty());
         storage.delete("tmp/7d/existing/").await.unwrap();
         storage.remove_expiry_rules().await.unwrap();

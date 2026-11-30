@@ -21,8 +21,13 @@ use crate::destinations::DestinationConfig;
 use crate::storage::StorageError;
 
 /// The only durations offered, in days. There are no arbitrary values:
-/// each one needs its own lifecycle rule.
-pub const DURATIONS: [u32; 4] = [1, 7, 14, 30];
+/// each one needs its own lifecycle rule, and rules count in whole days.
+pub const DURATIONS: [u32; 9] = [1, 3, 7, 14, 30, 60, 90, 180, 365];
+
+/// The durations of desktop 0.18.0 and earlier (Mac 0.24.0, mobile 1.13.0).
+/// A bucket set up by those has only these rules, and an "active" check
+/// they recorded (without `durations`) stands for these.
+pub const FIRST_DURATIONS: [u32; 4] = [1, 7, 14, 30];
 
 pub const PREFIX_ROOT: &str = "tmp/";
 const RULE_ID_PREFIX: &str = "aktar-expire-";
@@ -131,6 +136,11 @@ pub fn missing_durations(rules: &[XmlRule]) -> Vec<u32> {
     DURATIONS.into_iter().filter(|days| !rules.iter().any(|rule| matches_aktar_rule(rule, *days))).collect()
 }
 
+/// The durations whose rule is in place, shortest first.
+pub fn durations_in_place(rules: &[XmlRule]) -> Vec<u32> {
+    DURATIONS.into_iter().filter(|days| rules.iter().any(|rule| matches_aktar_rule(rule, *days))).collect()
+}
+
 fn is_aktar_rule(rule: &XmlRule) -> bool {
     rule.id.as_deref().is_some_and(|id| DURATIONS.iter().any(|days| rule_id(*days) == id))
 }
@@ -159,7 +169,7 @@ fn document(rules: impl IntoIterator<Item = String>) -> String {
 }
 
 /// The configuration to PUT: the bucket's other rules untouched, then
-/// Aktar's four (replacing older versions of them). None when all four are
+/// Aktar's (replacing older versions of them). None when all of them are
 /// already in place, so nothing needs writing.
 pub fn merged_rules(existing: &[XmlRule]) -> Option<String> {
     if rules_in_place(existing) {
@@ -256,6 +266,22 @@ pub struct RulesCheck {
     pub status: RulesStatus,
     /// Unix milliseconds.
     pub checked_at: i64,
+    /// With `Active`: the durations whose rule the bucket has. Missing in a
+    /// check an older version recorded, which means `FIRST_DURATIONS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub durations: Option<Vec<u32>>,
+}
+
+impl RulesCheck {
+    /// The durations "Delete after" can use with this result, shortest
+    /// first; empty unless it's `Active`.
+    pub fn active_durations(&self) -> Vec<u32> {
+        if self.status != RulesStatus::Active {
+            return Vec::new();
+        }
+        let saved = self.durations.clone().unwrap_or_else(|| FIRST_DURATIONS.to_vec());
+        DURATIONS.into_iter().filter(|days| saved.contains(days)).collect()
+    }
 }
 
 pub fn cached(core: &SharedCore, destination_id: &str) -> Option<RulesCheck> {
@@ -267,8 +293,17 @@ pub fn cached(core: &SharedCore, destination_id: &str) -> Option<RulesCheck> {
 /// storage without lifecycle rules, whatever was recorded for it while it
 /// was S3.
 pub fn is_active(core: &SharedCore, destination_id: &str) -> bool {
+    !durations(core, destination_id).is_empty()
+}
+
+/// The durations "Delete after" offers for the destination: those whose
+/// rule its bucket is known to have. Empty when it has none.
+pub fn durations(core: &SharedCore, destination_id: &str) -> Vec<u32> {
     let capable = core.destinations.find(Some(destination_id)).is_none_or(|destination| destination.capabilities().expiry_rules);
-    capable && cached(core, destination_id).is_some_and(|check| check.status == RulesStatus::Active)
+    if !capable {
+        return Vec::new();
+    }
+    cached(core, destination_id).map(|check| check.active_durations()).unwrap_or_default()
 }
 
 /// Records whether a destination's rules are active: a check's result, or
@@ -341,8 +376,8 @@ pub async fn set_up(
     let id = destination.id.clone();
     let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
     let s3 = storage.s3_if(destination.capabilities().expiry_rules).ok_or_else(|| StorageError::Unsupported.to_string())?;
-    let status = s3.ensure_expiry_rules().await.map_err(|error| error.to_string())?;
-    let check = RulesCheck { status, checked_at: crate::util::now_millis() };
+    let (status, durations) = s3.ensure_expiry_rules().await.map_err(|error| error.to_string())?;
+    let check = RulesCheck { status, checked_at: crate::util::now_millis(), durations };
     if record_result {
         record(core, &id, Some(check.clone()));
     }
@@ -468,10 +503,12 @@ mod tests {
         assert_eq!(rule_id(14), "aktar-expire-14d");
         assert_eq!(days_in_key("tmp/7d/2026/09/abc.png"), Some(7));
         assert_eq!(days_in_key("tmp/1d/a"), Some(1));
-        assert_eq!(days_in_key("tmp/3d/a"), None);
+        assert_eq!(days_in_key("tmp/3d/a"), Some(3));
+        assert_eq!(days_in_key("tmp/365d/a"), Some(365));
+        assert_eq!(days_in_key("tmp/2d/a"), None);
         assert_eq!(days_in_key("tmp/14dx/a"), None);
         assert_eq!(days_in_key("2026/tmp/7d/a"), None);
-        assert!(is_valid(1) && is_valid(30) && !is_valid(0) && !is_valid(2));
+        assert!(is_valid(1) && is_valid(30) && is_valid(180) && !is_valid(0) && !is_valid(2) && !is_valid(366));
         assert_eq!(expires_at(1_000, 1), 1_000 + 86_400_000);
     }
 
@@ -507,12 +544,26 @@ mod tests {
     fn reports_missing_rules() {
         let rules = parse_rules(&configuration(&[&aktar_rule_xml(1), &aktar_rule_xml(7), R2_RULE]));
         assert!(!rules_in_place(&rules));
-        assert_eq!(missing_durations(&rules), vec![14, 30]);
+        assert_eq!(missing_durations(&rules), vec![3, 14, 30, 60, 90, 180, 365]);
+        assert_eq!(durations_in_place(&rules), vec![1, 7]);
         let all: Vec<String> = all_aktar_rules();
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
         let rules = parse_rules(&configuration(&all));
         assert!(rules_in_place(&rules));
         assert!(missing_durations(&rules).is_empty());
+    }
+
+    #[test]
+    fn a_check_from_an_older_version_means_the_first_four() {
+        let legacy: RulesCheck = serde_json::from_str(r#"{"status":{"kind":"active"},"checkedAt":1}"#).unwrap();
+        assert_eq!(legacy.active_durations(), FIRST_DURATIONS.to_vec());
+        let now: RulesCheck = serde_json::from_str(r#"{"status":{"kind":"active"},"checkedAt":1,"durations":[365,3,9]}"#).unwrap();
+        assert_eq!(now.active_durations(), vec![3, 365]);
+        let denied = RulesCheck { status: RulesStatus::Denied { message: "x".into() }, checked_at: 1, durations: Some(vec![1]) };
+        assert!(denied.active_durations().is_empty());
+        // An older version reading a new check ignores the new field.
+        let written = serde_json::to_value(&now).unwrap();
+        assert_eq!(written["status"]["kind"], "active");
     }
 
     fn all_aktar_rules() -> Vec<String> {
@@ -582,7 +633,7 @@ mod tests {
         // Applying the merge's own result changes nothing further.
         let merged = merged_rules(&parse_rules(&configuration(&[R2_RULE]))).unwrap();
         assert_eq!(merged_rules(&parse_rules(&merged)), None);
-        assert_eq!(merged_rules(&[]).map(|xml| parse_rules(&xml).len()), Some(4));
+        assert_eq!(merged_rules(&[]).map(|xml| parse_rules(&xml).len()), Some(DURATIONS.len()));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { kindOfPreset, type DestinationConfig, type OutputMode, type ProviderPreset, type UploadRecord } from "./api";
+import { expiryDurations, kindOfPreset, type DestinationConfig, type OutputMode, type ProviderPreset, type UploadRecord } from "./api";
 import type { Translate } from "./i18n";
 
 /** Splits like NSString.pathExtension: ".env" has no extension. */
@@ -218,10 +218,18 @@ export function expiryRulesExplanation(t: Translate) {
   // other names would leave "Delete after" off.
   return [
     t(
-      "“Delete after” stays off until the bucket has Aktar's lifecycle rules. This key can't add them: use a key with admin access to the bucket, or add these rules in your provider's dashboard and check again: tmp/1d/ after 1 day, tmp/7d/ after 7 days, tmp/14d/ after 14 days, tmp/30d/ after 30 days.",
+      "“Delete after” offers only the durations whose lifecycle rule the bucket has. This key can't add them: use a key with admin access to the bucket, or add the rules in your provider's dashboard and check again. Each rule deletes everything under tmp/{N}d/ after N days, for N = {0}.",
+      expiryDurations.join(", "),
     ),
-    t("Name the rules aktar-expire-1d, aktar-expire-7d, aktar-expire-14d, and aktar-expire-30d, or Aktar won't recognize them."),
+    t("Name each rule aktar-expire-{N}d (aktar-expire-1d, aktar-expire-3d and so on), or Aktar won't recognize it."),
   ].join(" ");
+}
+
+/** "3, 60 and 90 days" in the app's language. */
+export function durationsLabel(days: readonly number[], language: string, t: Translate) {
+  if (days.length === 1) return durationLabel(days[0], t);
+  const list = new Intl.ListFormat(language, { type: "conjunction" }).format(days.map(String));
+  return t("{0} days", list);
 }
 
 /** The badge on an expiring upload: "Deletes in 5 days", rounded to the

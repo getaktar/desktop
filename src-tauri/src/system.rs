@@ -108,6 +108,11 @@ mod imp {
         // The high bit is set while the key is held.
         unsafe { GetAsyncKeyState(i32::from(VK_MENU)) as u16 & 0x8000 != 0 }
     }
+
+    pub fn shift_key_down() -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+        unsafe { GetAsyncKeyState(i32::from(VK_SHIFT)) as u16 & 0x8000 != 0 }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -139,6 +144,10 @@ mod imp {
     }
 
     pub fn alt_key_down() -> bool {
+        false
+    }
+
+    pub fn shift_key_down() -> bool {
         false
     }
 }

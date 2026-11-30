@@ -335,24 +335,48 @@ async fn system_screenshot_file(_core: &SharedCore) -> Option<PathBuf> {
     None
 }
 
-#[cfg(target_os = "linux")]
 async fn system_capture(core: &SharedCore, target: Option<isize>) {
     let snapshot = take_snapshot().await;
-    tokio::time::sleep(PANEL_SETTLE).await;
-    let Some(path) = system_screenshot_file(core).await else { return };
-    let input = tauri::async_runtime::spawn_blocking(move || crate::clipboard::read_screenshot_file(&path)).await.ok().flatten();
-    let Some(input) = input else {
-        crate::uploads::show_notification(core, &crate::t!("Capture couldn’t start"), &crate::t!("The screenshot couldn’t be read."));
-        return;
-    };
-    enqueue_capture(core, input, target, snapshot);
+    if let Some(input) = system_screenshot(core).await {
+        enqueue_capture(core, input, target, snapshot);
+    }
 }
 
-#[cfg(not(target_os = "linux"))]
-async fn system_capture(core: &SharedCore, target: Option<isize>) {
+/// Read QR Code (`qr_reader`): the system tool's screenshot, and the
+/// clipboard from before it (the snipping bar puts the snip there), or
+/// None when it was cancelled. Only one capture runs at a time.
+pub async fn screenshot_for_reading(core: &SharedCore) -> Option<(UploadInput, win32::Snapshot)> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        AGAIN.store(true, Ordering::SeqCst);
+        return None;
+    }
+    AGAIN.store(false, Ordering::SeqCst);
+    crate::panel::hide(&core.app);
     let snapshot = take_snapshot().await;
+    let input = system_screenshot(core).await;
+    RUNNING.store(false, Ordering::SeqCst);
+    input.map(|input| (input, snapshot))
+}
+
+/// The desktop's screenshot dialog's file, as an upload; None when it was
+/// cancelled or failed (the user is told).
+#[cfg(target_os = "linux")]
+async fn system_screenshot(core: &SharedCore) -> Option<UploadInput> {
+    tokio::time::sleep(PANEL_SETTLE).await;
+    let path = system_screenshot_file(core).await?;
+    let input = tauri::async_runtime::spawn_blocking(move || crate::clipboard::read_screenshot_file(&path)).await.ok().flatten();
+    if input.is_none() {
+        crate::uploads::show_notification(core, &crate::t!("Capture couldn’t start"), &crate::t!("The screenshot couldn’t be read."));
+    }
+    input
+}
+
+/// The snipping bar's snip, read off the clipboard, as an upload; None
+/// when it was closed without one or couldn't open (the user is told).
+#[cfg(not(target_os = "linux"))]
+async fn system_screenshot(core: &SharedCore) -> Option<UploadInput> {
     let mut sequence = win32::clipboard_sequence();
-    let Some(mut before) = open_snipping_bar(core).await else { return };
+    let mut before = open_snipping_bar(core).await?;
     let mut started = Instant::now();
     // The snipping bar takes the foreground while it's up, and hands it back
     // to the window that had it once it closes, with a snip or without.
@@ -361,7 +385,7 @@ async fn system_capture(core: &SharedCore, target: Option<isize>) {
     while started.elapsed() < MAX_WAIT {
         tokio::time::sleep(POLL).await;
         if AGAIN.swap(false, Ordering::SeqCst) {
-            let Some(front) = open_snipping_bar(core).await else { return };
+            let front = open_snipping_bar(core).await?;
             (before, started, bar_seen, back_since) = (front, Instant::now(), false, None);
             continue;
         }
@@ -370,8 +394,7 @@ async fn system_capture(core: &SharedCore, target: Option<isize>) {
             sequence = current;
             log::debug!("Clipboard changed during a capture (by {:?})", win32::clipboard_owner_process());
             if let Some(input) = tauri::async_runtime::spawn_blocking(crate::clipboard::read_capture).await.ok().flatten() {
-                enqueue_capture(core, input, target, snapshot);
-                return;
+                return Some(input);
             }
         }
         let front = win32::foreground_handle();
@@ -382,10 +405,11 @@ async fn system_capture(core: &SharedCore, target: Option<isize>) {
             // Closed without a snip (Esc, or a click away).
             let since = *back_since.get_or_insert_with(Instant::now);
             if since.elapsed() > BAR_GRACE {
-                return;
+                return None;
             }
         }
     }
+    None
 }
 
 /// Presses Windows+Shift+S once the shortcut's own keys are up (they would

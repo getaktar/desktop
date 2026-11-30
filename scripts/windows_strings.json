@@ -2126,24 +2126,6 @@
     "uk": "Назвіть вивантаження",
     "pl": "Nazwij przesyłany plik"
   },
-  "Name the rules aktar-expire-1d, aktar-expire-7d, aktar-expire-14d, and aktar-expire-30d, or Aktar won't recognize them.": {
-    "tr": "Kuralları aktar-expire-1d, aktar-expire-7d, aktar-expire-14d ve aktar-expire-30d olarak adlandırın; aksi halde Aktar onları tanımaz.",
-    "de": "Benenne die Regeln aktar-expire-1d, aktar-expire-7d, aktar-expire-14d und aktar-expire-30d, sonst erkennt Aktar sie nicht.",
-    "fr": "Nommez les règles aktar-expire-1d, aktar-expire-7d, aktar-expire-14d et aktar-expire-30d, sinon Aktar ne les reconnaîtra pas.",
-    "es": "Nombra las reglas aktar-expire-1d, aktar-expire-7d, aktar-expire-14d y aktar-expire-30d, o Aktar no las reconocerá.",
-    "pt-BR": "Nomeie as regras aktar-expire-1d, aktar-expire-7d, aktar-expire-14d e aktar-expire-30d, ou o Aktar não as reconhecerá.",
-    "ja": "ルール名は aktar-expire-1d、aktar-expire-7d、aktar-expire-14d、aktar-expire-30d にしてください。それ以外の名前では Aktar が認識しません。",
-    "zh-Hans": "请将规则命名为 aktar-expire-1d、aktar-expire-7d、aktar-expire-14d 和 aktar-expire-30d，否则 Aktar 无法识别。",
-    "it": "Chiama le regole aktar-expire-1d, aktar-expire-7d, aktar-expire-14d e aktar-expire-30d, altrimenti Aktar non le riconoscerà.",
-    "ko": "규칙 이름을 aktar-expire-1d, aktar-expire-7d, aktar-expire-14d, aktar-expire-30d로 지정하세요. 그렇지 않으면 Aktar가 인식하지 못합니다.",
-    "vi": "Đặt tên các quy tắc là aktar-expire-1d, aktar-expire-7d, aktar-expire-14d và aktar-expire-30d, nếu không Aktar sẽ không nhận ra chúng.",
-    "zh-Hant": "請將規則命名為 aktar-expire-1d、aktar-expire-7d、aktar-expire-14d 和 aktar-expire-30d，否則 Aktar 無法辨識。",
-    "nl": "Noem de regels aktar-expire-1d, aktar-expire-7d, aktar-expire-14d en aktar-expire-30d, anders herkent Aktar ze niet.",
-    "id": "Beri nama aturan aktar-expire-1d, aktar-expire-7d, aktar-expire-14d, dan aktar-expire-30d, atau Aktar tidak akan mengenalinya.",
-    "ru": "Назовите правила aktar-expire-1d, aktar-expire-7d, aktar-expire-14d и aktar-expire-30d, иначе Aktar их не распознает.",
-    "uk": "Назвіть правила aktar-expire-1d, aktar-expire-7d, aktar-expire-14d і aktar-expire-30d, інакше Aktar їх не розпізнає.",
-    "pl": "Nazwij reguły aktar-expire-1d, aktar-expire-7d, aktar-expire-14d i aktar-expire-30d, w przeciwnym razie Aktar ich nie rozpozna."
-  },
   "No credentials found in Credential Manager for this destination.": {
     "tr": "Bu hedef için Kimlik Bilgileri Yöneticisi'nde kimlik bilgisi bulunamadı.",
     "de": "Für dieses Ziel wurden keine Zugangsdaten in der Anmeldeinformationsverwaltung gefunden.",

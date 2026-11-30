@@ -138,6 +138,9 @@ export interface DestinationConfig {
   sharePage?: boolean | null;
   /** Encrypted links; null is off. */
   encryption?: EncryptionMode | null;
+  /** Which link is copied after an upload here; missing is "best" (the
+   * short link, else the page's, else the file's). See copied_link.rs. */
+  copiedLink?: CopiedLink | null;
   /** The page origin file requests' CORS rule was set up for. */
   requestCorsOrigin?: string | null;
   /** SFTP: the server's public key (`ssh-ed25519 AAAA...`), trusted on
@@ -374,7 +377,7 @@ export interface Job {
 }
 
 /** The app's own shortcuts, for `setActionShortcut`. */
-export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo";
+export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode";
 
 export interface UploadRecord {
   id: string;
@@ -548,6 +551,8 @@ export interface Settings {
   capturePasteShortcut: string | null;
   /** "Undo the last upload". */
   undoShortcut: string | null;
+  /** "Read QR code"; missing when it isn't set. */
+  readQrShortcut?: string | null;
   /** "Capture with": the screenshot tool Capture runs. */
   captureTool: CaptureToolId;
   /** The folder a tool Aktar waits for saves to, when it isn't the
@@ -562,6 +567,9 @@ export interface Settings {
   /** Copy the link as soon as Aktar knows where the file goes, before the
    * upload finishes; offline, the upload waits for the network. */
   copyLinkRightAway: boolean;
+  /** What holding Shift while uploading copies; missing is "file", "best"
+   * turns Shift off. */
+  shiftCopiedLink?: CopiedLink | null;
   localApiEnabled: boolean;
   localApiPort: number;
   autoCheckUpdates: boolean;
@@ -583,6 +591,7 @@ export type SettingsPatch = Partial<
     | "closePanelAfterUpload"
     | "reuseDuplicateLinks"
     | "copyLinkRightAway"
+    | "shiftCopiedLink"
     | "autoCheckUpdates"
     | "autoInstallUpdates"
     | "deleteAfterDays"
@@ -616,8 +625,23 @@ export interface CaptureToolStatus {
   uploadCommand: string | null;
 }
 
+/** Which of an upload's links is copied (src-tauri/src/copied_link.rs). */
+export type CopiedLink = "best" | "page" | "file";
+export const copiedLinks: CopiedLink[] = ["best", "page", "file"];
+
+/** The source text of each choice's label, shared with the Mac app. */
+export const copiedLinkLabels: Record<CopiedLink, string> = {
+  best: "Short or Page Link (Default)",
+  page: "Page Link",
+  file: "Direct File Link",
+};
+
 /** The only "Delete after" choices, in days (src-tauri/src/expiry.rs). */
-export const expiryDurations = [1, 7, 14, 30] as const;
+export const expiryDurations = [1, 3, 7, 14, 30, 60, 90, 180, 365] as const;
+
+/** The durations of desktop 0.18.0 and earlier: an "active" check those
+ * recorded (no `durations`) means the bucket has these four rules. */
+export const firstExpiryDurations = [1, 7, 14, 30] as const;
 
 export type ExpiryRulesStatus =
   | { kind: "active" }
@@ -627,6 +651,22 @@ export type ExpiryRulesStatus =
 export interface ExpiryRulesCheck {
   status: ExpiryRulesStatus;
   checkedAt: number;
+  /** With "active": the durations whose rule the bucket has. */
+  durations?: number[];
+}
+
+/** The durations "Delete after" can use with a check, shortest first. */
+export function activeExpiryDurations(check: ExpiryRulesCheck | null | undefined): number[] {
+  if (check?.status.kind !== "active") return [];
+  const saved: readonly number[] = check.durations ?? firstExpiryDurations;
+  return expiryDurations.filter((days) => saved.includes(days));
+}
+
+/** What a "Delete after" picker lists besides Off: the durations offered,
+ * plus `selected` when it isn't one of them, so a saved choice whose rule
+ * the bucket lacks still shows. */
+export function expiryChoices(offered: readonly number[], selected?: number | null): number[] {
+  return expiryDurations.filter((days) => offered.includes(days) || days === selected);
 }
 
 /** What the destination form found out about the lifecycle rules while it
@@ -647,6 +687,12 @@ export type FormRules =
 export function expiryRulesActive(settings: Settings | null, destinationId: string | undefined) {
   if (!settings || !destinationId) return false;
   return settings.expiryRules?.[destinationId]?.status.kind === "active";
+}
+
+/** The durations whose rule the destination's bucket has. */
+export function expiryRuleDurations(settings: Settings | null, destinationId: string | undefined) {
+  if (!settings || !destinationId) return [];
+  return activeExpiryDurations(settings.expiryRules?.[destinationId]);
 }
 
 /** The "Delete after" picked for a destination, whether or not its bucket
@@ -924,11 +970,14 @@ export const api = {
   /** Returns how many files and folders were queued: nothing is queued
    * when there's no destination (Rust then says so itself). With `rename`,
    * each file first waits for its name (`pendingNames`). */
-  uploadFiles: (paths: string[], destinationId?: string, rename = false) =>
-    invoke<number>("upload_files", { paths, destinationId: destinationId ?? null, rename }),
-  uploadClipboard: () => invoke<boolean>("upload_clipboard"),
+  uploadFiles: (paths: string[], destinationId?: string, rename = false, shift = false) =>
+    invoke<number>("upload_files", { paths, destinationId: destinationId ?? null, rename, shift }),
+  /** With `shift`, the link Settings > General picks for Shift is copied. */
+  uploadClipboard: (shift = false) => invoke<boolean>("upload_clipboard", { shift }),
   /** Windows' snipping bar, then the upload of the snip. */
   captureScreen: () => invoke<void>("capture_screen"),
+  /** An area of the screen, then a dialog with what its QR codes say. */
+  readQrCode: () => invoke<void>("read_qr_code"),
   /** Takes back the upload (and the rest of its drop or paste): deleted
    * from the bucket, and the clipboard put back. */
   undoUpload: (id: string) => invoke<void>("undo_upload", { id }),
@@ -948,6 +997,7 @@ export const api = {
   resolvePassword: (id: string, password: string | null) => invoke<void>("resolve_password", { id, password }),
   /** Whether Alt is held right now (drops don't say). */
   altKeyDown: () => invoke<boolean>("alt_key_down"),
+  shiftKeyDown: () => invoke<boolean>("shift_key_down"),
   listJobs: () => invoke<Job[]>("list_jobs"),
   retryJob: (id: string) => invoke<void>("retry_job", { id }),
   cancelJob: (id: string) => invoke<void>("cancel_job", { id }),

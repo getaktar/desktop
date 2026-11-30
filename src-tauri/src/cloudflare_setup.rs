@@ -158,6 +158,7 @@ pub fn destination(name: &str, account: &str, bucket: &str, public_base_url: &st
         short_links: None,
         share_page: None,
         encryption: None,
+        copied_link: None,
         request_cors_origin: None,
         ssh_host_key: None,
     }

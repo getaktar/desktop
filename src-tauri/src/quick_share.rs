@@ -334,9 +334,9 @@ pub async fn copy_early_link(
     early.copied_text = match page {
         true => {
             let shared = uploads::SharedPage { key: linked_key.clone(), public_url: public_url.clone(), link: link.clone(), file_link, fragment: None, encryption: None };
-            uploads::copy_text(core, destination, &link, Some(&shared), short_url.as_deref(), filename)
+            uploads::copy_text(core, destination, &link, Some(&shared), short_url.as_deref(), filename, uploads::copied_link_for(input, destination))
         }
-        false => uploads::format_link(core, destination, &link, short_url.as_deref(), filename),
+        false => uploads::copy_text(core, destination, &link, None, short_url.as_deref(), filename, uploads::copied_link_for(input, destination)),
     };
     let action_id = {
         let mut jobs = core.uploads.jobs.lock().unwrap();

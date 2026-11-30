@@ -784,9 +784,13 @@ fn canonical(path: &std::path::Path) -> Option<PathBuf> {
 /// With no destination set up, nothing is queued and the user is told why.
 /// With `rename`, each file first waits for its name in the panel.
 #[tauri::command]
-pub fn upload_files(core: Core, paths: Vec<String>, destination_id: Option<String>, rename: Option<bool>) -> usize {
+pub fn upload_files(core: Core, paths: Vec<String>, destination_id: Option<String>, rename: Option<bool>, shift: Option<bool>) -> usize {
     let destination = destination_id.and_then(|id| core.destinations.find(Some(&id)));
-    let inputs = inputs_from(&core, paths);
+    let mut inputs = inputs_from(&core, paths);
+    let copied = shift_copied_link(&core, shift);
+    for input in &mut inputs {
+        input.copied_link = copied;
+    }
     let count = inputs.len();
     if count > 0 && rename == Some(true) && core.destinations.default_destination().is_some() {
         uploads::ask_for_names(&core, inputs, destination);
@@ -797,14 +801,29 @@ pub fn upload_files(core: Core, paths: Vec<String>, destination_id: Option<Strin
 }
 
 #[tauri::command]
-pub async fn upload_clipboard(core: Core<'_>) -> Result<bool, String> {
-    Ok(uploads::upload_clipboard(&core, false, None).await)
+pub async fn upload_clipboard(core: Core<'_>, shift: Option<bool>) -> Result<bool, String> {
+    let copied = shift_copied_link(&core, shift);
+    Ok(uploads::upload_clipboard_copying(&core, false, None, copied).await)
+}
+
+/// The link holding Shift copies (Settings > General), when it was held.
+fn shift_copied_link(core: &crate::core::SharedCore, shift: Option<bool>) -> Option<crate::copied_link::CopiedLink> {
+    if shift != Some(true) {
+        return None;
+    }
+    crate::copied_link::shift_choice(core.settings.get().shift_copied_link)
 }
 
 /// The panel's Capture: Windows' snipping bar, then the upload.
 #[tauri::command]
 pub fn capture_screen(core: Core) {
     crate::capture::start(&core, false);
+}
+
+/// The panel's Read QR Code: an area of the screen, then what its codes say.
+#[tauri::command]
+pub fn read_qr_code(core: Core) {
+    crate::qr_reader::start(&core);
 }
 
 /// The panel's Undo next to a recent upload.
@@ -886,6 +905,11 @@ pub fn resolve_password(core: Core, id: String, password: Option<String>) {
 
 /// Whether Alt is held right now: files dropped on the panel with Alt
 /// held are named before they go up. Drops don't carry the keys pressed.
+#[tauri::command]
+pub fn shift_key_down() -> bool {
+    crate::system::shift_key_down()
+}
+
 #[tauri::command]
 pub fn alt_key_down() -> bool {
     crate::system::alt_key_down()

@@ -99,6 +99,7 @@ notify = "9.0.0-rc.5"
 # "Move to Recycle Bin" after a watched folder's upload (IFileOperation on
 # Windows), never a permanent delete.
 trash = "5"
+rqrr = "0.11"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

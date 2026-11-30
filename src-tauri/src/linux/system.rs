@@ -78,6 +78,12 @@ pub fn alt_key_down() -> bool {
     false
 }
 
+/// The same for Shift: on Linux it only counts on the panel's buttons,
+/// whose clicks say which keys were down.
+pub fn shift_key_down() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::locale_tag;

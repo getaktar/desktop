@@ -33,6 +33,11 @@ import {
   api,
   errorMessage,
   kindOfPreset,
+  activeExpiryDurations,
+  copiedLinkLabels,
+  copiedLinks,
+  type CopiedLink,
+  expiryChoices,
   expiryDurations,
   fileKinds,
   folderUploadModes,
@@ -64,6 +69,7 @@ import {
   cleanURLTemplate,
   defaultObjectPathTemplate,
   durationLabel,
+  durationsLabel,
   expiryRulesExplanation,
   formatDateTime,
   ownDomainHost,
@@ -216,6 +222,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   /** Upload Defaults; null follows Settings > Output. */
   const [outputMode, setOutputMode] = useState<OutputMode | null>(null);
   const [temporaryLink, setTemporaryLink] = useState<number | null>(null);
+  const [copiedLink, setCopiedLink] = useState<CopiedLink>("best");
   /** Share Page and Encryption (docs/share-pages.md). */
   const [sharePage, setSharePage] = useState(false);
   const [encryption, setEncryption] = useState<EncryptionMode | null>(null);
@@ -297,6 +304,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     setCleanURLSuggestionDismissed(existing ? isCleanURLSuggestionDismissed(existing.id) : false);
     setOutputMode(existing?.outputMode ?? null);
     setTemporaryLink(existing?.temporaryLink ?? null);
+    setCopiedLink(existing?.copiedLink ?? "best");
     setSharePage(existing?.sharePage ?? false);
     setEncryption(existing?.encryption ?? null);
     setExpiryDays(existing?.expiryDays ?? settings?.deleteAfterDays ?? 0);
@@ -383,6 +391,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     outputMode,
     expiryDays,
     temporaryLink,
+    copiedLink: copiedLink === "best" ? null : copiedLink,
     imageMetadata,
     folderUpload,
     imageProcessing: imageProcessingConfig(),
@@ -1020,6 +1029,18 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                     </Select>
                   </Field>
                 )}
+                <Field
+                  label={t("Link to copy")}
+                  hint={copiedLink === "best" ? undefined : t("No short link is made for uploads here. Hold Shift while uploading to copy another link once (Settings › General).")}
+                >
+                  <Select value={copiedLink} onChange={(_, data) => setCopiedLink(data.value as CopiedLink)}>
+                    {copiedLinks.map((choice) => (
+                      <option key={choice} value={choice}>
+                        {t(copiedLinkLabels[choice])}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
                 {capabilities.expiryRules && (
                   <Field label={t("Delete after")}>
                     <Select
@@ -1028,7 +1049,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                       onChange={(_, data) => setExpiryDays(Number(data.value))}
                     >
                       <option value="0">{t("Off")}</option>
-                      {expiryDurations.map((days) => (
+                      {(rulesCheck?.status.kind === "active" ? expiryChoices(activeExpiryDurations(rulesCheck), expiryDays) : expiryDurations).map((days) => (
                         <option key={days} value={days}>
                           {durationLabel(days, t)}
                         </option>
@@ -1436,7 +1457,7 @@ function imageMetadataLabel(policy: ImageMetadataPolicy, t: Translate) {
 /** Whether the bucket deletes expiring uploads itself, and if the key
  * can't set that up, how to do it by hand. */
 function ExpiryRulesState({ check }: { check: ExpiryRulesCheck | null }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   if (!check) {
     return (
       <Text size={200} className="secondary">
@@ -1445,10 +1466,19 @@ function ExpiryRulesState({ check }: { check: ExpiryRulesCheck | null }) {
     );
   }
   if (check.status.kind === "active") {
+    const active = activeExpiryDurations(check);
+    const missing = expiryDurations.filter((days) => !active.includes(days));
     return (
-      <Text size={200} className="text-success">
-        {t("Lifecycle rules are set up.")}
-      </Text>
+      <div className="expiry-rules-help">
+        <Text size={200} className="text-success">
+          {t("Lifecycle rules are set up.")}
+        </Text>
+        {missing.length > 0 && (
+          <Text size={200} className="secondary">
+            {t("Not set up on this bucket yet: {0}. Check Again adds them.", durationsLabel(missing, language, t))}
+          </Text>
+        )}
+      </div>
     );
   }
   return (

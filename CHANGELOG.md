@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Read QR Code: the QR button in the panel, the tray menu or a shortcut in
+  Settings takes an area of the screen with the system's tool and shows
+  what its QR codes say, read on this PC. A web link offers Open Link and
+  Copy; anything else, or several codes, Copy. Links are never opened on
+  their own, nothing is uploaded, and on Windows the clipboard goes back to
+  what it held unless Copy was picked.
+- Link to copy, per destination: the short or page link as before, always
+  the share page's link, or always the file's own link, without a short
+  link. Holding Shift while dropping (Windows), or on the panel's Paste and
+  Browse, copies another link once; Settings > General picks which.
+- Delete after 3, 60, 90, 180 and 365 days, next to 1, 7, 14 and 30. A
+  bucket set up by an earlier version keeps its four durations working, and
+  Check Again under Auto-Delete adds the rest. A duration the bucket has no
+  rule for is never used; the local API says so instead.
+
 ## [0.18.0] - 2026-11-28
 
 ### Added

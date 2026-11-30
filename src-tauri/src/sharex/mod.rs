@@ -506,6 +506,7 @@ fn new_destination(name: String, preset: ProviderPreset) -> DestinationConfig {
         short_links: None,
         share_page: None,
         encryption: None,
+        copied_link: None,
         request_cors_origin: None,
         ssh_host_key: None,
     }

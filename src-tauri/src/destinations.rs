@@ -263,6 +263,11 @@ pub struct DestinationConfig {
     /// is off. A value this version doesn't know reads as off.
     #[serde(default, deserialize_with = "lenient")]
     pub encryption: Option<EncryptionMode>,
+    /// Which link is copied after an upload here; none is `Best` (the
+    /// short link, else the page's, else the file's). A value this version
+    /// doesn't know reads as none. See `copied_link`.
+    #[serde(default, deserialize_with = "crate::copied_link::lenient", skip_serializing_if = "Option::is_none")]
+    pub copied_link: Option<crate::copied_link::CopiedLink>,
     /// The page origin file requests' CORS rule was set up for on this
     /// bucket. Not transferred to other devices.
     #[serde(default)]

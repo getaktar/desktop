@@ -35,11 +35,20 @@ pub enum AppShortcut {
     CaptureAndPaste,
     /// "Undo the last upload".
     Undo,
+    /// "Read QR code" (`qr_reader`).
+    ReadQrCode,
 }
 
 impl AppShortcut {
-    pub const ALL: [AppShortcut; 6] =
-        [AppShortcut::Upload, AppShortcut::UploadAndPaste, AppShortcut::Rename, AppShortcut::Capture, AppShortcut::CaptureAndPaste, AppShortcut::Undo];
+    pub const ALL: [AppShortcut; 7] = [
+        AppShortcut::Upload,
+        AppShortcut::UploadAndPaste,
+        AppShortcut::Rename,
+        AppShortcut::Capture,
+        AppShortcut::CaptureAndPaste,
+        AppShortcut::Undo,
+        AppShortcut::ReadQrCode,
+    ];
 
     pub fn get(self, settings: &Settings) -> Option<&str> {
         match self {
@@ -49,6 +58,7 @@ impl AppShortcut {
             AppShortcut::Capture => settings.capture_shortcut.as_deref(),
             AppShortcut::CaptureAndPaste => settings.capture_paste_shortcut.as_deref(),
             AppShortcut::Undo => settings.undo_shortcut.as_deref(),
+            AppShortcut::ReadQrCode => settings.read_qr_shortcut.as_deref(),
         }
     }
 
@@ -61,6 +71,7 @@ impl AppShortcut {
             AppShortcut::Capture => t!("Capture and upload"),
             AppShortcut::CaptureAndPaste => t!("Capture, upload and paste the link"),
             AppShortcut::Undo => t!("Undo the last upload"),
+            AppShortcut::ReadQrCode => t!("Read QR code"),
         }
     }
 
@@ -72,6 +83,7 @@ impl AppShortcut {
             AppShortcut::Capture => &mut settings.capture_shortcut,
             AppShortcut::CaptureAndPaste => &mut settings.capture_paste_shortcut,
             AppShortcut::Undo => &mut settings.undo_shortcut,
+            AppShortcut::ReadQrCode => &mut settings.read_qr_shortcut,
         };
         *slot = accelerator;
     }
@@ -121,6 +133,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                         crate::win32::beep();
                     }
                 }
+                Some(AppShortcut::ReadQrCode) => crate::qr_reader::start(&core),
             }
         })
         .build()
@@ -305,8 +318,10 @@ mod tests {
         for (index, kind) in AppShortcut::ALL.into_iter().enumerate() {
             assert_eq!(kind.get(&settings), Some(format!("Ctrl+Shift+Alt+Digit{index}").as_str()));
         }
-        assert_eq!(app_accelerators(&settings).len(), 6);
+        assert_eq!(app_accelerators(&settings).len(), AppShortcut::ALL.len());
         let kind: AppShortcut = serde_json::from_str("\"captureAndPaste\"").unwrap();
         assert_eq!(kind, AppShortcut::CaptureAndPaste);
+        let kind: AppShortcut = serde_json::from_str("\"readQrCode\"").unwrap();
+        assert_eq!(kind, AppShortcut::ReadQrCode);
     }
 }

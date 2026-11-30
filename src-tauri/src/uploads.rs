@@ -14,6 +14,7 @@ use tauri::async_runtime::JoinHandle;
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::watch;
 
+use crate::copied_link::CopiedLink;
 use crate::core::{events, SharedCore, UploadSucceeded};
 use crate::credentials;
 use crate::destinations::{DestinationConfig, FolderUploadMode, ImageFormat, ImageProcessing};
@@ -74,6 +75,9 @@ pub struct UploadInput {
     /// API's `short=1` / `short=0`): true makes one whatever the length,
     /// false makes none. None follows the destination.
     pub short_link: Option<bool>,
+    /// Which link is copied for this upload instead of the destination's
+    /// (Shift held); none follows the destination.
+    pub copied_link: Option<crate::copied_link::CopiedLink>,
     /// A copied link: its file is downloaded into `path`'s folder when the
     /// upload starts, and then it's like any file.
     pub remote: Option<RemoteSource>,
@@ -169,6 +173,7 @@ impl UploadInput {
             keep_existing: false,
             replacing: None,
             short_link: None,
+            copied_link: None,
             remote: None,
             temporary_folder: None,
             waited: false,
@@ -527,7 +532,7 @@ fn enqueue_to(core: &SharedCore, inputs: Vec<UploadInput>, destination: Option<D
         return Vec::new();
     }
     let delete_after_days = destination.expiry_days.unwrap_or(core.settings.get().delete_after_days);
-    let rules_active = crate::expiry::is_active(core, &destination.id);
+    let durations = crate::expiry::durations(core, &destination.id);
     let mut inputs = expanding_folders(core, inputs, &destination);
     // Several files dropped together on a destination with share pages
     // share one gallery and one link (docs/share-pages.md, part 2).
@@ -545,7 +550,12 @@ fn enqueue_to(core: &SharedCore, inputs: Vec<UploadInput>, destination: Option<D
     {
         let mut jobs = core.uploads.jobs.lock().unwrap();
         for (offset, mut input) in inputs.into_iter().enumerate() {
-            input.expiry = settled_expiry(input.expiry, input.object_key.as_deref(), rules_active, delete_after_days);
+            input.expiry = settled_expiry(input.expiry, input.object_key.as_deref(), &durations, delete_after_days);
+            // A page or file link is copied as it is, so no short link is
+            // made for it, unless the upload asks for one (short=1).
+            if input.short_link.is_none() && !copied_link_for(&input, &destination).shortens() {
+                input.short_link = Some(false);
+            }
             let (sender, receiver) = watch::channel(JobState::Waiting);
             let id = crate::util::new_id();
             queued.push(Queued { job_id: id.clone(), receiver });
@@ -660,16 +670,19 @@ fn expanding_folders(core: &SharedCore, inputs: Vec<UploadInput>, destination: &
 /// (the bucket browser, the local API's prefix=) is exactly where the user
 /// put it: it stays, unless that's inside a `tmp/{N}d/` folder the bucket's
 /// rules empty, where it goes after N days like any other file there.
-fn settled_expiry(expiry: Expiry, exact_key: Option<&str>, rules_active: bool, delete_after_days: u32) -> Expiry {
-    if !rules_active {
+///
+/// `durations` are the ones whose rule the bucket has: a duration without
+/// its rule would never be deleted, so it keeps the file instead.
+fn settled_expiry(expiry: Expiry, exact_key: Option<&str>, durations: &[u32], delete_after_days: u32) -> Expiry {
+    if durations.is_empty() {
         return Expiry::Never;
     }
     if let Some(key) = exact_key {
         return crate::expiry::days_in_key(key).map_or(Expiry::Never, Expiry::Days);
     }
     match expiry {
-        Expiry::FromSettings if crate::expiry::is_valid(delete_after_days) => Expiry::Days(delete_after_days),
-        Expiry::Days(days) if crate::expiry::is_valid(days) => Expiry::Days(days),
+        Expiry::FromSettings if durations.contains(&delete_after_days) => Expiry::Days(delete_after_days),
+        Expiry::Days(days) if durations.contains(&days) => Expiry::Days(days),
         _ => Expiry::Never,
     }
 }
@@ -679,9 +692,18 @@ fn settled_expiry(expiry: Expiry, exact_key: Option<&str>, rules_active: bool, d
 /// Reading and PNG-encoding a large screenshot takes a moment, so it's done
 /// off the async runtime's workers.
 pub async fn upload_clipboard(core: &SharedCore, rename: bool, paste: Option<PasteTarget>) -> bool {
-    let inputs = tauri::async_runtime::spawn_blocking(crate::clipboard::read_inputs).await.unwrap_or_default();
+    upload_clipboard_copying(core, rename, paste, None).await
+}
+
+/// `upload_clipboard`, with `copied` overriding which link is copied
+/// (Shift held on the panel's Paste).
+pub async fn upload_clipboard_copying(core: &SharedCore, rename: bool, paste: Option<PasteTarget>, copied: Option<CopiedLink>) -> bool {
+    let mut inputs = tauri::async_runtime::spawn_blocking(crate::clipboard::read_inputs).await.unwrap_or_default();
     if inputs.is_empty() {
         return false;
+    }
+    for input in &mut inputs {
+        input.copied_link = copied;
     }
     if rename {
         ask_for_names(core, inputs, None);
@@ -2199,7 +2221,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         let uploaded = crate::watched::engine::Uploaded {
             object_key: result.object_key.clone(),
             url: result.public_url.clone(),
-            link: copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename),
+            link: copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename, CopiedLink::Best),
             filename: filename.clone(),
             destination_id: destination.id.clone(),
             reused: was_reused,
@@ -2222,7 +2244,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
     // A file from a folder waits for the rest of it: the links are copied
     // together, with one notification, once the last is done.
     let grouped = input.group.as_ref().is_some_and(|group| {
-        let text = copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename);
+        let text = copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename, copied_link_for(input, destination));
         let gallery = (destination.share_page() && destination.encryption.is_none() && !was_reused && !record_id.is_empty()).then(|| GalleryFile {
             destination: destination.clone(),
             record_id: record_id.clone(),
@@ -2248,7 +2270,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         finish_group_if_done(core, group, action_id.as_deref());
     } else {
         let settings = core.settings.get();
-        let text = copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename);
+        let text = copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename, copied_link_for(input, destination));
         match &early {
             // The key changed after the link was copied: the new one takes
             // its place, if the clipboard still holds it.
@@ -2354,14 +2376,36 @@ async fn update_bucket_thumbnails(core: SharedCore, destination: DestinationConf
 /// else to the page; a custom template's {url} is the page and {file} the
 /// file. An encrypted upload's link is never formatted, and its key goes
 /// after the short link (the shortener never sees it).
-pub(crate) fn copy_text(core: &SharedCore, destination: &DestinationConfig, link: &str, page: Option<&SharedPage>, short_url: Option<&str>, filename: &str) -> String {
-    let Some(page) = page else { return format_link(core, destination, link, short_url, filename) };
+///
+/// `copied` picks which of the links that is (`copied_link`); an encrypted
+/// file only opens through its page, so that's always the one.
+pub(crate) fn copy_text(
+    core: &SharedCore,
+    destination: &DestinationConfig,
+    link: &str,
+    page: Option<&SharedPage>,
+    short_url: Option<&str>,
+    filename: &str,
+    copied: CopiedLink,
+) -> String {
+    let Some(page) = page else {
+        let (link, short_url, _) = copied.choose(link, short_url, None);
+        return format_link(core, destination, link, short_url, filename);
+    };
     if page.encryption.is_some() {
-        return format!("{}{}", short_url.unwrap_or(link), page.fragment.as_deref().unwrap_or_default());
+        let link = if copied.shortens() { short_url.unwrap_or(link) } else { link };
+        return format!("{link}{}", page.fragment.as_deref().unwrap_or_default());
     }
     let settings = core.settings.get();
     let mode = destination.output_mode.unwrap_or(settings.output_mode);
-    shared_text(mode, link, short_url, &page.file_link, filename, &settings.custom_template)
+    let (link, short_url, file_link) = copied.choose(link, short_url, Some(&page.file_link));
+    shared_text(mode, link, short_url, file_link.unwrap_or(link), filename, &settings.custom_template)
+}
+
+/// The link an upload copies: its own choice (Shift), else its
+/// destination's.
+pub(crate) fn copied_link_for(input: &UploadInput, destination: &DestinationConfig) -> CopiedLink {
+    input.copied_link.or(destination.copied_link).unwrap_or_default()
 }
 
 fn shared_text(mode: output::OutputMode, page_link: &str, short_url: Option<&str>, file_link: &str, filename: &str, custom_template: &str) -> String {
@@ -2866,22 +2910,28 @@ mod tests {
 
     #[test]
     fn expires_only_on_destinations_with_rules() {
+        const ALL: &[u32] = &crate::expiry::DURATIONS;
+        const NONE: &[u32] = &[];
         // The sticky setting applies once the bucket has the rules.
-        assert_eq!(settled_expiry(Expiry::FromSettings, None, true, 7), Expiry::Days(7));
-        assert_eq!(settled_expiry(Expiry::FromSettings, None, true, 0), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::FromSettings, None, ALL, 7), Expiry::Days(7));
+        assert_eq!(settled_expiry(Expiry::FromSettings, None, ALL, 0), Expiry::Never);
         // Until then, nothing expires, whatever it says.
-        assert_eq!(settled_expiry(Expiry::FromSettings, None, false, 7), Expiry::Never);
-        assert_eq!(settled_expiry(Expiry::Days(30), None, false, 0), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::FromSettings, None, NONE, 7), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::Days(30), None, NONE, 0), Expiry::Never);
         // An explicit duration (the local API) wins over the setting.
-        assert_eq!(settled_expiry(Expiry::Days(1), None, true, 7), Expiry::Days(1));
-        assert_eq!(settled_expiry(Expiry::Never, None, true, 7), Expiry::Never);
-        assert_eq!(settled_expiry(Expiry::Days(3), None, true, 7), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::Days(1), None, ALL, 7), Expiry::Days(1));
+        assert_eq!(settled_expiry(Expiry::Never, None, ALL, 7), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::Days(2), None, ALL, 7), Expiry::Never);
+        // A duration whose rule the bucket lacks (one set up by 0.18.0).
+        assert_eq!(settled_expiry(Expiry::Days(90), None, &crate::expiry::FIRST_DURATIONS, 7), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::FromSettings, None, &crate::expiry::FIRST_DURATIONS, 365), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::Days(90), None, ALL, 7), Expiry::Days(90));
         // Exact keys never expire.
-        assert_eq!(settled_expiry(Expiry::FromSettings, Some("docs/a.pdf"), true, 7), Expiry::Never);
-        assert_eq!(settled_expiry(Expiry::Days(7), Some("docs/a.pdf"), true, 0), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::FromSettings, Some("docs/a.pdf"), ALL, 7), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::Days(7), Some("docs/a.pdf"), ALL, 0), Expiry::Never);
         // ...unless they're inside a folder the rules empty.
-        assert_eq!(settled_expiry(Expiry::FromSettings, Some("tmp/14d/a.pdf"), true, 7), Expiry::Days(14));
-        assert_eq!(settled_expiry(Expiry::Never, Some("tmp/1d/a.pdf"), true, 0), Expiry::Days(1));
-        assert_eq!(settled_expiry(Expiry::FromSettings, Some("tmp/14d/a.pdf"), false, 7), Expiry::Never);
+        assert_eq!(settled_expiry(Expiry::FromSettings, Some("tmp/14d/a.pdf"), ALL, 7), Expiry::Days(14));
+        assert_eq!(settled_expiry(Expiry::Never, Some("tmp/1d/a.pdf"), ALL, 0), Expiry::Days(1));
+        assert_eq!(settled_expiry(Expiry::FromSettings, Some("tmp/14d/a.pdf"), NONE, 7), Expiry::Never);
     }
 }

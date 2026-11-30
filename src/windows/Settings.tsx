@@ -52,7 +52,7 @@ import { ShareXImportDialog } from "../components/ShareXImportDialog";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
-import { api, errorMessage, events, type AppShortcut, type DestinationConfig, type OutputMode, type Settings } from "../lib/api";
+import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings } from "../lib/api";
 import { formatBytes, providerName, storageLocation } from "../lib/format";
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useUpdateStatus } from "../lib/hooks";
 import { useI18n, websiteURL } from "../lib/i18n";
@@ -295,6 +295,19 @@ function GeneralSettings() {
             checked={settings.copyLinkRightAway}
             onChange={(value) => api.updateSettings({ copyLinkRightAway: value })}
           />
+          <CardRow
+            title={t("Holding Shift copies")}
+            subtitle={t("Hold Shift while dropping, pasting or choosing files to copy this link instead of the destination’s Link to copy, without a short link.")}
+          >
+            <Select
+              value={settings.shiftCopiedLink ?? "file"}
+              onChange={(_, data) => api.updateSettings({ shiftCopiedLink: data.value as CopiedLink })}
+            >
+              <option value="file">{t("Direct File Link")}</option>
+              <option value="page">{t("Page Link")}</option>
+              <option value="best">{t("Nothing Different")}</option>
+            </Select>
+          </CardRow>
         </Card>
       </SettingsSection>
       <ThumbnailsSection />
@@ -349,6 +362,12 @@ function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], ca
         "For 10 seconds after an upload: deletes the file and its short link, and puts back what was on the clipboard. The upload’s notification has Undo too.",
       ),
       value: settings.undoShortcut,
+    },
+    {
+      action: "readQrCode" as const,
+      title: t("Read QR code"),
+      subtitle: t("Select an area with a QR code in it. Aktar shows what it says, with Open Link for a web link and Copy. Nothing is uploaded."),
+      value: settings.readQrShortcut ?? null,
     },
   ];
 }

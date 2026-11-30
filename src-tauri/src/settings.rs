@@ -47,6 +47,9 @@ pub struct Settings {
     pub capture_folder: Option<String>,
     /// "Undo the last upload", for 10 seconds after it.
     pub undo_shortcut: Option<String>,
+    /// "Read QR code" (`qr_reader`). None (the default) when it isn't set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_qr_shortcut: Option<String>,
     /// Each destination's own "Upload clipboard to this destination"
     /// shortcut, by destination ID. Kept here rather than with the
     /// destination, so it never goes along to another device.
@@ -58,6 +61,10 @@ pub struct Settings {
     /// Copies the link as soon as Aktar knows where the file goes, before
     /// its bytes are sent; offline, the upload waits for the network.
     pub copy_link_right_away: bool,
+    /// What holding Shift while uploading copies; none is the file's own
+    /// link, `Best` turns Shift off (`copied_link::shift_choice`).
+    #[serde(default, deserialize_with = "crate::copied_link::lenient", skip_serializing_if = "Option::is_none")]
+    pub shift_copied_link: Option<crate::copied_link::CopiedLink>,
     pub local_api_enabled: bool,
     pub local_api_port: u16,
     pub auto_check_updates: bool,
@@ -97,9 +104,11 @@ impl Default for Settings {
             capture_tool: crate::capture_tools::CaptureTool::System,
             capture_folder: None,
             undo_shortcut: None,
+            read_qr_shortcut: None,
             destination_shortcuts: BTreeMap::new(),
             reuse_duplicate_links: true,
             copy_link_right_away: true,
+            shift_copied_link: None,
             local_api_enabled: false,
             local_api_port: DEFAULT_LOCAL_API_PORT,
             auto_check_updates: true,
@@ -124,6 +133,7 @@ pub struct SettingsPatch {
     pub close_panel_after_upload: Option<bool>,
     pub reuse_duplicate_links: Option<bool>,
     pub copy_link_right_away: Option<bool>,
+    pub shift_copied_link: Option<crate::copied_link::CopiedLink>,
     pub auto_check_updates: Option<bool>,
     pub auto_install_updates: Option<bool>,
     pub delete_after_days: Option<u32>,
@@ -185,6 +195,9 @@ impl SettingsStore {
             }
             if let Some(value) = patch.copy_link_right_away {
                 settings.copy_link_right_away = value;
+            }
+            if let Some(value) = patch.shift_copied_link {
+                settings.shift_copied_link = Some(value);
             }
             if let Some(value) = patch.auto_check_updates {
                 settings.auto_check_updates = value;

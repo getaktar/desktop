@@ -329,7 +329,7 @@ async fn upload_body(core: &SharedCore, request: &Request) -> Response {
     let Some(destination) = destination else {
         return Response::error(404, "No destination to upload to. Add one in Aktar's Settings.");
     };
-    let expiry = match expiry_from(request, &destination, crate::expiry::is_active(core, &destination.id)) {
+    let expiry = match expiry_from(request, &destination, &crate::expiry::durations(core, &destination.id)) {
         Ok(expiry) => expiry,
         Err(response) => return response,
     };
@@ -425,7 +425,7 @@ async fn upload_clipboard(core: &SharedCore, request: &Request) -> Response {
         input.remove_if_temporary();
         return Response::error(404, "No destination to upload to. Add one in Aktar's Settings.");
     };
-    let expiry = match expiry_from(request, &destination, crate::expiry::is_active(core, &destination.id)) {
+    let expiry = match expiry_from(request, &destination, &crate::expiry::durations(core, &destination.id)) {
         Ok(expiry) => expiry,
         Err(response) => {
             input.remove_if_temporary();
@@ -532,11 +532,12 @@ async fn wait_for_replace(core: &SharedCore, mut queued: uploads::Queued) -> Res
 
 const EXPIRY_NOT_SET_UP: &str =
     "Auto-delete isn't set up for this destination. Set it up from Aktar's panel (Delete after) or the destination's settings.";
+const EXPIRY_DURATION_MISSING: &str = "This destination's bucket has no auto-delete rule for that duration yet. Open the destination in Aktar's settings and click Check Again under Auto-Delete.";
 
 /// The `expires` query parameter: days until the upload is deleted. Only
 /// accepted for a destination whose lifecycle rules are active, since those
 /// are what deletes the file.
-fn expiry_from(request: &Request, destination: &DestinationConfig, rules_active: bool) -> Result<Expiry, Response> {
+fn expiry_from(request: &Request, destination: &DestinationConfig, durations: &[u32]) -> Result<Expiry, Response> {
     let Some(raw) = request.query.get("expires").map(|value| value.trim()).filter(|value| !value.is_empty()) else {
         return Ok(Expiry::Never);
     };
@@ -545,9 +546,10 @@ fn expiry_from(request: &Request, destination: &DestinationConfig, rules_active:
         Ok(days) if crate::expiry::is_valid(days) && !destination.capabilities().expiry_rules => {
             Err(Response::error(409, "This destination can't delete uploads after a while (its storage has no lifecycle rules)."))
         }
-        Ok(days) if crate::expiry::is_valid(days) && rules_active => Ok(Expiry::Days(days)),
-        Ok(days) if crate::expiry::is_valid(days) => Err(Response::error(409, EXPIRY_NOT_SET_UP)),
-        _ => Err(Response::error(400, "The expires parameter must be 0, 1, 7, 14, or 30 (days).")),
+        Ok(days) if crate::expiry::is_valid(days) && durations.contains(&days) => Ok(Expiry::Days(days)),
+        Ok(days) if crate::expiry::is_valid(days) && durations.is_empty() => Err(Response::error(409, EXPIRY_NOT_SET_UP)),
+        Ok(days) if crate::expiry::is_valid(days) => Err(Response::error(409, EXPIRY_DURATION_MISSING)),
+        _ => Err(Response::error(400, "The expires parameter must be 0, 1, 3, 7, 14, 30, 60, 90, 180, or 365 (days).")),
     }
 }
 
@@ -1092,6 +1094,9 @@ mod tests {
         assert_eq!(thumbnail_response(Some(b"not an image".to_vec()), &request).status, 204);
     }
 
+    const ALL: &[u32] = &crate::expiry::DURATIONS;
+    const NONE: &[u32] = &[];
+
     fn error(result: Result<Expiry, Response>) -> (u16, String) {
         let response = result.expect_err("should be refused");
         let body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
@@ -1100,20 +1105,26 @@ mod tests {
 
     #[test]
     fn reads_expires() {
-        assert_eq!(expiry_from(&request(None), &s3(), false).ok(), Some(Expiry::Never));
-        assert_eq!(expiry_from(&request(Some("")), &s3(), false).ok(), Some(Expiry::Never));
-        assert_eq!(expiry_from(&request(Some("0")), &s3(), false).ok(), Some(Expiry::Never));
-        assert_eq!(expiry_from(&request(Some("7")), &s3(), true).ok(), Some(Expiry::Days(7)));
-        assert_eq!(expiry_from(&request(Some(" 30 ")), &s3(), true).ok(), Some(Expiry::Days(30)));
-        assert_eq!(error(expiry_from(&request(Some("3")), &s3(), true)).0, 400);
-        assert_eq!(error(expiry_from(&request(Some("soon")), &s3(), false)).0, 400);
+        assert_eq!(expiry_from(&request(None), &s3(), NONE).ok(), Some(Expiry::Never));
+        assert_eq!(expiry_from(&request(Some("")), &s3(), NONE).ok(), Some(Expiry::Never));
+        assert_eq!(expiry_from(&request(Some("0")), &s3(), NONE).ok(), Some(Expiry::Never));
+        assert_eq!(expiry_from(&request(Some("7")), &s3(), ALL).ok(), Some(Expiry::Days(7)));
+        assert_eq!(expiry_from(&request(Some(" 30 ")), &s3(), ALL).ok(), Some(Expiry::Days(30)));
+        assert_eq!(expiry_from(&request(Some("365")), &s3(), ALL).ok(), Some(Expiry::Days(365)));
+        assert_eq!(error(expiry_from(&request(Some("2")), &s3(), ALL)).0, 400);
+        assert_eq!(error(expiry_from(&request(Some("soon")), &s3(), NONE)).0, 400);
     }
 
     #[test]
     fn refuses_expires_without_rules() {
-        let (status, message) = error(expiry_from(&request(Some("7")), &s3(), false));
+        let (status, message) = error(expiry_from(&request(Some("7")), &s3(), NONE));
         assert_eq!(status, 409);
         assert_eq!(message, EXPIRY_NOT_SET_UP);
+        // A bucket an older version set up has the first four rules only.
+        let (status, message) = error(expiry_from(&request(Some("90")), &s3(), &crate::expiry::FIRST_DURATIONS));
+        assert_eq!(status, 409);
+        assert_eq!(message, EXPIRY_DURATION_MISSING);
+        assert_eq!(expiry_from(&request(Some("30")), &s3(), &crate::expiry::FIRST_DURATIONS).ok(), Some(Expiry::Days(30)));
     }
 
     fn destination(preset: &str) -> DestinationConfig {
@@ -1131,10 +1142,10 @@ mod tests {
     #[test]
     fn refuses_expires_where_the_storage_cannot() {
         let webdav = destination("webdav");
-        let (status, message) = error(expiry_from(&request(Some("7")), &webdav, true));
+        let (status, message) = error(expiry_from(&request(Some("7")), &webdav, ALL));
         assert_eq!(status, 409);
         assert!(message.contains("lifecycle rules"), "{message}");
-        assert_eq!(expiry_from(&request(Some("0")), &webdav, false).ok(), Some(Expiry::Never));
+        assert_eq!(expiry_from(&request(Some("0")), &webdav, NONE).ok(), Some(Expiry::Never));
     }
 
     #[test]

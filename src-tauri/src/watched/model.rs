@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn falls_back_to_defaults() {
         let list: WatchedFolders =
-            serde_json::from_str(r#"{"folders":[{"id":"A","name":" ","path":"C:\\Users\\me\\Shots","expiryDays":3,"temporaryLink":42,"afterUpload":"tag"}]}"#)
+            serde_json::from_str(r#"{"folders":[{"id":"A","name":" ","path":"C:\\Users\\me\\Shots","expiryDays":2,"temporaryLink":42,"afterUpload":"tag"}]}"#)
                 .unwrap();
         let store = WatchedFolderStore::in_memory(list);
         let folder = &store.update(|_| {}).folders[0];

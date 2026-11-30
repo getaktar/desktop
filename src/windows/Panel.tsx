@@ -27,6 +27,7 @@ import {
   EyeRegular,
   FolderOpenRegular,
   MoreHorizontalRegular,
+  QrCodeRegular,
   ScreenshotRegular,
   SettingsRegular,
   MailInboxArrowDownRegular,
@@ -52,7 +53,9 @@ import {
   effectiveDeleteAfterDays,
   errorMessage,
   events,
+  expiryChoices,
   expiryDurations,
+  expiryRuleDurations,
   expiryRulesActive,
   temporaryLinkDurations,
   type DestinationConfig,
@@ -120,12 +123,11 @@ export default function Panel() {
         setIsTargeted(false);
       } else if (payload.type === "drop") {
         setIsTargeted(false);
-        // Alt held while dropping: name each file first. The drop itself
-        // doesn't say which keys were down, so ask right away.
-        api
-          .altKeyDown()
-          .catch(() => false)
-          .then((rename) => uploadDropped(payload.paths, tRef.current, rename))
+        // Alt held while dropping: name each file first; Shift: copy the
+        // link Settings picks for it. The drop itself doesn't say which
+        // keys were down, so ask right away.
+        Promise.all([api.altKeyDown().catch(() => false), api.shiftKeyDown().catch(() => false)])
+          .then(([rename, shift]) => uploadDropped(payload.paths, tRef.current, rename, shift))
           .then(setNotice)
           .then(refreshNames);
         // Take focus, so the next click elsewhere closes the panel.
@@ -137,18 +139,19 @@ export default function Panel() {
     };
   }, []);
 
-  const uploadClipboard = async () => {
-    const uploaded = await api.uploadClipboard().catch(() => false);
+  const uploadClipboard = async (shift = false) => {
+    const uploaded = await api.uploadClipboard(shift).catch(() => false);
     setNotice(uploaded ? null : t("The clipboard has nothing to upload: no file, image, link or text."));
   };
 
-  /** With `rename` (Alt held on Browse), each file is named first. */
-  const browse = async (rename = false) => {
+  /** With `rename` (Alt held on Browse), each file is named first; with
+   * `shift`, the link Settings picks for Shift is copied. */
+  const browse = async (rename = false, shift = false) => {
     // The file picker takes focus; that mustn't close the panel.
     await api.setPanelShowingDialog(true);
     try {
       const selection = await open({ multiple: true, directory: false });
-      if (Array.isArray(selection) && selection.length > 0) setNotice(await uploadDropped(selection, t, rename));
+      if (Array.isArray(selection) && selection.length > 0) setNotice(await uploadDropped(selection, t, rename, shift));
       refreshNames();
     } finally {
       await api.setPanelShowingDialog(false);
@@ -163,7 +166,7 @@ export default function Panel() {
       if (event.defaultPrevented || document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) return;
       const typing = (event.target as HTMLElement | null)?.closest("input, textarea");
       if (event.key === "Escape") api.hidePanel();
-      else if (event.ctrlKey && event.key.toLowerCase() === "v" && !typing) uploadClipboard();
+      else if (event.ctrlKey && event.key.toLowerCase() === "v" && !typing) uploadClipboard(event.shiftKey);
       else if (event.ctrlKey && event.key === ",") api.openWindow("settings");
       else if (event.ctrlKey && event.key.toLowerCase() === "o") browse();
       else if (event.ctrlKey && event.key.toLowerCase() === "q") api.quitApp();
@@ -289,6 +292,14 @@ export default function Panel() {
               <Button
                 appearance="subtle"
                 size="small"
+                icon={<QrCodeRegular />}
+                aria-label={t("Read QR Code…")}
+                title={t("Read QR Code…")}
+                onClick={() => api.readQrCode()}
+              />
+              <Button
+                appearance="subtle"
+                size="small"
                 icon={<SettingsRegular />}
                 aria-label={t("Settings")}
                 title={t("Settings")}
@@ -306,6 +317,7 @@ export default function Panel() {
                   destination={currentDestination}
                   days={deleteAfterDays}
                   available={rulesActive}
+                  durations={expiryRuleDurations(settings, currentDestination?.id)}
                   isSettingUp={isSettingUpExpiry}
                   onSetUp={setUpExpiry}
                 />
@@ -328,10 +340,10 @@ export default function Panel() {
                 <ArrowUploadRegular fontSize={28} className="secondary" />
                 <Text weight="semibold">{t("Drop files here")}</Text>
                 <div className="dropzone-buttons">
-                  <Button size="small" icon={<ClipboardPasteRegular />} onClick={uploadClipboard}>
+                  <Button size="small" icon={<ClipboardPasteRegular />} onClick={(event) => uploadClipboard(event.shiftKey)}>
                     {t("Paste")}
                   </Button>
-                  <Button size="small" icon={<FolderOpenRegular />} onClick={(event) => browse(event.altKey)}>
+                  <Button size="small" icon={<FolderOpenRegular />} onClick={(event) => browse(event.altKey, event.shiftKey)}>
                     {t("Browse")}
                   </Button>
                   <Button
@@ -581,8 +593,8 @@ function PasswordDialog({ request, onResolved }: { request: PasswordRequest | nu
  * none of them could be: virtual items (an Outlook attachment, an image
  * dragged out of a browser) come with no file path at all. With no
  * destination, Rust itself explains and opens Welcome. */
-async function uploadDropped(paths: string[], t: ReturnType<typeof useI18n>["t"], rename = false): Promise<string | null> {
-  const queued = paths.length === 0 ? 0 : await api.uploadFiles(paths, undefined, rename).catch(() => -1);
+async function uploadDropped(paths: string[], t: ReturnType<typeof useI18n>["t"], rename = false, shift = false): Promise<string | null> {
+  const queued = paths.length === 0 ? 0 : await api.uploadFiles(paths, undefined, rename, shift).catch(() => -1);
   if (queued === 0) return t("This item can’t be uploaded. Save it as a file first, then drop the file.");
   return null;
 }
@@ -654,12 +666,15 @@ function DeleteAfterPicker({
   destination,
   days,
   available,
+  durations,
   isSettingUp,
   onSetUp,
 }: {
   destination: DestinationConfig | undefined;
   days: number;
   available: boolean;
+  /** The durations whose rule the bucket has. */
+  durations: number[];
   isSettingUp: boolean;
   onSetUp: () => void;
 }) {
@@ -692,7 +707,7 @@ function DeleteAfterPicker({
             <MenuItemRadio name="deleteAfter" value="0" disabled={!available}>
               {t("Off")}
             </MenuItemRadio>
-            {expiryDurations.map((duration) => (
+            {(available ? expiryChoices(durations, days) : expiryDurations).map((duration) => (
               <MenuItemRadio key={duration} name="deleteAfter" value={String(duration)} disabled={!available}>
                 {durationLabel(duration, t)}
               </MenuItemRadio>

@@ -68,6 +68,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "open-panel", t!("Upload"), true, None::<&str>)?,
             &MenuItem::with_id(app, "upload-clipboard", t!("Upload Clipboard"), true, None::<&str>)?,
             &MenuItem::with_id(app, "capture", t!("Capture and Upload"), true, None::<&str>)?,
+            &MenuItem::with_id(app, "read-qr", t!("Read QR Code…"), true, None::<&str>)?,
         ],
     )?;
     // While Capture waits for a tool's edited image (Spectacle, ShareX).
@@ -111,6 +112,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
         "open-panel" => panel::show(app),
         "upload-clipboard" => crate::uploads::upload_clipboard_in_background(&crate::core::core(app), false),
         "capture" => crate::capture::start(&crate::core::core(app), false),
+        "read-qr" => crate::qr_reader::start(&crate::core::core(app)),
         "capture-stop-waiting" => crate::capture::stop_waiting(),
         "library" => crate::windows::open(app, AppWindow::Library),
         "settings" => crate::windows::open(app, AppWindow::Settings),

@@ -9,6 +9,7 @@ mod clipboard_text;
 mod cloudflare;
 mod cloudflare_setup;
 mod commands;
+mod copied_link;
 mod core;
 mod credentials;
 mod deeplink;
@@ -33,6 +34,7 @@ mod output;
 mod package;
 mod panel;
 mod qr;
+mod qr_reader;
 mod quick_share;
 mod remote_download;
 mod routing;
@@ -171,6 +173,7 @@ pub fn run() {
             commands::upload_files,
             commands::upload_clipboard,
             commands::capture_screen,
+            commands::read_qr_code,
             commands::undo_upload,
             commands::undoable_uploads,
             commands::set_action_shortcut,
@@ -184,6 +187,7 @@ pub fn run() {
             commands::forget_request,
             commands::resolve_password,
             commands::alt_key_down,
+            commands::shift_key_down,
             commands::qr_code,
             commands::copy_qr_image,
             commands::save_qr_image,

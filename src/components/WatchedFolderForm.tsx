@@ -19,7 +19,8 @@ import {
   api,
   canDo,
   errorMessage,
-  expiryDurations,
+  expiryChoices,
+  expiryRuleDurations,
   expiryRulesActive,
   temporaryLinkDurations,
   type AfterUpload,
@@ -249,7 +250,7 @@ export function WatchedFolderForm({
                       >
                         <option value="">{t("Destination default")}</option>
                         <option value="0">{t("Never")}</option>
-                        {expiryDurations.map((days) => (
+                        {expiryChoices(expiryRuleDurations(settings, destination?.id), current.expiryDays).map((days) => (
                           <option key={days} value={String(days)}>
                             {durationLabel(days, t)}
                           </option>
