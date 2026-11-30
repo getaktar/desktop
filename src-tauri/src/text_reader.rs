@@ -89,10 +89,10 @@ fn windows_ocr(path: &Path) -> windows::core::Result<Option<String>> {
     use windows::Storage::{FileAccessMode, StorageFile};
 
     let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() else { return Ok(None) };
-    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.get()?;
-    let stream = file.OpenAsync(FileAccessMode::Read)?.get()?;
-    let decoder = BitmapDecoder::CreateAsync(&stream)?.get()?;
-    let bitmap = decoder.GetSoftwareBitmapAsync()?.get()?;
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
+    let stream = file.OpenAsync(FileAccessMode::Read)?.join()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let bitmap = decoder.GetSoftwareBitmapAsync()?.join()?;
     // The OCR engine reads 8-bit gray or BGRA; screenshots are BGRA already,
     // but a PNG with another layout is converted first.
     let bitmap = if bitmap.BitmapPixelFormat()? == BitmapPixelFormat::Bgra8 {
@@ -100,7 +100,7 @@ fn windows_ocr(path: &Path) -> windows::core::Result<Option<String>> {
     } else {
         SoftwareBitmap::ConvertWithAlpha(&bitmap, BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied)?
     };
-    let result = engine.RecognizeAsync(&bitmap)?.get()?;
+    let result = engine.RecognizeAsync(&bitmap)?.join()?;
     let mut lines = Vec::new();
     for line in result.Lines()? {
         lines.push(line.Text()?.to_string());
