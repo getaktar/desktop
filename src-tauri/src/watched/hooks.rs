@@ -96,7 +96,7 @@ async fn webhook(core: &SharedCore, url: &str, payload: &serde_json::Value) -> R
     // A redirect is only followed on the same host (and never to plain
     // http:// on the internet), so the upload's details aren't sent on to
     // somewhere else.
-    let client = reqwest::Client::builder()
+    let client = crate::http::client_builder()
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let same_host = attempt.previous().first().is_some_and(|first| first.host_str() == attempt.url().host_str());

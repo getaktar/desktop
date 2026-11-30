@@ -23,6 +23,7 @@ mod explorer_command;
 mod folder_upload;
 mod history;
 mod hotkey;
+mod http;
 mod i18n;
 mod image_metadata;
 mod image_processing;

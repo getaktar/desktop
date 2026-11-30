@@ -1008,7 +1008,7 @@ impl S3Provider {
         let Ok(mut url) = url::Url::parse(&signed) else { return false };
         url.set_query(None);
         let request_headers = crate::file_requests::preflight_request_headers(conditional);
-        let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(20)).build() else { return false };
+        let Ok(client) = crate::http::client_builder().timeout(Duration::from_secs(20)).build() else { return false };
         let response = client
             .request(reqwest::Method::OPTIONS, url)
             .header("Origin", origin)
@@ -1238,7 +1238,7 @@ fn normalized_endpoint(raw: &str) -> String {
 }
 
 async fn probe(url: &str) -> PublicLinkCheck {
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(8)).build() else {
+    let Ok(client) = crate::http::client_builder().timeout(Duration::from_secs(8)).build() else {
         return PublicLinkCheck::NoResponse;
     };
     let status = |method: reqwest::Method| {
@@ -1326,7 +1326,7 @@ fn lifecycle_client() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            crate::http::client_builder()
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(30))
                 .build()
@@ -1606,7 +1606,7 @@ mod live_tests {
     #[ignore]
     async fn share_pages_and_request_slots() {
         let Some(storage) = provider("aktar-test", "secret") else { return };
-        let client = reqwest::Client::new();
+        let client = crate::http::client();
         storage.put_page("pages/a.png.html", "<!doctype html><p>hi</p>".into()).await.unwrap();
         // Read through a presigned GET: moto's bucket isn't public.
         let page_url = storage.temporary_url("pages/a.png.html", 300).await.unwrap();
@@ -1679,7 +1679,7 @@ mod live_tests {
         assert!(!storage.object_exists("live/aktar test ü.txt").await.unwrap());
         let signed = storage.as_s3().unwrap().temporary_url("moved/renamed.txt", 600).await.unwrap();
         assert!(signed.contains("X-Amz-Signature="));
-        let body = reqwest::get(&signed).await.unwrap().text().await.unwrap();
+        let body = crate::http::client().get(&signed).send().await.unwrap().text().await.unwrap();
         assert_eq!(body, "hello from aktar");
 
         // "+" and parentheses survive both the public URL and CopyObject.
@@ -1713,7 +1713,7 @@ mod live_tests {
 
     async fn downloaded_sha256(storage: &S3Provider, key: &str) -> String {
         let url = storage.temporary_url(key, 600).await.unwrap();
-        let bytes = reqwest::get(&url).await.unwrap().bytes().await.unwrap();
+        let bytes = crate::http::client().get(&url).send().await.unwrap().bytes().await.unwrap();
         let path = std::env::temp_dir().join(format!("aktar-download-{}", crate::util::new_id()));
         std::fs::write(&path, &bytes).unwrap();
         let sha256 = crate::util::content_hashes(&path).unwrap().sha256;
