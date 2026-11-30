@@ -8,7 +8,9 @@
 //! upload fails instead of replacing anything. Ported from the Mac app's
 //! ShortCode and ShortKeys (docs/short-links.md there).
 
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 
 use crate::storage::StorageError;
 
@@ -23,7 +25,7 @@ const REJECT_FROM: u8 = 248;
 
 /// A new `{short}` code from the system's secure random generator.
 pub fn short_code() -> String {
-    short_code_from(|bytes| rand::rngs::OsRng.fill_bytes(bytes))
+    short_code_from(|bytes| UnwrapErr(SysRng).fill_bytes(bytes))
 }
 
 /// A code from the random bytes `fill` writes; tests pass their own.

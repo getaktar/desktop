@@ -384,10 +384,10 @@ pub fn encrypted_key(expire_after_days: Option<u32>) -> String {
 
 /// `count` random characters from `[0-9A-Za-z]`, without bias.
 pub fn random_alphanumeric(count: usize) -> String {
-    use rand::Rng;
+    use rand::RngExt;
     const ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let mut rng = rand::rngs::OsRng;
-    (0..count).map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char).collect()
+    let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
+    (0..count).map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char).collect()
 }
 
 /// The page's og:image: the file itself for an image crawlers render (not

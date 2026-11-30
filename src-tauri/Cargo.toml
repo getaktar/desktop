@@ -86,7 +86,7 @@ base64 = "0.23"
 rusqlite = { version = "0.32", features = ["bundled"] }
 mime_guess = "2"
 sys-locale = "0.3"
-rand = "0.8"
+rand = "0.10"
 percent-encoding = "2"
 url = "2"
 # Reads photos' EXIF back after their metadata is removed, as a second

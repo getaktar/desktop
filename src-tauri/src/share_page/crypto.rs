@@ -20,7 +20,9 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use serde::Serialize;
 
 pub const HEADER_LENGTH: usize = 42;
@@ -73,7 +75,7 @@ impl FileKey {
     /// A new random key for "Key in the Link".
     pub fn random() -> Self {
         let mut key = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut key);
+        UnwrapErr(SysRng).fill_bytes(&mut key);
         Self { key, kdf: Kdf::Link }
     }
 
@@ -81,7 +83,7 @@ impl FileKey {
     /// seconds on purpose, so run it off the async runtime's workers.
     pub fn from_password(password: &str) -> Self {
         let mut salt = [0u8; 16];
-        rand::rngs::OsRng.fill_bytes(&mut salt);
+        UnwrapErr(SysRng).fill_bytes(&mut salt);
         Self::with_salt(password, salt, PASSWORD_ITERATIONS)
     }
 
@@ -151,7 +153,7 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
 /// A random nonce prefix, new for every file and every Replace File.
 pub fn new_nonce_prefix() -> [u8; 8] {
     let mut prefix = [0u8; 8];
-    rand::rngs::OsRng.fill_bytes(&mut prefix);
+    UnwrapErr(SysRng).fill_bytes(&mut prefix);
     prefix
 }
 

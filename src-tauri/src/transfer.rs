@@ -28,7 +28,9 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
 use base64::{alphabet, Engine};
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -95,7 +97,7 @@ pub struct TransferPayload {
 /// a random byte picks every character equally often.
 pub fn generate_code() -> String {
     let mut bytes = [0u8; CODE_LENGTH];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    UnwrapErr(SysRng).fill_bytes(&mut bytes);
     bytes.iter().map(|byte| CODE_ALPHABET[(byte & 31) as usize] as char).collect()
 }
 
@@ -130,8 +132,8 @@ pub fn normalize_code(input: &str) -> Option<String> {
 pub fn seal(payload: &TransferPayload, code: &str) -> Result<String, String> {
     let mut salt = [0u8; SALT_LENGTH];
     let mut nonce = [0u8; NONCE_LENGTH];
-    rand::rngs::OsRng.fill_bytes(&mut salt);
-    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    UnwrapErr(SysRng).fill_bytes(&mut salt);
+    UnwrapErr(SysRng).fill_bytes(&mut nonce);
     seal_with(&encode_payload(payload, now_seconds()), format_version(&payload.destination), code, &salt, &nonce)
 }
 
