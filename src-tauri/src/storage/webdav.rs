@@ -50,7 +50,7 @@ fn client() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            crate::http::client_builder()
                 .connect_timeout(CONNECT_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -1181,7 +1181,7 @@ mod live_tests {
         assert_eq!(uploaded.byte_size, 16);
         assert_eq!(progress.fraction(), Some(1.0));
         assert!(uploaded.public_url.ends_with("/live/deep/er/small%20%C3%BC%2B(1).txt"), "{}", uploaded.public_url);
-        let fetched = reqwest::Client::new().get(&uploaded.public_url).basic_auth("u", Some("p")).send().await.unwrap();
+        let fetched = crate::http::client().get(&uploaded.public_url).basic_auth("u", Some("p")).send().await.unwrap();
         assert_eq!(fetched.text().await.unwrap(), "hello from aktar");
 
         assert!(storage.object_exists(key).await.unwrap());

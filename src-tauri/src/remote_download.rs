@@ -341,7 +341,7 @@ fn same_kind(extension: &str, mime: &str) -> bool {
 /// of 1%, when the size is known.
 pub async fn download(source: &RemoteSource, folder: &Path, progress: impl Fn(f64) + Send) -> Result<Downloaded, DownloadError> {
     let max_bytes = crate::win32::free_disk_space(folder).map_or(u64::MAX, |free| free.saturating_sub(RESERVE_BYTES));
-    let client = reqwest::Client::builder()
+    let client = crate::http::client_builder()
         .user_agent(format!("Aktar/{} (+https://getaktar.com)", env!("CARGO_PKG_VERSION")))
         .connect_timeout(TIMEOUT)
         .read_timeout(TIMEOUT)

@@ -840,7 +840,7 @@ pub fn apply_b2_authorization(candidate: &mut Candidate, authorization: &B2Autho
 /// `GET https://api.backblazeb2.com/b2api/v3/b2_authorize_account` with the
 /// key. Nothing about the key is logged.
 pub async fn authorize_b2(key_id: &str, key: &str) -> Result<B2Authorization, String> {
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|error| error.to_string())?;
+    let client = crate::http::client_builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|error| error.to_string())?;
     let response = client
         .get("https://api.backblazeb2.com/b2api/v3/b2_authorize_account")
         .basic_auth(key_id, Some(key))

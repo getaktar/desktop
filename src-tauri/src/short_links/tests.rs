@@ -910,7 +910,7 @@ async fn real_shlink() {
     let target = Target { provider_id: id.clone(), domain: None };
 
     // A visit, then the stats.
-    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let client = crate::http::client_builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let _ = client.get(&created.short_url).header("User-Agent", "Mozilla/5.0 (Windows NT 10.0) AktarTest").send().await;
     let mut stats = Stats::default();
     for _ in 0..10 {

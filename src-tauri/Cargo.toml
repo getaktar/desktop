@@ -42,7 +42,12 @@ aws-credential-types = "1"
 aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
 http-body = "1"
 aws-smithy-runtime-api = { version = "1", features = ["client"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
+# No crypto provider and no system certificates of its own: `http` gives
+# every client ring and Mozilla's roots, as reqwest 0.12's "rustls-tls" did.
+# rustls is already built for the SDK and the updater.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+webpki-root-certs = "1"
 # Bucket lifecycle requests are signed by hand and sent with reqwest, so the
 # XML goes out exactly as written (see `storage::lifecycle_request`). Both
 # are already built for the SDK.

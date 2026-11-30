@@ -1346,7 +1346,7 @@ pub async fn fetch_remote(core: Core<'_>, url: String) -> Result<tauri::ipc::Res
     if !is_preview_source(&core, &parsed) {
         return Err(t!("Preview unavailable"));
     }
-    let client = reqwest::Client::builder()
+    let client = crate::http::client_builder()
         .timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             let same_host = attempt.previous().first().is_some_and(|first| first.host_str() == attempt.url().host_str());

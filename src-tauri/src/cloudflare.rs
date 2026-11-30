@@ -14,7 +14,7 @@ pub(crate) const API: &str = "https://api.cloudflare.com/client/v4";
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(crate) fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().timeout(TIMEOUT).build().map_err(|error| error.to_string())
+    crate::http::client_builder().timeout(TIMEOUT).build().map_err(|error| error.to_string())
 }
 
 /// Cloudflare answers `{"success": bool, "errors": [{"message"}], "result": ...}`:
