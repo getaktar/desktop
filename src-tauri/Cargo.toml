@@ -70,7 +70,7 @@ webp = { version = "0.3", default-features = false }
 # Converts a photo's color profile to sRGB where the target format can't
 # carry the profile. Already built for `image`.
 moxcms = "0.8"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 sha2 = "0.11"
 # "Share to Another Device": the transfer link is AES-256-GCM with a key
 # from PBKDF2-HMAC-SHA256 of the transfer code (see `transfer`).
