@@ -180,7 +180,7 @@ mod tests {
         let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
         let read = entry(service, &account).unwrap().get_secret();
         stored.delete_credential().unwrap();
-        assert!(listed.contains(&format!("target={account}.{service}")), "{listed}");
+        assert!(listed.contains(&format!("Target: {account}.{service}")), "{listed}");
         assert_eq!(read.unwrap(), b"secret");
         assert!(matches!(stored.get_secret(), Err(keyring_core::Error::NoEntry)));
         assert!(matches!(stored.delete_credential(), Err(keyring_core::Error::NoEntry)));
