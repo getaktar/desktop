@@ -37,10 +37,12 @@ pub enum AppShortcut {
     Undo,
     /// "Read QR code" (`qr_reader`).
     ReadQrCode,
+    /// "Copy text from screen" (`text_reader`).
+    CopyText,
 }
 
 impl AppShortcut {
-    pub const ALL: [AppShortcut; 7] = [
+    pub const ALL: [AppShortcut; 8] = [
         AppShortcut::Upload,
         AppShortcut::UploadAndPaste,
         AppShortcut::Rename,
@@ -48,6 +50,7 @@ impl AppShortcut {
         AppShortcut::CaptureAndPaste,
         AppShortcut::Undo,
         AppShortcut::ReadQrCode,
+        AppShortcut::CopyText,
     ];
 
     pub fn get(self, settings: &Settings) -> Option<&str> {
@@ -59,6 +62,7 @@ impl AppShortcut {
             AppShortcut::CaptureAndPaste => settings.capture_paste_shortcut.as_deref(),
             AppShortcut::Undo => settings.undo_shortcut.as_deref(),
             AppShortcut::ReadQrCode => settings.read_qr_shortcut.as_deref(),
+            AppShortcut::CopyText => settings.copy_text_shortcut.as_deref(),
         }
     }
 
@@ -72,6 +76,7 @@ impl AppShortcut {
             AppShortcut::CaptureAndPaste => t!("Capture, upload and paste the link"),
             AppShortcut::Undo => t!("Undo the last upload"),
             AppShortcut::ReadQrCode => t!("Read QR code"),
+            AppShortcut::CopyText => t!("Copy text from screen"),
         }
     }
 
@@ -84,6 +89,7 @@ impl AppShortcut {
             AppShortcut::CaptureAndPaste => &mut settings.capture_paste_shortcut,
             AppShortcut::Undo => &mut settings.undo_shortcut,
             AppShortcut::ReadQrCode => &mut settings.read_qr_shortcut,
+            AppShortcut::CopyText => &mut settings.copy_text_shortcut,
         };
         *slot = accelerator;
     }
@@ -134,6 +140,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                     }
                 }
                 Some(AppShortcut::ReadQrCode) => crate::qr_reader::start(&core),
+                Some(AppShortcut::CopyText) => crate::text_reader::start(&core),
             }
         })
         .build()

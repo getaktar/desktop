@@ -141,6 +141,12 @@ export interface DestinationConfig {
   /** Which link is copied after an upload here; missing is "best" (the
    * short link, else the page's, else the file's). See copied_link.rs. */
   copiedLink?: CopiedLink | null;
+  /** Full path of a script run on a copy of each file before it's uploaded
+   * here (src-tauri/src/before_upload.rs). */
+  beforeUploadScript?: string | null;
+  /** The S3-compatible service an Other S3-Compatible destination was set
+   * up for (src/lib/s3Providers.ts), for its name in lists. */
+  s3Provider?: string | null;
   /** The page origin file requests' CORS rule was set up for. */
   requestCorsOrigin?: string | null;
   /** SFTP: the server's public key (`ssh-ed25519 AAAA...`), trusted on
@@ -296,8 +302,8 @@ export interface FileRouting {
 export type ThumbnailMode = "off" | "local" | "bucket";
 export const thumbnailModes: ThumbnailMode[] = ["off", "local", "bucket"];
 
-export type ImageFormat = "original" | "webp" | "avif";
-export const imageFormats: ImageFormat[] = ["original", "webp", "avif"];
+export type ImageFormat = "original" | "webp" | "avif" | "jpeg" | "png";
+export const imageFormats: ImageFormat[] = ["original", "webp", "avif", "jpeg", "png"];
 
 export interface ImageProcessing {
   format: ImageFormat;
@@ -377,7 +383,7 @@ export interface Job {
 }
 
 /** The app's own shortcuts, for `setActionShortcut`. */
-export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode";
+export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode" | "copyText";
 
 export interface UploadRecord {
   id: string;
@@ -553,6 +559,8 @@ export interface Settings {
   undoShortcut: string | null;
   /** "Read QR code"; missing when it isn't set. */
   readQrShortcut?: string | null;
+  /** "Copy text from screen"; missing when it isn't set. */
+  copyTextShortcut?: string | null;
   /** "Capture with": the screenshot tool Capture runs. */
   captureTool: CaptureToolId;
   /** The folder a tool Aktar waits for saves to, when it isn't the
@@ -978,6 +986,8 @@ export const api = {
   captureScreen: () => invoke<void>("capture_screen"),
   /** An area of the screen, then a dialog with what its QR codes say. */
   readQrCode: () => invoke<void>("read_qr_code"),
+  /** An area of the screen, then its text on the clipboard. */
+  copyTextFromScreen: () => invoke<void>("copy_text_from_screen"),
   /** Takes back the upload (and the rest of its drop or paste): deleted
    * from the bucket, and the clipboard put back. */
   undoUpload: (id: string) => invoke<void>("undo_upload", { id }),

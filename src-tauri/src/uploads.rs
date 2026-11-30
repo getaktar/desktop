@@ -1044,6 +1044,8 @@ fn drain(core: &SharedCore) {
 /// without its location), deleted once it's over, however it ends.
 #[derive(Default)]
 struct Scratch {
+    /// The Before Upload script's folder, with its copy.
+    hooked: Option<PathBuf>,
     zip: Option<PathBuf>,
     cleaned: Option<PathBuf>,
     /// An encrypted copy (docs/share-pages.md, part 5).
@@ -1052,6 +1054,9 @@ struct Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        if let Some(hooked) = &self.hooked {
+            let _ = std::fs::remove_dir_all(hooked);
+        }
         if let Some(encrypted) = &self.encrypted {
             let _ = std::fs::remove_file(encrypted);
         }
@@ -1255,7 +1260,17 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
             .map_err(|error| error.to_string())?;
         scratch.zip = Some(zipped.clone());
         path = zipped;
-    } else {
+    }
+    // The destination's Before Upload script works on a copy, first: it may
+    // change the file, rename it or stop here. Not for a watched folder's
+    // files, a replace or a collected file request.
+    if let Some(script) = destination.before_upload_script.as_deref().filter(|_| input.watched.is_none() && input.replacing.is_none() && input.request.is_none()) {
+        let hooked = crate::before_upload::run(script, &path, &filename, destination).await?;
+        scratch.hooked = Some(hooked.folder);
+        path = hooked.path;
+        filename = hooked.filename;
+    }
+    if !zipped {
         let mut processed = None;
         // A replacement keeps its key's extension, so its format stays too.
         let processing = match &input.replacing {

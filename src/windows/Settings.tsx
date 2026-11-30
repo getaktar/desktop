@@ -53,7 +53,7 @@ import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
 import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings } from "../lib/api";
-import { formatBytes, providerName, storageLocation } from "../lib/format";
+import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useUpdateStatus } from "../lib/hooks";
 import { useI18n, websiteURL } from "../lib/i18n";
 import { links } from "../lib/links";
@@ -364,6 +364,12 @@ function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], ca
       value: settings.undoShortcut,
     },
     {
+      action: "copyText" as const,
+      title: t("Copy text from screen"),
+      subtitle: t("Select an area and its text is copied, read on this PC. Nothing is uploaded."),
+      value: settings.copyTextShortcut ?? null,
+    },
+    {
       action: "readQrCode" as const,
       title: t("Read QR code"),
       subtitle: t("Select an area with a QR code in it. Aktar shows what it says, with Open Link for a web link and Copy. Nothing is uploaded."),
@@ -526,7 +532,7 @@ function DestinationsSettings({
                   key={destination.id}
                   icon={<ProviderIcon preset={destination.preset} />}
                   title={destination.name}
-                  subtitle={`${providerName(destination.preset, t)} · ${storageLocation(destination)}`}
+                  subtitle={`${destinationProviderName(destination, t)} · ${storageLocation(destination)}`}
                 >
                   {destination.isDefault && (
                     <Text size={200} className="secondary">

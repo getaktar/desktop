@@ -104,6 +104,11 @@ fn plan(source: Source, has_alpha: bool, settings: ImageProcessing, resizing: bo
         ImageFormat::Webp if settings.quality.is_none() && source == Source::Png && has_alpha => Some(Target::WebpLossless),
         ImageFormat::Webp => Some(Target::WebpLossy(settings.quality.unwrap_or(DEFAULT_QUALITY))),
         ImageFormat::Avif => Some(Target::Avif(settings.quality.unwrap_or(DEFAULT_QUALITY))),
+        // Already that format: only a resize or (for JPEG) a quality changes it.
+        ImageFormat::Jpeg if source == Source::Jpeg && settings.quality.is_none() && !resizing => None,
+        ImageFormat::Jpeg => Some(Target::Jpeg(settings.quality.unwrap_or(DEFAULT_QUALITY))),
+        ImageFormat::Png if source == Source::Png && !resizing => None,
+        ImageFormat::Png => Some(Target::Png),
         ImageFormat::Original => {
             let quality = settings.quality.unwrap_or(DEFAULT_QUALITY);
             match source {
@@ -320,7 +325,7 @@ fn encode(image: &DynamicImage, target: Target, icc: Option<&[u8]>, exif: Option
         Target::Jpeg(quality) => {
             let mut encoder = JpegEncoder::new_with_quality(&mut output, quality);
             attach(&mut encoder, icc, exif);
-            DynamicImage::ImageRgb8(image.to_rgb8()).write_with_encoder(encoder).map_err(failed)?;
+            DynamicImage::ImageRgb8(on_white(image)).write_with_encoder(encoder).map_err(failed)?;
         }
         Target::Png => {
             let mut encoder = PngEncoder::new_with_quality(&mut output, CompressionType::Best, PngFilter::Adaptive);
@@ -372,6 +377,20 @@ fn encode(image: &DynamicImage, target: Target, icc: Option<&[u8]>, exif: Option
         }
     }
     Ok(output)
+}
+
+/// The pixels without alpha, transparent parts on white: JPEG has no alpha,
+/// and dropping it would leave whatever color hid behind it (often black).
+fn on_white(image: &DynamicImage) -> image::RgbImage {
+    if !image.color().has_alpha() {
+        return image.to_rgb8();
+    }
+    let rgba = image.to_rgba8();
+    image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let blend = |channel: u8| ((u16::from(channel) * u16::from(a) + 255 * (255 - u16::from(a))) / 255) as u8;
+        image::Rgb([blend(r), blend(g), blend(b)])
+    })
 }
 
 fn attach(encoder: &mut impl ImageEncoder, icc: Option<&[u8]>, exif: Option<&[u8]>) {
@@ -592,6 +611,29 @@ mod tests {
         assert!(decoded.color().has_alpha());
         image_metadata::remove_copy(&webp.path);
         std::fs::remove_dir_all(png.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn plans_jpeg_and_png() {
+        let jpeg = |quality| settings(ImageFormat::Jpeg, quality, None);
+        assert_eq!(plan(Source::Heif, false, jpeg(None), false), Some(Target::Jpeg(DEFAULT_QUALITY)));
+        assert_eq!(plan(Source::Png, true, jpeg(Some(80)), false), Some(Target::Jpeg(80)));
+        assert_eq!(plan(Source::Jpeg, false, jpeg(None), false), None);
+        assert_eq!(plan(Source::Jpeg, false, jpeg(Some(65)), false), Some(Target::Jpeg(65)));
+        assert_eq!(plan(Source::Jpeg, false, jpeg(None), true), Some(Target::Jpeg(DEFAULT_QUALITY)));
+        let png = settings(ImageFormat::Png, Some(80), None);
+        assert_eq!(plan(Source::Png, false, png, false), None);
+        assert_eq!(plan(Source::Webp { lossless: false }, false, png, false), Some(Target::Png));
+    }
+
+    #[test]
+    fn jpeg_puts_transparency_on_white() {
+        let clear = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 0, 0, 0])));
+        assert_eq!(on_white(&clear).get_pixel(0, 0).0, [255, 255, 255]);
+        let half = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 128])));
+        assert_eq!(on_white(&half).get_pixel(0, 0).0, [127, 127, 127]);
+        let opaque = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1, 1, image::Rgb([10, 20, 30])));
+        assert_eq!(on_white(&opaque).get_pixel(0, 0).0, [10, 20, 30]);
     }
 
     #[test]

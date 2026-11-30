@@ -1,6 +1,7 @@
 //! Aktar for Windows: upload files to your own S3-compatible storage from
 //! the notification area and get a link on your clipboard.
 
+mod before_upload;
 mod bucket;
 mod capture;
 mod capture_tools;
@@ -38,6 +39,7 @@ mod qr_reader;
 mod quick_share;
 mod remote_download;
 mod routing;
+mod s3_providers;
 mod settings;
 mod share_page;
 mod sharex;
@@ -48,6 +50,7 @@ mod storage;
 mod system;
 mod thumbnails;
 mod transfer;
+mod text_reader;
 mod tray;
 mod updater;
 mod uploads;
@@ -174,6 +177,7 @@ pub fn run() {
             commands::upload_clipboard,
             commands::capture_screen,
             commands::read_qr_code,
+            commands::copy_text_from_screen,
             commands::undo_upload,
             commands::undoable_uploads,
             commands::set_action_shortcut,

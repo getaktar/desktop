@@ -1,5 +1,6 @@
 import { expiryDurations, kindOfPreset, type DestinationConfig, type OutputMode, type ProviderPreset, type UploadRecord } from "./api";
 import type { Translate } from "./i18n";
+import { destinationS3Provider } from "./s3Providers";
 
 /** Splits like NSString.pathExtension: ".env" has no extension. */
 export function splitExtension(filename: string): [string, string] {
@@ -297,6 +298,12 @@ export function storageRootName(destination: Pick<DestinationConfig, "preset" | 
   } catch {
     return raw;
   }
+}
+
+/** The provider as lists show it: the picked S3-compatible service, else
+ * the preset's name. */
+export function destinationProviderName(destination: DestinationConfig, t: Translate) {
+  return destinationS3Provider(destination)?.name ?? providerName(destination.preset, t);
 }
 
 export function providerName(preset: ProviderPreset, t: Translate) {

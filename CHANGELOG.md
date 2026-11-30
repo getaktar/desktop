@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Copy Text from Screen: the text button in the panel, the tray menu or a
+  shortcut. Windows reads it with its own OCR in the languages installed;
+  Linux with Tesseract when it's installed.
+- Before Upload script per destination: runs on a copy of each file before
+  it's uploaded (`.ps1` through PowerShell, `.sh` through sh), can change
+  it, rename it (first line it prints) or stop the upload.
+- Other S3-Compatible has a Service list (Wasabi, Hetzner, Tigris, Storj,
+  IDrive e2, Scaleway, OVHcloud, Akamai, Vultr, Yandex, Filebase, Synology
+  C2, Bunny Storage) that fills in the endpoint, region, addressing and
+  public URL.
+- Image Processing can convert photos to JPEG (transparency onto white) or
+  PNG.
 - Read QR Code: the QR button in the panel, the tray menu or a shortcut in
   Settings takes an area of the screen with the system's tool and shows
   what its QR codes say, read on this PC. A web link offers Open Link and

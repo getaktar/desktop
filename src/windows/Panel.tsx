@@ -28,6 +28,7 @@ import {
   FolderOpenRegular,
   MoreHorizontalRegular,
   QrCodeRegular,
+  ScanTextRegular,
   ScreenshotRegular,
   SettingsRegular,
   MailInboxArrowDownRegular,
@@ -69,7 +70,7 @@ import {
   expiryRulesExplanation,
   formatRecord,
   recordLink,
-  providerName,
+  destinationProviderName,
   rulesStatusMessage,
   temporaryLinkLabel,
   withoutScheme,
@@ -289,6 +290,14 @@ export default function Panel() {
                   onClick={() => setRequestingFiles(true)}
                 />
               )}
+              <Button
+                appearance="subtle"
+                size="small"
+                icon={<ScanTextRegular />}
+                aria-label={t("Copy Text from Screen…")}
+                title={t("Copy Text from Screen…")}
+                onClick={() => api.copyTextFromScreen()}
+              />
               <Button
                 appearance="subtle"
                 size="small"
@@ -600,7 +609,7 @@ async function uploadDropped(paths: string[], t: ReturnType<typeof useI18n>["t"]
 }
 
 function destinationLabel(destination: DestinationConfig, t: ReturnType<typeof useI18n>["t"]) {
-  return `${destination.name} · ${providerName(destination.preset, t)}`;
+  return `${destination.name} · ${destinationProviderName(destination, t)}`;
 }
 
 function defaultDestination(destinations: DestinationConfig[]): DestinationConfig | undefined {

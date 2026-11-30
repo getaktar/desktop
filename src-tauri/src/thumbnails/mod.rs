@@ -187,6 +187,8 @@ mod tests {
             share_page: None,
             encryption: None,
             copied_link: None,
+            before_upload_script: None,
+            s3_provider: None,
             request_cors_origin: None,
             ssh_host_key: None,
         }

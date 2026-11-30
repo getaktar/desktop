@@ -9,6 +9,7 @@ import {
   DialogTitle,
   Field,
   Input,
+  Link,
   Menu,
   MenuItem,
   MenuList,
@@ -28,6 +29,7 @@ import {
 } from "@fluentui/react-components";
 import { ChevronDownRegular, DismissRegular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
+import { findS3Provider, providerEndpoint, providerPublicURL, s3Providers, type S3ProviderPreset } from "../lib/s3Providers";
 
 import {
   api,
@@ -215,6 +217,11 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const [publicBaseURL, setPublicBaseURL] = useState("");
   const [objectPathTemplate, setObjectPathTemplate] = useState(defaultObjectPathTemplate);
   const [forcePathStyle, setForcePathStyle] = useState(false);
+  /** The S3-compatible service picked under Other S3-Compatible. */
+  const [s3Provider, setS3Provider] = useState<string | null>(null);
+  /** The public URL the picked service last filled in: while the field still
+   * holds it, a new bucket or region fills it in again. */
+  const [autoPublicURL, setAutoPublicURL] = useState<string | null>(null);
   /** The note suggesting {short} for a domain of the user's own was closed
    * for this destination. */
   const [cleanURLSuggestionDismissed, setCleanURLSuggestionDismissed] = useState(false);
@@ -223,6 +230,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const [outputMode, setOutputMode] = useState<OutputMode | null>(null);
   const [temporaryLink, setTemporaryLink] = useState<number | null>(null);
   const [copiedLink, setCopiedLink] = useState<CopiedLink>("best");
+  const [beforeUploadScript, setBeforeUploadScript] = useState<string | null>(null);
   /** Share Page and Encryption (docs/share-pages.md). */
   const [sharePage, setSharePage] = useState(false);
   const [encryption, setEncryption] = useState<EncryptionMode | null>(null);
@@ -301,10 +309,13 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     setPublicBaseURL(existing?.publicBaseURL ?? "");
     setObjectPathTemplate(existing?.objectPathTemplate ?? defaultObjectPathTemplate);
     setForcePathStyle(existing?.forcePathStyle ?? defaultForcePathStyle(initialPreset));
+    setS3Provider(existing?.preset === "customS3" ? (existing.s3Provider ?? null) : null);
+    setAutoPublicURL(null);
     setCleanURLSuggestionDismissed(existing ? isCleanURLSuggestionDismissed(existing.id) : false);
     setOutputMode(existing?.outputMode ?? null);
     setTemporaryLink(existing?.temporaryLink ?? null);
     setCopiedLink(existing?.copiedLink ?? "best");
+    setBeforeUploadScript(existing?.beforeUploadScript ?? null);
     setSharePage(existing?.sharePage ?? false);
     setEncryption(existing?.encryption ?? null);
     setExpiryDays(existing?.expiryDays ?? settings?.deleteAfterDays ?? 0);
@@ -387,11 +398,13 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     publicBaseURL: publicBaseURL.trim(),
     objectPathTemplate: objectPathTemplate.trim() || defaultObjectPathTemplate,
     forcePathStyle: isS3 && forcePathStyle,
+    s3Provider: preset === "customS3" ? (pickedProvider?.id ?? null) : null,
     isDefault: existing?.isDefault ?? false,
     outputMode,
     expiryDays,
     temporaryLink,
     copiedLink: copiedLink === "best" ? null : copiedLink,
+    beforeUploadScript,
     imageMetadata,
     folderUpload,
     imageProcessing: imageProcessingConfig(),
@@ -493,6 +506,36 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const currentConnection = () => {
     const config = currentConfig();
     return { endpoint: config.endpoint, bucket: config.bucket, region: config.region };
+  };
+
+  const pickedProvider = preset === "customS3" ? findS3Provider(s3Provider) : undefined;
+
+  /** Only while the field is empty or still holds what was filled in. */
+  const fillPublicURL = (provider: S3ProviderPreset, nextBucket: string, nextRegion: string) => {
+    if (publicBaseURL && publicBaseURL !== autoPublicURL) return;
+    const url = providerPublicURL(provider, nextBucket, nextRegion);
+    if (!url) return;
+    setPublicBaseURL(url);
+    setAutoPublicURL(url);
+  };
+
+  /** Fills in what the service decides; Other leaves the fields as they are. */
+  const pickProvider = (id: string | null) => {
+    setS3Provider(id);
+    const provider = findS3Provider(id);
+    if (!provider) return;
+    setRegion(provider.defaultRegion);
+    setEndpoint(providerEndpoint(provider, provider.defaultRegion));
+    setForcePathStyle(provider.pathStyle);
+    fillPublicURL(provider, bucket, provider.defaultRegion);
+    connectionEdited();
+  };
+
+  const pickRegion = (next: string, provider: S3ProviderPreset) => {
+    setRegion(next);
+    setEndpoint(providerEndpoint(provider, next));
+    fillPublicURL(provider, bucket, next);
+    connectionEdited();
   };
 
   /** A rules result for the bucket the form pointed at before isn't true of
@@ -666,6 +709,19 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                       />
                     </Field>
                   ) : (
+                    <>
+                    {preset === "customS3" && s3Providers.length > 0 && (
+                      <Field label={t("Service")}>
+                        <Select value={s3Provider ?? ""} onChange={(_, data) => pickProvider(data.value || null)}>
+                          <option value="">{t("Other")}</option>
+                          {s3Providers.map((provider) => (
+                            <option key={provider.id} value={provider.id}>
+                              {provider.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    )}
                     <Field label={t("Endpoint")} required>
                       <Input value={endpoint} placeholder="s3.example.com" 
                         onChange={(_, data) => {
@@ -674,16 +730,45 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                         }}
                       />
                     </Field>
+                    </>
                   )}
                   <Field label={t("Region")}>
-                    <Input
-                      value={region}
-                      onChange={(_, data) => {
-                        setRegion(data.value);
-                        connectionEdited();
-                      }}
-                    />
+                    {pickedProvider && pickedProvider.regions.length > 0 ? (
+                      <Select value={region} onChange={(_, data) => pickRegion(data.value, pickedProvider)}>
+                        {pickedProvider.regions.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                        {!pickedProvider.regions.includes(region) && <option value={region}>{region}</option>}
+                      </Select>
+                    ) : (
+                      <Input
+                        value={region}
+                        onChange={(_, data) => {
+                          setRegion(data.value);
+                          connectionEdited();
+                        }}
+                      />
+                    )}
                   </Field>
+                  {pickedProvider && (
+                    <Text size={200} className="secondary">
+                      {[
+                        pickedProvider.publicBuckets === "no"
+                          ? t("{0} has no public buckets: set Link to a temporary link, or put a CDN in front and use its address as the Public Base URL.", pickedProvider.name)
+                          : pickedProvider.publicBuckets === "limited"
+                            ? t("{0} lets only some accounts make buckets public; a temporary link works for every account.", pickedProvider.name)
+                            : null,
+                        pickedProvider.lifecycle ? null : t("{0} doesn’t take lifecycle rules, so Delete after isn’t available here.", pickedProvider.name),
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}{" "}
+                      <Link href={pickedProvider.docs} target="_blank">
+                        {t("{0} documentation", pickedProvider.name)}
+                      </Link>
+                    </Text>
+                  )}
                   {preset !== "cloudflareR2" && (
                     <Field
                       hint={t("Turn on for servers without a subdomain for each bucket, such as MinIO or a server reached by IP address.")}
@@ -859,6 +944,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                       spellCheck={false}
                       onChange={(_, data) => {
                         setBucket(data.value);
+                        if (pickedProvider) fillPublicURL(pickedProvider, data.value, region);
                         connectionEdited();
                       }}
                     />
@@ -1173,7 +1259,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                   <Select value={imageFormat} onChange={(_, data) => setImageFormat(data.value as ImageFormat)}>
                     {imageFormats.map((format) => (
                       <option key={format} value={format}>
-                        {format === "original" ? t("Keep Original") : format === "webp" ? "WebP" : "AVIF"}
+                        {format === "original" ? t("Keep Original") : { webp: "WebP", avif: "AVIF", jpeg: "JPEG", png: "PNG" }[format]}
                       </option>
                     ))}
                   </Select>
@@ -1314,6 +1400,36 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 destinationId={existing?.id ?? null}
                 savedTokenProvider={savedShortLinkProvider}
               />
+
+              <Text weight="semibold" className="form-heading">
+                {t("Before Upload")}
+              </Text>
+              <div className="form-group">
+                <Text size={200} className="secondary">
+                  {t(
+                    "Runs on a copy of each file before it’s uploaded here (not a watched folder’s files or a replace), with the copy’s path, the file name and the destination as its arguments. Exit 0 to upload the copy as the script left it; print a new name on the first line to rename it. Any other exit code stops the upload, with the last line of standard error as the reason. It gets 30 seconds.",
+                  )}
+                </Text>
+                <div className="inline-row">
+                  <Text className="ellipsis" title={beforeUploadScript ?? undefined}>
+                    {beforeUploadScript ?? t("None")}
+                  </Text>
+                  <Button
+                    size="small"
+                    onClick={async () => {
+                      const hook = await api.pickWatchScript().catch(() => null);
+                      if (hook) setBeforeUploadScript(hook.target);
+                    }}
+                  >
+                    {t("Choose…")}
+                  </Button>
+                  {beforeUploadScript && (
+                    <Button size="small" appearance="subtle" onClick={() => setBeforeUploadScript(null)}>
+                      {t("Remove")}
+                    </Button>
+                  )}
+                </div>
+              </div>
 
               <Text weight="semibold" className="form-heading">
                 {t("After Upload")}

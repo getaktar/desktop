@@ -826,6 +826,13 @@ pub fn read_qr_code(core: Core) {
     crate::qr_reader::start(&core);
 }
 
+/// The panel's Copy Text from Screen: an area of the screen, its text on
+/// the clipboard.
+#[tauri::command]
+pub fn copy_text_from_screen(core: Core) {
+    crate::text_reader::start(&core);
+}
+
 /// The panel's Undo next to a recent upload.
 #[tauri::command]
 pub async fn undo_upload(core: Core<'_>, id: String) -> Result<(), String> {

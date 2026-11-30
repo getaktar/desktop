@@ -268,6 +268,14 @@ pub struct DestinationConfig {
     /// doesn't know reads as none. See `copied_link`.
     #[serde(default, deserialize_with = "crate::copied_link::lenient", skip_serializing_if = "Option::is_none")]
     pub copied_link: Option<crate::copied_link::CopiedLink>,
+    /// A script run on a copy of each file before it's uploaded here
+    /// (`before_upload`); its full path. None is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_upload_script: Option<String>,
+    /// The S3-compatible service an Other S3-Compatible destination was set
+    /// up for (`s3_providers`), for its name; None is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s3_provider: Option<String>,
     /// The page origin file requests' CORS rule was set up for on this
     /// bucket. Not transferred to other devices.
     #[serde(default)]
@@ -376,6 +384,11 @@ pub enum ImageFormat {
     Original,
     Webp,
     Avif,
+    /// Every app and site opens it: HEIC photos become shareable.
+    /// Transparency is flattened onto white.
+    Jpeg,
+    /// Lossless; quality doesn't apply.
+    Png,
 }
 
 /// "Light", "Medium" and "Strong" compression.
@@ -390,6 +403,15 @@ impl ImageProcessing {
 }
 
 impl DestinationConfig {
+    /// The provider as lists show it: the picked S3-compatible service, else
+    /// the preset's name.
+    pub fn provider_name(&self) -> String {
+        match (self.preset, self.s3_provider.as_deref().and_then(crate::s3_providers::name)) {
+            (ProviderPreset::CustomS3, Some(name)) => name,
+            _ => self.preset.display_name(),
+        }
+    }
+
     pub fn kind(&self) -> StorageKind {
         self.preset.kind()
     }

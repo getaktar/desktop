@@ -325,6 +325,8 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         // Not in the transfer format yet: an imported destination starts
         // with the default.
         copied_link: None,
+        before_upload_script: None,
+        s3_provider: None,
         // Set up again on this device's first request.
         request_cors_origin: None,
         ssh_host_key: trimmed(object.get("sshHostKey")),

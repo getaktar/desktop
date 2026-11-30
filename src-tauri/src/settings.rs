@@ -50,6 +50,9 @@ pub struct Settings {
     /// "Read QR code" (`qr_reader`). None (the default) when it isn't set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_qr_shortcut: Option<String>,
+    /// "Copy text from screen" (`text_reader`). None when it isn't set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_text_shortcut: Option<String>,
     /// Each destination's own "Upload clipboard to this destination"
     /// shortcut, by destination ID. Kept here rather than with the
     /// destination, so it never goes along to another device.
@@ -105,6 +108,7 @@ impl Default for Settings {
             capture_folder: None,
             undo_shortcut: None,
             read_qr_shortcut: None,
+            copy_text_shortcut: None,
             destination_shortcuts: BTreeMap::new(),
             reuse_duplicate_links: true,
             copy_link_right_away: true,
