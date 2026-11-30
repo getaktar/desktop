@@ -11,7 +11,9 @@ pub(crate) use router::staged_name;
 
 use std::sync::Mutex;
 
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
 
@@ -100,7 +102,7 @@ pub fn regenerate_token(core: &SharedCore) {
 
 fn generate_token() -> String {
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    UnwrapErr(SysRng).fill_bytes(&mut bytes);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
