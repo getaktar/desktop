@@ -64,7 +64,7 @@ pub fn launched_at_sign_in() -> bool {
 
 #[cfg(windows)]
 fn startup_task() -> windows::core::Result<windows::ApplicationModel::StartupTask> {
-    windows::ApplicationModel::StartupTask::GetAsync(&windows::core::HSTRING::from(STARTUP_TASK))?.get()
+    windows::ApplicationModel::StartupTask::GetAsync(&windows::core::HSTRING::from(STARTUP_TASK))?.join()
 }
 
 /// Blocks while Windows answers; call it off the UI thread.
@@ -90,7 +90,7 @@ pub fn set_startup_enabled(enabled: bool) -> Result<bool, String> {
     }
     let state = task
         .RequestEnableAsync()
-        .and_then(|operation| operation.get())
+        .and_then(|operation| operation.join())
         .map_err(|error| error.to_string())?;
     if state == StartupTaskState::DisabledByUser || state == StartupTaskState::DisabledByPolicy {
         return Err(crate::t!("Windows has turned off starting Aktar at sign-in. Turn it back on in Settings > Apps > Startup."));
