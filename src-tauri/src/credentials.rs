@@ -46,19 +46,35 @@ pub enum CredentialError {
     Store(String),
 }
 
-impl From<keyring::Error> for CredentialError {
-    fn from(error: keyring::Error) -> Self {
+impl From<keyring_core::Error> for CredentialError {
+    fn from(error: keyring_core::Error) -> Self {
         match error {
-            keyring::Error::NoEntry => CredentialError::NotFound,
+            keyring_core::Error::NoEntry => CredentialError::NotFound,
             #[cfg(target_os = "linux")]
-            keyring::Error::NoStorageAccess(_) => CredentialError::Locked,
+            keyring_core::Error::NoStorageAccess(_) => CredentialError::Locked,
             other => CredentialError::Store(other.to_string()),
         }
     }
 }
 
-fn entry(service: &str, account: &str) -> Result<keyring::Entry, CredentialError> {
-    Ok(keyring::Entry::new(service, account)?)
+fn entry(service: &str, account: &str) -> Result<keyring_core::Entry, CredentialError> {
+    Ok(keyring_core::Entry::new_in_store(&store()?, service, account)?)
+}
+
+/// The platform's credential store, set up as keyring 3 had it, so what
+/// earlier versions saved is found under the same names: on Windows a
+/// generic credential named `{account}.{service}`, on Linux a Secret
+/// Service item with `service` and `username` attributes. A store per
+/// entry, so on Linux each request opens its own D-Bus connection as
+/// before, and a keyring that wasn't there yet is found on the next try.
+fn store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialStore>> {
+    #[cfg(windows)]
+    let store = windows_native_keyring_store::Store::new()?;
+    #[cfg(target_os = "linux")]
+    let store = dbus_secret_service_keyring_store::Store::new()?;
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new()?;
+    Ok(store)
 }
 
 /// The most one entry holds: Credential Manager caps a secret at 2560
@@ -128,7 +144,7 @@ fn chunk_count(json: &[u8]) -> Option<usize> {
 pub fn delete(destination_id: &str) -> Result<(), CredentialError> {
     delete_chunks(destination_id, 1);
     match entry(CREDENTIALS_SERVICE, destination_id)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }
@@ -150,6 +166,25 @@ pub fn save_api_token(token: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Credential Manager still names an entry `{account}.{service}`, so
+    /// what keyring 3 saved is found.
+    #[cfg(windows)]
+    #[test]
+    fn keeps_the_credential_manager_names() {
+        let service = "com.getaktar.windows.test";
+        let account = format!("aktar-test-{}", crate::util::new_id());
+        let stored = entry(service, &account).unwrap();
+        stored.set_secret(b"secret").unwrap();
+        let listed = std::process::Command::new("cmdkey").arg(format!("/list:{account}.{service}")).output().unwrap();
+        let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let read = entry(service, &account).unwrap().get_secret();
+        stored.delete_credential().unwrap();
+        assert!(listed.contains(&format!("target={account}.{service}")), "{listed}");
+        assert_eq!(read.unwrap(), b"secret");
+        assert!(matches!(stored.get_secret(), Err(keyring_core::Error::NoEntry)));
+        assert!(matches!(stored.delete_credential(), Err(keyring_core::Error::NoEntry)));
+    }
 
     #[test]
     fn tells_a_split_entry_from_credentials() {
