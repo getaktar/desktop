@@ -95,7 +95,7 @@ exif = { package = "kamadak-exif", version = "0.6" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Watched folders. 9.0 because 8.x's Windows backend drops a buffer
 # overflow without a word, and a missed event would be a missed upload.
-notify = "9.0.0-rc.5"
+notify = "9"
 # "Move to Recycle Bin" after a watched folder's upload (IFileOperation on
 # Windows), never a permanent delete.
 trash = "5"
