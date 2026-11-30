@@ -123,7 +123,7 @@ glib = "0.18"
 # Capture through the desktop's own screenshot dialog (xdg-desktop-portal,
 # the only way on Wayland) and the light/dark setting. zbus is already
 # built for the notification plugin.
-ashpd = { version = "0.13", default-features = false, features = ["tokio", "screenshot", "settings"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "settings"] }
 # Notifications with an Undo or Retry button, replaced and taken back by
 # tag. Already built for the notification plugin.
 notify-rust = "4"
