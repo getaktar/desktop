@@ -61,10 +61,9 @@ quick-xml = { version = "0.42", default-features = false }
 # which the Mac app uses too.
 aktar-sftp-core = { path = "../crates/sftp-core" }
 
-# Linux keeps secrets in the Secret Service (GNOME Keyring, KWallet), which
-# survives a restart. "linux-native" would be the kernel keyring, which
-# forgets everything at shutdown.
-keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
+# Secrets: keyring 4 is keyring-core plus one crate per store (below, per
+# platform; see `credentials`).
+keyring-core = "1"
 arboard = "3"
 # "avif" encodes with rav1e in pure Rust: no NASM ("nasm" stays off), and
 # "rayon" lets it use every core.
@@ -109,7 +108,15 @@ rqrr = "0.11"
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Only for running the app on a Mac while developing.
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
+# Linux keeps secrets in the Secret Service (GNOME Keyring, KWallet), which
+# survives a restart; the kernel keyring forgets everything at shutdown.
+# Through libdbus, as keyring 3's "sync-secret-service" did.
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 # The program name, which GTK sends as the Wayland app_id (see lib.rs).
 # Already built for GTK.
 glib = "0.18"
@@ -132,6 +139,8 @@ libc = "0.2"
 futures-util = { version = "0.3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# Credential Manager.
+windows-native-keyring-store = { version = "1", default-features = false }
 # The clipboard as it is (for Undo), key presses (upload and paste,
 # capture) and who's in front come from DataExchange, Memory, Threading
 # and Diagnostics_Debug (see src/win32.rs). ShareX's secret keys are read
