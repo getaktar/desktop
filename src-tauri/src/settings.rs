@@ -2,7 +2,7 @@
 //! goes here: storage credentials and the local API token live in Windows
 //! Credential Manager (see `credentials`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -81,6 +81,10 @@ pub struct Settings {
     /// Whether each destination's lifecycle rules are set up, by ID.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub expiry_rules: HashMap<String, RulesCheck>,
+    /// The destinations whose bucket has the trash rule (`trash`), by ID,
+    /// so the app doesn't empty their trash itself.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub trash_rules: BTreeSet<String>,
     /// Set before an update installs on its own, so the relaunch it ends
     /// with stays in the tray instead of opening the panel.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -120,6 +124,7 @@ impl Default for Settings {
             last_update_check: None,
             delete_after_days: 0,
             expiry_rules: HashMap::new(),
+            trash_rules: BTreeSet::new(),
             quiet_next_launch: false,
             sharex_offer_answered: false,
         }

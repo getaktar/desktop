@@ -287,6 +287,8 @@ Changes are tracked in [CHANGELOG.md](CHANGELOG.md).
 
 [MIT](LICENSE)
 
+The Inter font used for text watermarks is under the SIL Open Font License 1.1: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Other platforms
 
 macOS, iOS, and Android clients: see the

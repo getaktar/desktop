@@ -36,6 +36,9 @@ pub struct UploadRecord {
     /// The watched folder's name at the time, for "Watched: Screenshots"
     /// even after it's removed.
     pub source_name: Option<String>,
+    /// The message the sender of a file request's file wrote on the
+    /// request page, shown as "Message".
+    pub request_note: Option<String>,
     /// Unix milliseconds when the file was last replaced in place (same
     /// key and link), or none.
     pub replaced_at: Option<i64>,
@@ -50,6 +53,10 @@ pub struct UploadRecord {
     /// The key of the upload's share page or gallery page
     /// (docs/share-pages.md); none for an upload without one.
     pub share_page_key: Option<String>,
+    /// True while the owner closed the page's link (Close Link): the page
+    /// key holds a "closed" page and the real one waits at
+    /// `<share_page_key>.closed`. Stored as NULL (never closed) or 1.
+    pub share_page_closed: bool,
     /// An encrypted upload's key (base64url of the 32 bytes) and, for a
     /// password, its salt (hex), so Replace File keeps the link. Never
     /// sent to the windows: they get `share_url`.
@@ -62,6 +69,12 @@ pub struct UploadRecord {
     pub share_url: Option<String>,
     /// Encrypted (docs/share-pages.md, part 5): its link is never formatted.
     pub encrypted: bool,
+    /// While the upload is in the bucket's trash (`trash`): when it went
+    /// there (Unix milliseconds) and its key there. Such records are left
+    /// out of history, the local API and every lookup by key or content
+    /// until a restore clears both.
+    pub trashed_at: Option<i64>,
+    pub trash_key: Option<String>,
 }
 
 impl UploadRecord {
@@ -87,6 +100,8 @@ pub struct NewRecord<'a> {
     /// Any other source and its name, when it's not a watched folder:
     /// `request:<ID>` with the request's title, `sharex` with "ShareX".
     pub source: Option<(&'a str, &'a str)>,
+    /// See `UploadRecord::request_note`.
+    pub request_note: Option<&'a str>,
     /// When it was uploaded, for one imported from elsewhere; none is now.
     pub created_at: Option<i64>,
     /// See `UploadRecord::share_page_key`.
@@ -113,7 +128,7 @@ pub struct History {
 
 macro_rules! columns {
     () => {
-        "id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at, expires_at, content_hash, source, source_name, replaced_at, share_page_key, encryption_key, encryption_salt"
+        "id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at, expires_at, content_hash, source, source_name, replaced_at, share_page_key, encryption_key, encryption_salt, request_note, share_page_closed, trashed_at, trash_key"
     };
 }
 const COLUMNS: &str = columns!();
@@ -164,7 +179,7 @@ impl History {
     fn record_from_row(&self, row: &Row) -> rusqlite::Result<UploadRecord> {
         let id: String = row.get(0)?;
         let thumbnail_path = self.thumbnails.path(&id).map(|path| path.to_string_lossy().into_owned());
-        let short = crate::short_links::store::split_active(row.get(17)?);
+        let short = crate::short_links::store::split_active(row.get(21)?);
         let share_page_key: Option<String> = row.get(14)?;
         let encryption_key: Option<String> = row.get(15)?;
         let encryption_salt: Option<String> = row.get(16)?;
@@ -186,6 +201,7 @@ impl History {
             content_hash: row.get(10)?,
             source: row.get(11)?,
             source_name: row.get(12)?,
+            request_note: row.get(17)?,
             replaced_at: row.get(13)?,
             has_thumbnail: thumbnail_path.is_some(),
             thumbnail_path,
@@ -193,9 +209,12 @@ impl History {
             short_provider: short.as_ref().map(|(_, provider, _)| provider.clone()),
             short_url: short.map(|(_, _, url)| url),
             share_page_key,
+            share_page_closed: row.get::<_, Option<bool>>(18)?.unwrap_or(false),
             encrypted: encryption_key.is_some(),
             encryption_key,
             encryption_salt,
+            trashed_at: row.get(19)?,
+            trash_key: row.get(20)?,
         })
     }
 
@@ -217,6 +236,7 @@ impl History {
             content_hash: record.content_hash.map(str::to_string),
             source: record.watched_folder.map(|(id, _)| watched_source(id)).or_else(|| record.source.map(|(source, _)| source.to_string())),
             source_name: record.watched_folder.or(record.source).map(|(_, name)| name.to_string()),
+            request_note: record.request_note.map(str::to_string),
             replaced_at: None,
             has_thumbnail: false,
             thumbnail_path: None,
@@ -228,13 +248,16 @@ impl History {
                 share_url(record.public_url, record.object_key, key, link_key)
             }),
             share_page_key,
+            share_page_closed: false,
             encrypted: encryption_key.is_some(),
             encryption_key,
             encryption_salt: record.encryption.and_then(|(_, salt)| salt.map(str::to_string)),
+            trashed_at: None,
+            trash_key: None,
         };
         let connection = self.connection.lock().unwrap();
         let result = connection.execute(
-            &format!("INSERT INTO uploads ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"),
+            &format!("INSERT INTO uploads ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"),
             params![
                 stored.id,
                 stored.local_filename,
@@ -252,7 +275,11 @@ impl History {
                 stored.replaced_at,
                 stored.share_page_key,
                 stored.encryption_key,
-                stored.encryption_salt
+                stored.encryption_salt,
+                stored.request_note,
+                stored.share_page_closed.then_some(true),
+                stored.trashed_at,
+                stored.trash_key
             ],
         );
         if let Err(error) = result {
@@ -261,10 +288,10 @@ impl History {
         stored
     }
 
-    /// Newest first.
+    /// Newest first, without the ones in the trash.
     pub fn all(&self) -> Vec<UploadRecord> {
         let connection = self.connection.lock().unwrap();
-        let Ok(mut statement) = connection.prepare(&format!("SELECT {SELECT_COLUMNS} FROM uploads ORDER BY created_at DESC")) else {
+        let Ok(mut statement) = connection.prepare(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE trashed_at IS NULL ORDER BY created_at DESC")) else {
             return Vec::new();
         };
         statement
@@ -273,11 +300,12 @@ impl History {
             .unwrap_or_default()
     }
 
-    /// Expiring uploads whose time is up at `now`, oldest first.
+    /// Expiring uploads whose time is up at `now`, oldest first. One in the
+    /// trash isn't at its key any more.
     pub fn expired(&self, now: i64) -> Vec<UploadRecord> {
         let connection = self.connection.lock().unwrap();
         let Ok(mut statement) = connection.prepare(&format!(
-            "SELECT {SELECT_COLUMNS} FROM uploads WHERE expires_at IS NOT NULL AND expires_at <= ?1 ORDER BY expires_at"
+            "SELECT {SELECT_COLUMNS} FROM uploads WHERE expires_at IS NOT NULL AND expires_at <= ?1 AND trashed_at IS NULL ORDER BY expires_at"
         )) else {
             return Vec::new();
         };
@@ -287,11 +315,12 @@ impl History {
             .unwrap_or_default()
     }
 
-    /// Earlier uploads of the same bytes to `destination_id`, newest first.
+    /// Earlier uploads of the same bytes to `destination_id`, newest first,
+    /// not counting the ones in the trash.
     pub fn with_content(&self, destination_id: &str, content_hash: &str) -> Vec<UploadRecord> {
         let connection = self.connection.lock().unwrap();
         let Ok(mut statement) = connection.prepare(&format!(
-            "SELECT {SELECT_COLUMNS} FROM uploads WHERE destination_id = ?1 AND content_hash = ?2 ORDER BY created_at DESC"
+            "SELECT {SELECT_COLUMNS} FROM uploads WHERE destination_id = ?1 AND content_hash = ?2 AND trashed_at IS NULL ORDER BY created_at DESC"
         )) else {
             return Vec::new();
         };
@@ -302,10 +331,11 @@ impl History {
     }
 
     /// Uploads that went to `object_key` in `destination_id`, newest first.
+    /// One in the trash isn't at its key any more.
     pub fn with_object(&self, destination_id: &str, object_key: &str) -> Vec<UploadRecord> {
         let connection = self.connection.lock().unwrap();
         let Ok(mut statement) = connection.prepare(&format!(
-            "SELECT {SELECT_COLUMNS} FROM uploads WHERE destination_id = ?1 AND object_key = ?2 ORDER BY created_at DESC"
+            "SELECT {SELECT_COLUMNS} FROM uploads WHERE destination_id = ?1 AND object_key = ?2 AND trashed_at IS NULL ORDER BY created_at DESC"
         )) else {
             return Vec::new();
         };
@@ -315,6 +345,7 @@ impl History {
             .unwrap_or_default()
     }
 
+    /// The record with this ID, in the trash or not (see `get_listed`).
     pub fn get(&self, id: &str) -> Option<UploadRecord> {
         let connection = self.connection.lock().unwrap();
         connection
@@ -322,6 +353,49 @@ impl History {
             .optional()
             .ok()
             .flatten()
+    }
+
+    /// `get`, but not one in the trash: what the local API finds by ID.
+    pub fn get_listed(&self, id: &str) -> Option<UploadRecord> {
+        self.get(id).filter(|record| record.trashed_at.is_none())
+    }
+
+    /// The uploads of `destination_id` in its trash.
+    pub fn trashed(&self, destination_id: &str) -> Vec<UploadRecord> {
+        let connection = self.connection.lock().unwrap();
+        let Ok(mut statement) = connection.prepare(&format!(
+            "SELECT {SELECT_COLUMNS} FROM uploads WHERE destination_id = ?1 AND trashed_at IS NOT NULL ORDER BY created_at DESC"
+        )) else {
+            return Vec::new();
+        };
+        statement
+            .query_map([destination_id], |row| self.record_from_row(row))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    }
+
+    /// The upload moved to the trash at `trash_key`.
+    pub fn set_trashed(&self, id: &str, trashed_at: i64, trash_key: &str) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET trashed_at = ?2, trash_key = ?3 WHERE id = ?1", params![id, trashed_at, trash_key]) {
+            log::error!("Could not update upload history: {error}");
+        }
+    }
+
+    /// Restored from the trash: back in history, at `moved_to` (a key and
+    /// its link) when it came back under another name.
+    pub fn restored(&self, id: &str, moved_to: Option<(&str, &str)>) {
+        let connection = self.connection.lock().unwrap();
+        let result = match moved_to {
+            Some((key, url)) => connection.execute(
+                "UPDATE uploads SET trashed_at = NULL, trash_key = NULL, object_key = ?2, public_url = ?3 WHERE id = ?1",
+                params![id, key, url],
+            ),
+            None => connection.execute("UPDATE uploads SET trashed_at = NULL, trash_key = NULL WHERE id = ?1", [id]),
+        };
+        if let Err(error) = result {
+            log::error!("Could not update upload history: {error}");
+        }
     }
 
     /// A file replaced in place: the entry keeps its ID, key, link, name and
@@ -386,7 +460,7 @@ impl History {
         let new_days = crate::expiry::days_in_key(new_key);
         let result = if new_days.is_some() && new_days == old_days {
             connection.execute(
-                "UPDATE uploads SET object_key = ?1, public_url = ?2 WHERE object_key = ?3 AND destination_id = ?4",
+                "UPDATE uploads SET object_key = ?1, public_url = ?2 WHERE object_key = ?3 AND destination_id = ?4 AND trashed_at IS NULL",
                 params![new_key, url, old_key, destination.id],
             )
         } else {
@@ -394,7 +468,7 @@ impl History {
                 .filter(|_| rules_active)
                 .map(|days| crate::expiry::expires_at(crate::util::now_millis(), days));
             connection.execute(
-                "UPDATE uploads SET object_key = ?1, public_url = ?2, expires_at = ?5 WHERE object_key = ?3 AND destination_id = ?4",
+                "UPDATE uploads SET object_key = ?1, public_url = ?2, expires_at = ?5 WHERE object_key = ?3 AND destination_id = ?4 AND trashed_at IS NULL",
                 params![new_key, url, old_key, destination.id, expires_at],
             )
         };
@@ -417,17 +491,68 @@ impl History {
     }
 
     /// Whether another upload than `except_id` shares the page at
-    /// `page_key` (the files of a gallery).
+    /// `page_key` (the files of a gallery), not counting ones in the trash.
     pub fn others_with_page(&self, destination_id: &str, page_key: &str, except_id: &str) -> bool {
         let connection = self.connection.lock().unwrap();
         connection
             .query_row(
-                "SELECT COUNT(*) FROM uploads WHERE destination_id = ?1 AND share_page_key = ?2 AND id != ?3",
+                "SELECT COUNT(*) FROM uploads WHERE destination_id = ?1 AND share_page_key = ?2 AND id != ?3 AND trashed_at IS NULL",
                 params![destination_id, page_key, except_id],
                 |row| row.get::<_, i64>(0),
             )
             .map(|count| count > 0)
             .unwrap_or(true)
+    }
+
+    /// Whether an upload of another file than `object_key` (one not in the
+    /// trash) opens the page at `page_key`: the page stays then when the
+    /// file goes to the trash.
+    pub fn page_used_by_others(&self, destination_id: &str, page_key: &str, object_key: &str) -> bool {
+        let connection = self.connection.lock().unwrap();
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM uploads WHERE destination_id = ?1 AND share_page_key = ?2 AND object_key != ?3 AND trashed_at IS NULL",
+                params![destination_id, page_key, object_key],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)
+            .unwrap_or(true)
+    }
+
+    /// Whether the link of the page at `page_key` is closed (any record
+    /// that shares it says so): where a rebuilt page is written.
+    pub fn page_closed(&self, destination_id: &str, page_key: &str) -> bool {
+        let connection = self.connection.lock().unwrap();
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM uploads WHERE destination_id = ?1 AND share_page_key = ?2 AND share_page_closed = 1",
+                params![destination_id, page_key],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)
+            .unwrap_or(false)
+    }
+
+    /// Where the page at `page_key` is written now: aside at
+    /// `<page_key>.closed` while its link is closed (Replace File keeps a
+    /// closed link closed).
+    pub fn page_write_key(&self, destination_id: &str, page_key: &str) -> String {
+        if self.page_closed(destination_id, page_key) {
+            crate::share_page::closed_key(page_key)
+        } else {
+            page_key.to_string()
+        }
+    }
+
+    /// Close Link / Reopen Link: every record that shares the page.
+    pub fn set_page_closed(&self, destination_id: &str, page_key: &str, closed: bool) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute(
+            "UPDATE uploads SET share_page_closed = ?3 WHERE destination_id = ?1 AND share_page_key = ?2",
+            params![destination_id, page_key, closed.then_some(true)],
+        ) {
+            log::error!("Could not update upload history: {error}");
+        }
     }
 
     /// The files of a gallery all point to its page.
@@ -442,7 +567,7 @@ impl History {
 
     fn ids_for(&self, key: &str, destination_id: &str) -> Vec<String> {
         let connection = self.connection.lock().unwrap();
-        let Ok(mut statement) = connection.prepare("SELECT id FROM uploads WHERE object_key = ?1 AND destination_id = ?2") else {
+        let Ok(mut statement) = connection.prepare("SELECT id FROM uploads WHERE object_key = ?1 AND destination_id = ?2 AND trashed_at IS NULL") else {
             return Vec::new();
         };
         statement
@@ -487,6 +612,15 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
         connection.execute_batch(
             "ALTER TABLE uploads ADD COLUMN share_page_key TEXT; ALTER TABLE uploads ADD COLUMN encryption_key TEXT; ALTER TABLE uploads ADD COLUMN encryption_salt TEXT;",
         )?;
+    }
+    if !has_column(connection, "uploads", "request_note")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN request_note TEXT;")?;
+    }
+    if !has_column(connection, "uploads", "share_page_closed")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN share_page_closed INTEGER;")?;
+    }
+    if !has_column(connection, "uploads", "trashed_at")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN trashed_at INTEGER; ALTER TABLE uploads ADD COLUMN trash_key TEXT;")?;
     }
     crate::short_links::store::prepare(connection)
 }
@@ -540,6 +674,7 @@ mod tests {
             s3_provider: None,
             request_cors_origin: None,
             ssh_host_key: None,
+            trash: None,
         }
     }
 
@@ -563,6 +698,9 @@ mod tests {
         assert!(has_column(&connection, "uploads", "expires_at").unwrap());
         assert!(has_column(&connection, "uploads", "content_hash").unwrap());
         assert!(has_column(&connection, "uploads", "source").unwrap());
+        assert!(has_column(&connection, "uploads", "request_note").unwrap());
+        assert!(has_column(&connection, "uploads", "share_page_closed").unwrap());
+        assert!(has_column(&connection, "uploads", "trash_key").unwrap());
 
         let thumbnails = LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None);
         let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails };
@@ -571,6 +709,7 @@ mod tests {
         assert_eq!(old.expires_at, None);
         assert_eq!(old.content_hash, None);
         assert_eq!(old.source, None);
+        assert!(!old.share_page_closed);
         assert!(history.expired(i64::MAX).is_empty());
     }
 
@@ -593,6 +732,7 @@ mod tests {
             content_hash: None,
             watched_folder: None,
             source: Some(("request:R1", "Logs")),
+            request_note: None,
             created_at: Some(1_000),
             share_page_key: page,
             encryption,
@@ -601,6 +741,10 @@ mod tests {
         let stored = history.get(&plain.id).unwrap();
         assert_eq!(stored.share_url.as_deref(), Some("https://img.example.com/a.png.html"));
         assert_eq!((stored.created_at, stored.source.as_deref(), stored.source_name.as_deref()), (1_000, Some("request:R1"), Some("Logs")));
+        assert_eq!(stored.request_note, None);
+        let noted = history.insert(NewRecord { request_note: Some("From the crash"), ..new("n.png", None, None) });
+        assert_eq!(history.get(&noted.id).unwrap().request_note.as_deref(), Some("From the crash"));
+        assert!(serde_json::to_string(&noted).unwrap().contains(r#""requestNote":"From the crash""#));
         let linked = history.insert(NewRecord { public_url: "https://img.example.com/e/X", ..new("e/X", Some("e/X.html"), Some(("KEY", None))) });
         assert_eq!(history.get(&linked.id).unwrap().share_url.as_deref(), Some("https://img.example.com/e/X.html#k=KEY"));
         assert_eq!(linked.share_url.as_deref(), Some("https://img.example.com/e/X.html#k=KEY"));
@@ -617,6 +761,65 @@ mod tests {
         history.delete(&b.id);
         assert!(!history.others_with_page(&destination.id, "a.png.gallery.html", &plain.id));
         assert_eq!(history.get(&plain.id).unwrap().share_page_key.as_deref(), Some("a.png.gallery.html"));
+        // Closing a page's link marks every record that shares it.
+        let c = history.insert(new("c.png", None, None));
+        history.set_share_page(std::slice::from_ref(&c.id), "a.png.gallery.html");
+        assert!(!history.page_closed(&destination.id, "a.png.gallery.html"));
+        history.set_page_closed(&destination.id, "a.png.gallery.html", true);
+        assert!(history.page_closed(&destination.id, "a.png.gallery.html"));
+        assert_eq!(history.page_write_key(&destination.id, "a.png.gallery.html"), "a.png.gallery.html.closed");
+        assert_eq!(history.page_write_key(&destination.id, "e/X.html"), "e/X.html");
+        assert!(history.get(&plain.id).unwrap().share_page_closed && history.get(&c.id).unwrap().share_page_closed);
+        assert!(!history.get(&linked.id).unwrap().share_page_closed);
+        assert!(serde_json::to_string(&history.get(&c.id).unwrap()).unwrap().contains(r#""sharePageClosed":true"#));
+        history.set_page_closed(&destination.id, "a.png.gallery.html", false);
+        assert!(!history.page_closed(&destination.id, "a.png.gallery.html"));
+        assert_eq!(history.page_write_key(&destination.id, "a.png.gallery.html"), "a.png.gallery.html");
+        assert!(!history.get(&plain.id).unwrap().share_page_closed);
+    }
+
+    #[test]
+    fn hides_uploads_in_the_trash() {
+        let connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let destination = destination();
+        let record = history.insert(NewRecord {
+            local_filename: "a.png",
+            object_key: "2026/a.png",
+            public_url: "https://img.example.com/2026/a.png",
+            destination: &destination,
+            mime_type: "image/png",
+            byte_size: 5,
+            expire_after_days: None,
+            content_hash: Some("h"),
+            watched_folder: None,
+            source: None,
+            request_note: None,
+            created_at: None,
+            share_page_key: Some("2026/a.png.html"),
+            encryption: None,
+        });
+        assert!(history.page_used_by_others(&destination.id, "2026/a.png.html", "2026/b.png"));
+        assert!(!history.page_used_by_others(&destination.id, "2026/a.png.html", "2026/a.png"));
+        history.set_trashed(&record.id, 1_000, ".aktar-trash/2026-12-04/2026/a.png");
+        // Left out of history, lookups by key, content and page, and the
+        // local API's lookup by ID.
+        assert!(history.all().is_empty());
+        assert!(history.with_object(&destination.id, "2026/a.png").is_empty());
+        assert!(history.with_content(&destination.id, "h").is_empty());
+        assert!(!history.page_used_by_others(&destination.id, "2026/a.png.html", "2026/b.png"));
+        assert!(history.get_listed(&record.id).is_none());
+        let trashed = history.trashed(&destination.id);
+        assert_eq!(trashed.len(), 1);
+        assert_eq!((trashed[0].trashed_at, trashed[0].trash_key.as_deref()), (Some(1_000), Some(".aktar-trash/2026-12-04/2026/a.png")));
+        // A restore under another name brings it back there.
+        history.restored(&record.id, Some(("2026/a-2.png", "https://img.example.com/2026/a-2.png")));
+        let restored = history.get_listed(&record.id).unwrap();
+        assert_eq!((restored.trashed_at, restored.trash_key), (None, None));
+        assert_eq!((restored.object_key.as_str(), restored.public_url.as_str()), ("2026/a-2.png", "https://img.example.com/2026/a-2.png"));
+        assert_eq!(restored.share_url.as_deref(), Some("https://img.example.com/2026/a.png.html"));
+        assert_eq!(history.all().len(), 1);
     }
 
     #[test]
@@ -637,6 +840,7 @@ mod tests {
             content_hash: Some("old"),
             watched_folder: None,
             source: None,
+            request_note: None,
             created_at: None,
             share_page_key: None,
             encryption: None,
@@ -677,6 +881,7 @@ mod tests {
             content_hash: None,
             watched_folder: Some(("F1", "Screenshots")),
             source: None,
+            request_note: None,
             created_at: None,
             share_page_key: None,
             encryption: None,
@@ -721,6 +926,7 @@ mod tests {
             content_hash: Some("abc"),
             watched_folder: None,
             source: None,
+            request_note: None,
             created_at: None,
             share_page_key: None,
             encryption: None,

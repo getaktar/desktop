@@ -23,11 +23,22 @@ use crate::uploads::{JobState, RequestSource, UploadInput};
 /// How long a request link can be valid: 1 hour, 1 day, 7 days (SigV4
 /// presigned URLs can't live longer).
 pub const DURATIONS: [u64; 3] = [3600, 86_400, 604_800];
+
+/// The option nearest a request's own length (seconds), for Clone.
+pub fn nearest_duration(length: i64) -> u64 {
+    DURATIONS.into_iter().min_by_key(|duration| (*duration as i64 - length).unsigned_abs()).unwrap_or(86_400)
+}
 pub const SLOT_COUNTS: [u32; 4] = [1, 5, 10, 20];
 pub const SIZE_LIMITS: [u64; 4] = [100_000_000, 1_000_000_000, 2_000_000_000, 5_000_000_000];
 const MAX_TITLE_CHARS: usize = 100;
 const MAX_NOTE_CHARS: usize = 1000;
 const MAX_NAME_CHARS: usize = 200;
+/// A sender's message, as the page cuts it.
+pub const MAX_SENDER_NOTE_CHARS: usize = 500;
+/// At most this many extensions in `accept`.
+pub const MAX_ACCEPT_COUNT: usize = 30;
+/// An extension is 1 to this many of `a-z0-9`.
+const MAX_EXTENSION_CHARS: usize = 16;
 const MAX_META_BYTES: u64 = 4096;
 /// A file sent without its metadata is taken once it's this old.
 const META_WAIT_MILLIS: i64 = 10 * 60_000;
@@ -56,6 +67,13 @@ pub struct FileRequest {
     pub received: u32,
     #[serde(default)]
     pub closed_at: Option<String>,
+    /// The extensions it takes (lowercase, no dot); none takes any. Left
+    /// out of the file when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept: Option<Vec<String>>,
+    /// Where to post when files arrive (`request_webhook`); none for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook: Option<String>,
 }
 
 impl FileRequest {
@@ -132,6 +150,11 @@ pub fn new_id() -> String {
     crate::share_page::random_alphanumeric(10)
 }
 
+/// A request's page, the link that's sent.
+pub fn page_key(id: &str) -> String {
+    format!("{}index.html", prefix(id))
+}
+
 /// The keys of slot `index` (1-based): the file and its metadata.
 pub fn slot_keys(id: &str, index: u32) -> (String, String) {
     let prefix = prefix(id);
@@ -151,14 +174,71 @@ pub fn sanitized_name(raw: &str, index: u32) -> String {
     }
 }
 
-/// The name in a slot's metadata (`{ v, name, type, size, sent }`); its
-/// `type` is ignored, the destination decides the Content-Type.
+/// The name in a slot's metadata (`{ v, name, type, size, sent, note }`);
+/// its `type` is ignored, the destination decides the Content-Type.
 pub fn name_from_meta(data: &[u8], index: u32) -> String {
-    let name = serde_json::from_slice::<serde_json::Value>(data)
-        .ok()
-        .and_then(|meta| meta.get("name").and_then(serde_json::Value::as_str).map(str::to_string))
-        .unwrap_or_default();
+    let name = meta_string(data, "name").unwrap_or_default();
     sanitized_name(&name, index)
+}
+
+/// The sender's message in a slot's metadata, cleaned up, or none.
+pub fn note_from_meta(data: &[u8]) -> Option<String> {
+    sanitized_note(meta_string(data, "note").as_deref())
+}
+
+fn meta_string(data: &[u8], key: &str) -> Option<String> {
+    if data.len() as u64 > MAX_META_BYTES {
+        return None;
+    }
+    serde_json::from_slice::<serde_json::Value>(data).ok()?.get(key)?.as_str().map(str::to_string)
+}
+
+/// A sender's message as kept: no control characters but line breaks and
+/// tabs, trimmed, at most 500 characters; none when nothing's left.
+pub fn sanitized_note(raw: Option<&str>) -> Option<String> {
+    let kept: String = raw?.chars().filter(|&c| c == '\n' || c == '\t' || !c.is_control()).collect();
+    let note: String = kept.trim().chars().take(MAX_SENDER_NOTE_CHARS).collect();
+    (!note.is_empty()).then_some(note)
+}
+
+// MARK: - File types
+
+/// Why the file types typed couldn't be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AcceptError {
+    /// Something that isn't an extension (1-16 of a-z, 0-9).
+    Invalid(String),
+    TooMany,
+}
+
+/// "png, .JPG pdf" as ["png", "jpg", "pdf"]: split on commas, semicolons
+/// and spaces, a leading dot dropped, lowercased, duplicates removed.
+/// Empty text is any type ([]).
+pub fn parse_accept(text: &str) -> Result<Vec<String>, AcceptError> {
+    let mut result: Vec<String> = Vec::new();
+    for part in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|part| !part.is_empty()) {
+        let lowered = part.to_lowercase();
+        let extension = lowered.strip_prefix('.').unwrap_or(&lowered);
+        let count = extension.chars().count();
+        if !(1..=MAX_EXTENSION_CHARS).contains(&count) || !extension.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(AcceptError::Invalid(part.to_string()));
+        }
+        if !result.iter().any(|known| known == extension) {
+            result.push(extension.to_string());
+        }
+    }
+    if result.len() > MAX_ACCEPT_COUNT {
+        return Err(AcceptError::TooMany);
+    }
+    Ok(result)
+}
+
+/// Whether a file name's extension is one the request takes. Any name
+/// passes an empty list; a name without an extension passes no other.
+pub fn is_accepted(name: &str, accept: Option<&[String]>) -> bool {
+    let Some(accept) = accept.filter(|accept| !accept.is_empty()) else { return true };
+    let extension = crate::util::split_extension(name).1.to_lowercase();
+    !extension.is_empty() && accept.contains(&extension)
 }
 
 /// What to do with a slot, from what's listed under the request's prefix.
@@ -325,7 +405,7 @@ pub fn page_origin(destination: &DestinationConfig) -> Option<String> {
 // MARK: - Creating
 
 /// What the "Request Files" dialog asks for.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewRequest {
     pub destination_id: Option<String>,
@@ -334,6 +414,12 @@ pub struct NewRequest {
     pub seconds: u64,
     pub slot_count: u32,
     pub max_bytes: u64,
+    /// Extensions as typed ("png, jpg"); empty takes any.
+    #[serde(default)]
+    pub accept: String,
+    /// The notify URL as typed; empty for none.
+    #[serde(default)]
+    pub webhook: String,
 }
 
 /// Why a request couldn't be made.
@@ -371,6 +457,8 @@ pub async fn create(core: &SharedCore, new: NewRequest) -> Result<FileRequest, C
     if !DURATIONS.contains(&new.seconds) || !SLOT_COUNTS.contains(&new.slot_count) || !SIZE_LIMITS.contains(&new.max_bytes) {
         return Err(t!("The request could not be made.").into());
     }
+    let accept = parse_accept(&new.accept).map_err(|_| t!("Write file types as extensions, such as png, jpg or pdf."))?;
+    let webhook = crate::request_webhook::normalized(&new.webhook)?;
     let credentials = crate::credentials::load(&destination.id).map_err(|error| error.to_string())?;
     let storage = crate::storage::backend(&destination, &credentials)?;
     // Presigned PUTs and CORS rules are S3's; another kind can't take
@@ -394,8 +482,8 @@ pub async fn create(core: &SharedCore, new: NewRequest) -> Result<FileRequest, C
     let note = clipped(&new.note, MAX_NOTE_CHARS);
     let mut page = crate::share_page::Page::new(crate::share_page::Kind::Request, &crate::i18n::current(), now);
     page.expires = Some(crate::share_page::iso8601(expires));
-    page.request = Some(crate::share_page::Request { title: title.clone(), note: note.clone(), max_bytes: new.max_bytes, conditional, slots });
-    let page_key = format!("{}index.html", prefix(&id));
+    page.request = Some(crate::share_page::Request { title: title.clone(), note: note.clone(), max_bytes: new.max_bytes, conditional, slots, accept: accept.clone() });
+    let page_key = page_key(&id);
     provider.put_page(&page_key, crate::share_page::build_page(&page)).await?;
     let link = match destination.temporary_link_seconds() {
         Some(_) => provider.temporary_url(&page_key, new.seconds).await?,
@@ -413,10 +501,104 @@ pub async fn create(core: &SharedCore, new: NewRequest) -> Result<FileRequest, C
         link,
         received: 0,
         closed_at: None,
+        accept: (!accept.is_empty()).then_some(accept),
+        webhook,
     };
     core.requests.mutate(|requests| requests.push(request.clone()));
     core.notify(events::REQUESTS_CHANGED);
     Ok(request)
+}
+
+// MARK: - Extend and Clone
+
+/// Clone: the "Request Files" dialog filled in with everything but the ID
+/// and the link. The duration is the request's own length, rounded to the
+/// nearest option.
+pub fn clone_draft(request: &FileRequest) -> NewRequest {
+    let length = crate::util::parse_iso8601(&request.expires_at).unwrap_or(0) - crate::util::parse_iso8601(&request.created_at).unwrap_or(0);
+    NewRequest {
+        destination_id: Some(request.destination_id.clone()),
+        title: request.title.clone(),
+        note: request.note.clone(),
+        seconds: nearest_duration(length / 1000),
+        slot_count: request.slot_count,
+        max_bytes: request.max_bytes,
+        accept: request.accept.as_deref().unwrap_or_default().join(", "),
+        webhook: request.webhook.clone().unwrap_or_default(),
+    }
+}
+
+/// `clone_draft` of a saved request.
+pub fn clone_of(core: &SharedCore, id: &str) -> Option<NewRequest> {
+    core.requests.get(id).map(|request| clone_draft(&request))
+}
+
+/// What Extend did: the request as saved, and whether its link changed (a
+/// destination that signs its links).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Extension {
+    pub request: FileRequest,
+    pub link_changed: bool,
+}
+
+/// Extend (docs/share-pages.md, "Extend and Clone"): every slot is
+/// presigned again for `seconds` from now (same keys, same conditional
+/// rule) and the page is written again at the same key, keeping its
+/// `created`. Slots already used stay used: their objects are there, and a
+/// conditional PUT to them gets 412.
+pub async fn extend(core: &SharedCore, id: &str, seconds: u64) -> Result<Extension, String> {
+    let request = core.requests.get(id).filter(|request| request.closed_at.is_none()).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    let destination = core
+        .destinations
+        .find(Some(&request.destination_id))
+        .filter(|destination| destination.id == request.destination_id)
+        .ok_or_else(|| t!("This upload’s destination was removed."))?;
+    if !DURATIONS.contains(&seconds) {
+        return Err(t!("The request could not be made."));
+    }
+    let credentials = crate::credentials::load(&destination.id).map_err(|error| error.to_string())?;
+    let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
+    let provider = storage.s3_if(destination.capabilities().file_requests).ok_or_else(|| StorageError::Unsupported.to_string())?;
+    let conditional = destination.capabilities().conditional_writes;
+    let mut slots = Vec::new();
+    for index in 1..=request.slot_count.max(1) {
+        let (file_key, meta_key) = slot_keys(&request.id, index);
+        slots.push(crate::share_page::Slot {
+            file: provider.presigned_put(&file_key, "application/octet-stream", conditional, seconds).await.map_err(|error| error.to_string())?,
+            meta: provider.presigned_put(&meta_key, "application/json", conditional, seconds).await.map_err(|error| error.to_string())?,
+        });
+    }
+    let now = crate::util::now_millis();
+    let expires = now + seconds as i64 * 1000;
+    let created = crate::util::parse_iso8601(&request.created_at).unwrap_or(now);
+    let mut page = crate::share_page::Page::new(crate::share_page::Kind::Request, &crate::i18n::current(), created);
+    page.expires = Some(crate::share_page::iso8601(expires));
+    page.request = Some(crate::share_page::Request {
+        title: request.title.clone(),
+        note: request.note.clone(),
+        max_bytes: request.max_bytes,
+        conditional,
+        slots,
+        accept: request.accept.clone().unwrap_or_default(),
+    });
+    let page_key = page_key(&request.id);
+    provider.put_page(&page_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
+    let link = match destination.temporary_link_seconds() {
+        Some(_) => Some(provider.temporary_url(&page_key, seconds).await.map_err(|error| error.to_string())?),
+        None => None,
+    };
+    let expires_at = crate::share_page::iso8601(expires);
+    // The latest state: a check may have counted files meanwhile.
+    core.requests.update(&request.id, |saved| {
+        saved.expires_at = expires_at.clone();
+        if let Some(link) = &link {
+            saved.link = link.clone();
+        }
+    });
+    core.notify(events::REQUESTS_CHANGED);
+    let updated = core.requests.get(&request.id).unwrap_or(request.clone());
+    Ok(Extension { link_changed: updated.link != request.link, request: updated })
 }
 
 /// Adds Aktar's CORS rule when the page will upload to another origin,
@@ -482,11 +664,20 @@ pub async fn check_all(core: &SharedCore) {
         let Ok(credentials) = crate::credentials::load(&destination.id) else { continue };
         let Ok(provider) = crate::storage::backend(&destination, &credentials) else { continue };
         match collect(core, &provider, &destination, &request, now).await {
-            Ok(0) => {}
+            Ok(found) if found.is_empty() => {}
             Ok(found) => {
                 let title = if request.title.is_empty() { t!("File Request") } else { request.title.clone() };
-                let body = if found == 1 { t!("Received 1 file") } else { t!("Received {0} files", found) };
+                let mut body = if found.len() == 1 { t!("Received 1 file") } else { t!("Received {0} files", found.len()) };
+                // One file with a message: the message too.
+                if let [Collected { note: Some(note), .. }] = found.as_slice() {
+                    body.push('\n');
+                    body.push_str(&crate::request_webhook::quoted(note));
+                }
                 crate::uploads::show_notification(core, &title, &body);
+                if let Some(webhook) = request.webhook.clone() {
+                    let temporary_links = destination.temporary_link_seconds().is_some();
+                    tauri::async_runtime::spawn(notify_webhook(webhook, request.clone(), found, temporary_links));
+                }
             }
             Err(error) => log::info!("Could not check file request {}: {error}", request.id),
         }
@@ -498,8 +689,35 @@ pub async fn check_all(core: &SharedCore) {
     core.notify(events::REQUESTS_CHANGED);
 }
 
-/// Starts collecting each slot that has a file; returns how many.
-async fn collect(core: &SharedCore, provider: &Backend, destination: &DestinationConfig, request: &FileRequest, now: i64) -> Result<usize, StorageError> {
+/// A file a check started collecting.
+struct Collected {
+    name: String,
+    size: i64,
+    note: Option<String>,
+    /// The upload's public URL once it's in history; none when it failed
+    /// or was cancelled.
+    done: tokio::sync::oneshot::Receiver<Option<String>>,
+}
+
+/// The notify URL hears of the files that made it into history, once
+/// their uploads are done (`temporary_links`: their links are left out).
+async fn notify_webhook(url: String, request: FileRequest, found: Vec<Collected>, temporary_links: bool) {
+    let mut files = Vec::new();
+    for collected in found {
+        if let Ok(Some(public_url)) = collected.done.await {
+            files.push(crate::request_webhook::File {
+                name: collected.name,
+                size: collected.size,
+                url: (!temporary_links).then_some(public_url),
+                note: collected.note,
+            });
+        }
+    }
+    crate::request_webhook::send(&url, &request, &files).await;
+}
+
+/// Starts collecting each slot that has a file; returns them.
+async fn collect(core: &SharedCore, provider: &Backend, destination: &DestinationConfig, request: &FileRequest, now: i64) -> Result<Vec<Collected>, StorageError> {
     let mut objects = Vec::new();
     let mut token = None;
     loop {
@@ -510,7 +728,7 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
             break;
         }
     }
-    let mut found = 0;
+    let mut found = Vec::new();
     for index in 1..=request.slot_count {
         let SlotState::Ready { has_meta, size } = slot_state(&objects, &request.id, index, now) else { continue };
         let busy = format!("{}/{index}", request.id);
@@ -525,13 +743,19 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
             core.requests.collecting.lock().unwrap().remove(&busy);
             continue;
         }
-        let name = match has_meta {
+        let (name, sender_note) = match has_meta {
             true => match provider.get_small(&meta_key, MAX_META_BYTES).await {
-                Ok(Some((data, _))) => name_from_meta(&data, index),
-                _ => sanitized_name("", index),
+                Ok(Some((data, _))) => (name_from_meta(&data, index), note_from_meta(&data)),
+                _ => (sanitized_name("", index), None),
             },
-            false => sanitized_name("", index),
+            false => (sanitized_name("", index), None),
         };
+        // The page checks the type too; one sent around it goes unread.
+        if !is_accepted(&name, request.accept.as_deref()) {
+            let _ = provider.delete_many(&[file_key, meta_key]).await;
+            core.requests.collecting.lock().unwrap().remove(&busy);
+            continue;
+        }
         // Saved under a plain name (the sender's could be one Windows
         // can't use); the upload goes by the sender's.
         let folder = std::env::temp_dir().join(format!("aktar-request-{}", crate::util::new_id()));
@@ -561,24 +785,30 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
             }
         }
         let input = UploadInput {
-            original_filename: name,
+            original_filename: name.clone(),
             temporary_folder: Some(folder),
-            request: Some(RequestSource { request_id: request.id.clone(), title: request.title.clone() }),
+            request: Some(RequestSource { request_id: request.id.clone(), title: request.title.clone(), note: sender_note.clone() }),
             ..UploadInput::from_path(path)
         };
         let Some(queued) = crate::uploads::enqueue(core, vec![input], Some(destination.clone())).into_iter().next() else {
             core.requests.collecting.lock().unwrap().remove(&busy);
             continue;
         };
-        found += 1;
+        let (done_sender, done) = tokio::sync::oneshot::channel();
+        found.push(Collected { name, size, note: sender_note, done });
         // Once it's in history, the copy in the request's folder goes.
         let (core, destination, request_id) = (core.clone(), destination.clone(), request.id.clone());
         let mut receiver = queued.receiver;
         tauri::async_runtime::spawn(async move {
+            // Told once: the notify URL doesn't wait for a retry.
+            let mut done_sender = Some(done_sender);
             loop {
                 let state = receiver.borrow_and_update().clone();
                 match state {
-                    JobState::Succeeded { .. } => {
+                    JobState::Succeeded { public_url, .. } => {
+                        if let Some(sender) = done_sender.take() {
+                            let _ = sender.send(Some(public_url));
+                        }
                         if let Ok(credentials) = crate::credentials::load(&destination.id) {
                             if let Ok(storage) = crate::storage::backend(&destination, &credentials) {
                                 let _ = storage.delete_many(&[file_key, meta_key]).await;
@@ -589,6 +819,11 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
                         break;
                     }
                     JobState::Cancelled => break,
+                    JobState::Failed { .. } => {
+                        if let Some(sender) = done_sender.take() {
+                            let _ = sender.send(None);
+                        }
+                    }
                     _ => {}
                 }
                 if receiver.changed().await.is_err() {
@@ -673,6 +908,46 @@ pub fn close_for_destination(core: &SharedCore, destination: &DestinationConfig)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clones_with_the_nearest_duration() {
+        assert_eq!(nearest_duration(3600), 3600);
+        assert_eq!(nearest_duration(5 * 3600), 3600);
+        assert_eq!(nearest_duration(2 * 86_400), 86_400);
+        assert_eq!(nearest_duration(6 * 86_400), 7 * 86_400);
+        assert_eq!(page_key("abc"), ".aktar/requests/abc/index.html");
+        let request = FileRequest {
+            id: "abc".into(),
+            destination_id: "D1".into(),
+            title: "Logs".into(),
+            note: "Please".into(),
+            created_at: "2026-12-01T10:00:00Z".into(),
+            // Extended once: 30 hours after it was made.
+            expires_at: "2026-12-02T16:00:00Z".into(),
+            slot_count: 5,
+            max_bytes: 100_000_000,
+            link: "https://x/.aktar/requests/abc/index.html".into(),
+            received: 2,
+            closed_at: Some("2026-12-02T17:00:00Z".into()),
+            accept: Some(vec!["png".into(), "pdf".into()]),
+            webhook: Some("https://ntfy.sh/x".into()),
+        };
+        assert_eq!(
+            clone_draft(&request),
+            NewRequest {
+                destination_id: Some("D1".into()),
+                title: "Logs".into(),
+                note: "Please".into(),
+                seconds: 86_400,
+                slot_count: 5,
+                max_bytes: 100_000_000,
+                accept: "png, pdf".into(),
+                webhook: "https://ntfy.sh/x".into(),
+            }
+        );
+        let plain = clone_draft(&FileRequest { accept: None, webhook: None, ..request });
+        assert_eq!((plain.accept.as_str(), plain.webhook.as_str()), ("", ""));
+    }
 
     #[test]
     fn sanitizes_names() {
@@ -821,5 +1096,56 @@ mod tests {
         assert!(request.is_checked_at(expires + GRACE_MILLIS));
         assert!(!request.is_checked_at(expires + GRACE_MILLIS + 1));
         assert_eq!(serde_json::to_string(&requests).unwrap(), json);
+        // Older files have no file types or notify URL: none.
+        assert_eq!((request.accept.as_ref(), request.webhook.as_ref()), (None, None));
+        let mut typed = request.clone();
+        typed.accept = Some(vec!["png".into()]);
+        typed.webhook = Some("https://ntfy.sh/x".into());
+        let written = serde_json::to_string(&typed).unwrap();
+        assert!(written.ends_with(r#""closedAt":null,"accept":["png"],"webhook":"https://ntfy.sh/x"}"#), "{written}");
+        assert_eq!(serde_json::from_str::<FileRequest>(&written).unwrap(), typed);
+    }
+
+    #[test]
+    fn older_requests_still_load() {
+        let json = r#"[{"id":"r1","destinationId":"7F0C5C7A-8D7B-4C3C-9C55-2C5E2B1E9A11","title":"","note":"","createdAt":"2026-11-10T10:00:00Z","expiresAt":"2026-11-11T10:00:00Z","slotCount":5,"maxBytes":100,"link":"https://x/y","received":0}]"#;
+        let requests: Vec<FileRequest> = serde_json::from_str(json).unwrap();
+        assert_eq!(requests[0].accept, None);
+        assert_eq!(requests[0].webhook, None);
+    }
+
+    #[test]
+    fn parses_file_types() {
+        assert_eq!(parse_accept(""), Ok(vec![]));
+        assert_eq!(parse_accept(" png, .JPG  pdf;png "), Ok(vec!["png".to_string(), "jpg".into(), "pdf".into()]));
+        assert_eq!(parse_accept("png, image/*"), Err(AcceptError::Invalid("image/*".into())));
+        assert!(parse_accept("averyveryverylongext").is_err());
+        assert!(parse_accept(&"a".repeat(16)).is_ok());
+        assert!(parse_accept(".").is_err());
+        let many: Vec<String> = (1..=31).map(|index| format!("e{index}")).collect();
+        assert_eq!(parse_accept(&many.join(",")), Err(AcceptError::TooMany));
+        assert_eq!(parse_accept(&many[..30].join(",")).unwrap().len(), 30);
+    }
+
+    #[test]
+    fn checks_file_types() {
+        let png = vec!["png".to_string()];
+        assert!(is_accepted("a.exe", None));
+        assert!(is_accepted("a", Some(&[])));
+        assert!(is_accepted("Shot.PNG", Some(&png)));
+        assert!(!is_accepted("shot.png.exe", Some(&png)));
+        assert!(!is_accepted("upload-3", Some(&png)));
+    }
+
+    #[test]
+    fn reads_and_cleans_the_senders_note() {
+        let meta = br#"{"v":1,"name":"a.png","note":"  Hi\u0007 there\nsecond line  "}"#;
+        assert_eq!(name_from_meta(meta, 1), "a.png");
+        assert_eq!(note_from_meta(meta).as_deref(), Some("Hi there\nsecond line"));
+        assert_eq!(note_from_meta(br#"{"v":1,"name":"a"}"#), None);
+        assert_eq!(note_from_meta(br#"{"note":42}"#), None);
+        assert_eq!(sanitized_note(Some("   ")), None);
+        assert_eq!(sanitized_note(Some("a\tb\r\n")).as_deref(), Some("a\tb"));
+        assert_eq!(sanitized_note(Some(&"x".repeat(600))).map(|note| note.chars().count()), Some(500));
     }
 }

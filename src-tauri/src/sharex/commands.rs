@@ -394,6 +394,7 @@ pub async fn sharex_import(core: Core<'_>, choices: ImportChoices) -> Result<Sha
         // The first one becomes the default only when there was none.
         core.destinations.add(config.clone());
         let saved = core.destinations.find(Some(&config.id)).unwrap_or(config);
+        crate::trash::set_up_rule_in_background(&core, &saved);
         by_review.insert(candidate.review_id.clone(), saved.clone());
         if let Some(base) = &candidate.sharex_base_url {
             matchers.push((base.clone(), saved.clone()));
@@ -482,6 +483,7 @@ fn import_history(core: &SharedCore, entries: &[HistoryEntry], matchers: &[(Stri
             content_hash: None,
             watched_folder: None,
             source: Some(("sharex", "ShareX")),
+            request_note: None,
             created_at: entry.date_time,
             share_page_key: None,
             encryption: None,

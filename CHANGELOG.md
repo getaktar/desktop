@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-04
+
+### Added
+
+- Watermark per destination under Image Processing: a text (drawn with
+  Inter, SIL OFL, see THIRD_PARTY_NOTICES.md) or a logo, in a corner or the
+  middle, at 30, 50, 80 or 100% opacity and 10, 20 or 30% of the photo's
+  width. The logo stays on this computer.
+- Trash: deleting a file moves it to `.aktar-trash/<date>/` in the bucket
+  for 30 days, and Library > Trash restores it with the same link. "Keep
+  Deleted Files for 30 Days" per destination, on by default.
+- Share pages: Close Link and Reopen Link.
+- File requests: Extend and Clone, allowed file types, a message from the
+  sender and a Notify URL (ntfy, Slack, Discord or JSON).
+
+### Fixed
+
+- Local API: object keys with `..` or other unsafe parts are refused, at
+  most 32 connections are served at once, an encrypted upload returns its
+  share page link, and the status says `windows` or `linux` as it should.
+- WebDAV: addresses with `..` path parts are refused.
+
 ## [0.19.0] - 2026-11-30
 
 ### Added

@@ -137,6 +137,42 @@ pub async fn read_private_key_file(window: tauri::WebviewWindow) -> Result<Optio
     Ok(Some(text.trim().to_string()))
 }
 
+/// "Choose Image..." for a watermark logo: a PNG or JPEG, read and made
+/// into the PNG that's kept (base64), or None when the dialog was
+/// cancelled. Nothing is saved until the destination is.
+#[tauri::command]
+pub async fn pick_watermark_logo(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    use base64::Engine as _;
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    window.dialog().file().set_parent(&window).add_filter("PNG, JPEG", &["png", "jpg", "jpeg"]).pick_file(move |path| {
+        let _ = sender.send(path);
+    });
+    let Some(path) = receiver.await.ok().flatten() else { return Ok(None) };
+    let unreadable = || t!("That image couldn't be read. Choose a PNG or JPEG.");
+    let path = path.into_path().map_err(|_| unreadable())?;
+    let png = tauri::async_runtime::spawn_blocking(move || {
+        let too_big = std::fs::metadata(&path).map_or(true, |metadata| metadata.len() > crate::image_processing::MAX_SOURCE_BYTES);
+        if too_big {
+            return Err(unreadable());
+        }
+        let data = std::fs::read(&path).map_err(|_| unreadable())?;
+        crate::watermark::normalized_logo(&data)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(Some(base64::engine::general_purpose::STANDARD.encode(png)))
+}
+
+/// The watermark logo kept for a destination (base64 PNG), for the form.
+#[tauri::command]
+pub fn watermark_logo(core: Core, id: String) -> Option<String> {
+    use base64::Engine as _;
+    let folder = crate::watermark::data_dir(&core.app)?;
+    let data = std::fs::read(crate::watermark::logo_path(&folder, &id)?).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(data))
+}
+
 /// Adds a destination (when `config.id` is empty) or updates one. Leaving
 /// the credential fields empty while editing keeps the stored ones.
 ///
@@ -151,6 +187,9 @@ pub async fn read_private_key_file(window: tauri::WebviewWindow) -> Result<Optio
 /// `short_link_token`: the one typed in Short Links; without one the saved
 /// token stays while the provider does, and none is kept with short links
 /// off.
+///
+/// `watermark_logo`: a logo from `pick_watermark_logo` (base64 PNG) to keep
+/// for this destination, an empty one removes it, none leaves it as it is.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn save_destination(
@@ -161,7 +200,20 @@ pub fn save_destination(
     delete_old_thumbnails: Option<bool>,
     cloudflare_token: Option<String>,
     short_link_token: Option<String>,
+    watermark_logo: Option<String>,
 ) -> Result<DestinationConfig, String> {
+    // Checked before anything is saved; it comes from the window.
+    let watermark_logo = match watermark_logo {
+        None => None,
+        Some(logo) if logo.is_empty() => Some(None),
+        Some(logo) => {
+            use base64::Engine as _;
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(logo)
+                .map_err(|_| t!("That image couldn't be read. Choose a PNG or JPEG."))?;
+            Some(Some(crate::watermark::normalized_logo(&data)?))
+        }
+    };
     let is_new = config.id.is_empty();
     if is_new {
         config.id = crate::util::new_id();
@@ -177,6 +229,10 @@ pub fn save_destination(
         .flatten()
         .and_then(|(saved, prefix)| credentials::load(&saved.id).ok().map(|keys| (saved, prefix, keys)));
     let saved = store_destination(&core, config, credentials, rules, is_new)?;
+    if let Some(logo) = watermark_logo {
+        let folder = crate::watermark::data_dir(&core.app).ok_or("No data folder")?;
+        crate::watermark::store_logo(&folder, &saved.id, logo.as_deref())?;
+    }
     // Without a zone ID the token has nothing to purge, so it goes too.
     let token = if saved.cloudflare_zone_id.is_none() { Some(String::new()) } else { cloudflare_token };
     if let Some(token) = token {
@@ -269,6 +325,10 @@ fn store_destination(
         // Rows from the old bucket shouldn't expire against the new one.
         FormRules::NotChecked if reconnected => expiry::record(core, &config.id, None),
         FormRules::NotChecked => {}
+    }
+    // The trash rule goes in next to the expiry rules (`trash`).
+    if let Some(saved) = core.destinations.find(Some(&config.id)).filter(|saved| saved.id == config.id) {
+        crate::trash::set_up_rule_in_background(core, &saved);
     }
     core.notify(events::DESTINATIONS_CHANGED);
     Ok(config)
@@ -408,6 +468,7 @@ pub fn duplicate_destination(core: Core, id: String) -> Result<DestinationConfig
     if let Some(check) = expiry::cached(&core, &original.id) {
         expiry::record(&core, &copy.id, Some(check));
     }
+    crate::trash::set_up_rule_in_background(&core, &copy);
     core.destinations.add(copy.clone());
     core.notify(events::DESTINATIONS_CHANGED);
     Ok(copy)
@@ -634,6 +695,10 @@ pub fn remove_destination(core: Core, id: String) {
     core.destinations.remove(&id);
     thumbnails::remote::forget_destination(&core, &id);
     expiry::record(&core, &id, None);
+    crate::trash::record_rule(&core, &id, false);
+    if let Some(folder) = crate::watermark::data_dir(&core.app) {
+        let _ = crate::watermark::store_logo(&folder, &id, None);
+    }
     core.notify(events::DESTINATIONS_CHANGED);
 }
 
@@ -891,6 +956,30 @@ pub async fn close_request(core: Core<'_>, id: String) -> Result<(), String> {
     crate::file_requests::close(&core, &id).await
 }
 
+/// "Extend": valid for `seconds` from now (see `file_requests::extend`).
+#[tauri::command]
+pub async fn extend_request(core: Core<'_>, id: String, seconds: u64) -> Result<crate::file_requests::Extension, String> {
+    crate::file_requests::extend(&core, &id, seconds).await
+}
+
+/// "Clone…": what the Request Files dialog starts with.
+#[tauri::command]
+pub fn clone_request(core: Core, id: String) -> Option<crate::file_requests::NewRequest> {
+    crate::file_requests::clone_of(&core, &id)
+}
+
+/// "Close Link…" on an upload with a share page or a gallery.
+#[tauri::command]
+pub async fn close_page_link(core: Core<'_>, id: String) -> Result<(), String> {
+    uploads::close_page_link(&core, &id).await
+}
+
+/// "Reopen Link".
+#[tauri::command]
+pub async fn reopen_page_link(core: Core<'_>, id: String) -> Result<(), String> {
+    uploads::reopen_page_link(&core, &id).await
+}
+
 /// Removes a closed request from the list.
 #[tauri::command]
 pub fn forget_request(core: Core, id: String) {
@@ -1036,6 +1125,31 @@ pub async fn delete_remote(core: Core<'_>, ids: Vec<String>) -> Result<HashMap<S
         }
     }
     Ok(failures)
+}
+
+// MARK: - Trash
+
+/// The Trash view: per destination with Trash on, what's in its trash.
+#[tauri::command]
+pub async fn trash_list(core: Core<'_>) -> Result<Vec<crate::trash::TrashGroup>, String> {
+    Ok(crate::trash::groups(&core).await)
+}
+
+/// Where a restore would put the file, and whether that's another name.
+#[tauri::command]
+pub async fn trash_restore_target(core: Core<'_>, destination_id: String, trash_key: String) -> Result<crate::trash::RestoreTarget, String> {
+    crate::trash::restore_target(&core, &destination_id, &trash_key).await
+}
+
+#[tauri::command]
+pub async fn trash_restore(core: Core<'_>, destination_id: String, trash_key: String, key: String) -> Result<(), String> {
+    crate::trash::restore(&core, &destination_id, &trash_key, &key).await
+}
+
+/// Delete for Good and Empty Trash.
+#[tauri::command]
+pub async fn trash_delete(core: Core<'_>, destination_id: String, keys: Vec<String>) -> Result<(), String> {
+    crate::trash::delete_for_good(&core, &destination_id, keys).await
 }
 
 #[tauri::command]
@@ -1184,12 +1298,21 @@ pub async fn list_objects(
     let hidden = thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     listing.folders.retain(|folder| !thumbnails::is_hidden_folder(folder, &hidden));
     listing.objects.retain(|object| !thumbnails::is_thumbnail(&object.key, &hidden));
+    // The trash has a view of its own (`trash`).
+    listing.folders.retain(|folder| !crate::trash::is_trash_key(folder));
+    listing.objects.retain(|object| !crate::trash::is_trash_key(&object.key));
     Ok(listing)
 }
 
 #[tauri::command]
 pub async fn bucket_delete(core: Core<'_>, destination_id: String, key: String) -> Result<(), String> {
     let (destination, storage) = storage_for(&core, &destination_id)?;
+    if destination.uses_trash() {
+        // To the trash, its history entries with it (`trash`).
+        crate::trash::trash_object(&core, &key, &destination, &storage).await.map_err(|error| error.to_string())?;
+        core.notify(events::HISTORY_CHANGED);
+        return Ok(());
+    }
     let prefixes = thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     bucket::delete_object(&storage, &key, &prefixes).await.map_err(|error| error.to_string())?;
     thumbnails::remote::forget(&core, &destination.id, &key);

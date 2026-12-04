@@ -74,6 +74,7 @@ import {
   rulesStatusMessage,
   temporaryLinkLabel,
   withoutScheme,
+  deleteMessage,
 } from "../lib/format";
 import { useDestinations, useHistory, useJobs, useLive, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
 import { sharex, type ShareXStatus } from "../lib/sharex";
@@ -927,7 +928,7 @@ function RecentRow({
       <ConfirmDialog
         open={confirmingDelete}
         title={t("Delete “{0}” from {1}?", record.localFilename, record.destinationName)}
-        message={t("The remote file will be removed and its link may stop working. This can’t be undone.")}
+        message={deleteMessage(1, destinations.some((d) => d.id === record.destinationId && d.trash !== false), t)}
         confirmLabel={t("Delete Remote File")}
         destructive
         onCancel={() => setConfirmingDelete(false)}

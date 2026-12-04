@@ -784,6 +784,22 @@ impl S3Provider {
         }
     }
 
+    /// Makes sure the bucket empties `.aktar-trash/` after 30 days
+    /// (`trash`), with the same care as the expiry rules: the other rules
+    /// go back as they came, nothing is written when it's there, and it's
+    /// read back afterwards.
+    pub async fn ensure_trash_rule(&self) -> Result<(), StorageError> {
+        let existing = self.lifecycle_rules().await?.unwrap_or_default();
+        let Some(xml) = crate::expiry::merged_with_trash(&existing) else { return Ok(()) };
+        self.put_lifecycle(Some(xml)).await?;
+        let written = self.lifecycle_rules().await?.unwrap_or_default();
+        if crate::expiry::trash_rule_in_place(&written) {
+            Ok(())
+        } else {
+            Err(StorageError::Unknown(t!("The provider didn't keep the lifecycle rules.")))
+        }
+    }
+
     /// Which of the `tmp/{N}d/` folders already hold files while their rule
     /// isn't in place yet. Setting the rules up makes the bucket delete
     /// those too, including ones older than N days, so the user is asked
@@ -1450,6 +1466,7 @@ mod tests {
             s3_provider: None,
             request_cors_origin: None,
             ssh_host_key: None,
+            trash: None,
         }
     }
 
@@ -1586,6 +1603,7 @@ mod live_tests {
             s3_provider: None,
             request_cors_origin: None,
             ssh_host_key: None,
+            trash: None,
         };
         // Moto takes any key unless it's started with authentication on.
         let credentials = StorageCredentials {

@@ -408,6 +408,9 @@ export function installMockBackend(route: string) {
           return null;
         case "has_cloudflare_token":
           return false;
+        case "watermark_logo":
+        case "pick_watermark_logo":
+          return null;
         case "check_cloudflare_token":
           return (args.token as string | null) ? null : Promise.reject("Invalid API Token");
         case "test_destination_hook":
@@ -448,6 +451,32 @@ export function installMockBackend(route: string) {
           return null;
         case "delete_remote":
           return {};
+        case "trash_list":
+          return [
+            {
+              destinationId: destinations[0]?.id ?? "",
+              destinationName: destinations[0]?.name ?? "",
+              items: [
+                {
+                  trashKey: ".aktar-trash/2026-12-01/2026/12/x7Kp2.png",
+                  originalKey: "2026/12/x7Kp2.png",
+                  name: "x7Kp2.png",
+                  folder: "2026/12",
+                  deletedOn: "2026-12-01",
+                  size: 184_320,
+                  daysLeft: 27,
+                  companions: [],
+                },
+              ],
+              allKeys: [".aktar-trash/2026-12-01/2026/12/x7Kp2.png"],
+              error: null,
+            },
+          ];
+        case "trash_restore_target":
+          return { key: "2026/12/x7Kp2-2.png", name: "x7Kp2-2.png", renamed: true };
+        case "trash_restore":
+        case "trash_delete":
+          return null;
         case "get_settings":
           return settings;
         case "update_settings": {
@@ -547,7 +576,20 @@ export function installMockBackend(route: string) {
         case "list_requests":
           return mockRequests;
         case "create_request": {
-          const request = args.request as { title: string; note: string; seconds: number; slotCount: number; maxBytes: number; destinationId: string | null };
+          const request = args.request as {
+            title: string;
+            note: string;
+            seconds: number;
+            slotCount: number;
+            maxBytes: number;
+            destinationId: string | null;
+            accept: string;
+            webhook: string;
+          };
+          const accept = request.accept
+            .split(/[\s,;]+/)
+            .filter(Boolean)
+            .map((part) => part.replace(/^\./, "").toLowerCase());
           const now = Date.now();
           const made = {
             id: `R${now}`,
@@ -561,6 +603,8 @@ export function installMockBackend(route: string) {
             link: `https://img.example.com/.aktar/requests/R${now}/index.html`,
             received: 0,
             closedAt: null,
+            accept: accept.length ? [...new Set(accept)] : null,
+            webhook: request.webhook.trim() || null,
           };
           mockRequests = [made, ...mockRequests];
           return made;
@@ -569,6 +613,32 @@ export function installMockBackend(route: string) {
           return null;
         case "close_request":
           mockRequests = mockRequests.map((request) => (request.id === args.id ? { ...request, closedAt: new Date().toISOString() } : request));
+          return null;
+        case "extend_request": {
+          const expiresAt = new Date(Date.now() + (args.seconds as number) * 1000).toISOString();
+          mockRequests = mockRequests.map((request) => (request.id === args.id ? { ...request, expiresAt } : request));
+          return { request: mockRequests.find((request) => request.id === args.id), linkChanged: false };
+        }
+        case "clone_request": {
+          const request = mockRequests.find((candidate) => candidate.id === args.id) as
+            | { destinationID: string; title: string; note: string; createdAt: string; expiresAt: string; slotCount: number; maxBytes: number; accept?: string[] | null; webhook?: string | null }
+            | undefined;
+          if (!request) return null;
+          const length = (Date.parse(request.expiresAt) - Date.parse(request.createdAt)) / 1000;
+          const seconds = [3600, 86_400, 604_800].reduce((best, value) => (Math.abs(value - length) < Math.abs(best - length) ? value : best));
+          return {
+            destinationId: request.destinationID,
+            title: request.title,
+            note: request.note,
+            seconds,
+            slotCount: request.slotCount,
+            maxBytes: request.maxBytes,
+            accept: (request.accept ?? []).join(", "),
+            webhook: request.webhook ?? "",
+          };
+        }
+        case "close_page_link":
+        case "reopen_page_link":
           return null;
         case "forget_request":
           mockRequests = mockRequests.filter((request) => request.id !== args.id);

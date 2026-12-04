@@ -99,6 +99,10 @@ body {
   overflow-wrap: anywhere;
 }
 
+.keep-lines {
+  white-space: pre-wrap;
+}
+
 .pre-line {
   white-space: pre-line;
 }
@@ -123,6 +127,13 @@ body {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+/* A destination's watermark logo in its form. */
+.watermark-logo {
+  max-width: 80px;
+  max-height: 32px;
+  object-fit: contain;
 }
 
 .inline-row.wrap {

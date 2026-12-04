@@ -163,6 +163,7 @@ pub fn destination(name: &str, account: &str, bucket: &str, public_base_url: &st
         s3_provider: None,
         request_cors_origin: None,
         ssh_host_key: None,
+        trash: None,
     }
 }
 

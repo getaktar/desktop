@@ -36,11 +36,34 @@ pub fn check_key(key: &str) -> Result<(), String> {
     }
 }
 
+/// Whether `key` has a "." or ".." segment, which a server or an HTTP
+/// client could resolve to another object (or outside a WebDAV root).
+pub fn has_dot_segment(key: &str) -> bool {
+    key.split('/').any(|segment| matches!(segment, "." | ".."))
+}
+
+/// Checks the key of an object that's already there (the local API's
+/// delete, move source, replace, thumbnail and link routes), as the Mac
+/// app does: buckets can hold keys with empty segments, a leading "/",
+/// "\" or ":", so only what could be resolved to another object is
+/// refused: "." and ".." segments, and control characters (in the Mac
+/// app's words).
+pub fn check_existing_key(key: &str) -> Result<(), String> {
+    if key.chars().any(char::is_control) {
+        Err(t!("A name or path can’t contain control characters."))
+    } else if has_dot_segment(key) {
+        Err(t!("A name or path can’t have “.” or “..” as a folder or file name."))
+    } else {
+        Ok(())
+    }
+}
+
 /// A folder the user typed, checked with `check_key`: "" for the bucket
-/// root, otherwise "a/b/" with exactly one trailing slash.
+/// root ("", or a lone "/"), otherwise "a/b/" with exactly one trailing slash.
 pub fn checked_folder(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    // A lone "/" is the bucket root too, as the Raycast extension sends it.
+    if trimmed.is_empty() || trimmed == "/" {
         return Ok(String::new());
     }
     check_key(trimmed)?;
@@ -209,8 +232,22 @@ mod tests {
         assert_eq!(checked_folder(" ").unwrap(), "");
         assert_eq!(checked_folder("a/b").unwrap(), "a/b/");
         assert_eq!(checked_folder("a/b/").unwrap(), "a/b/");
-        assert!(checked_folder("/").is_err());
+        assert_eq!(checked_folder("/").unwrap(), "");
+        assert_eq!(checked_folder(" / ").unwrap(), "");
+        assert!(checked_folder("//").is_err());
+        assert!(checked_folder("/a").is_err());
         assert!(checked_folder("a/../b").is_err());
+    }
+
+    #[test]
+    fn existing_keys_only_refuse_what_resolves_elsewhere() {
+        // Keys a bucket can hold, which new keys may not use.
+        for good in ["a", "/a", "a//b", "a\\b.png", "a:b.png", "a/b/", "a/...", ".env", "a/.b"] {
+            assert!(check_existing_key(good).is_ok(), "{good:?}");
+        }
+        for bad in ["..", ".", "../a", "a/..", "a/../../b", "/../x", "a/./b", "./", "a//../b", "a\u{0}b", "a\nb", "a\u{7f}"] {
+            assert!(check_existing_key(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

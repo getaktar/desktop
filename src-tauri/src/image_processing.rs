@@ -5,7 +5,8 @@
 //! everything else are left as they are.
 //!
 //! The pixels are decoded with the EXIF orientation applied, scaled down if
-//! they're bigger than the destination allows, and encoded again. The
+//! they're bigger than the destination allows, watermarked (see
+//! `watermark`), and encoded again. The
 //! destination's "Image metadata" policy then decides what EXIF the new
 //! file gets; the color profile is always kept, or the pixels converted to
 //! sRGB where the format can't carry one.
@@ -97,7 +98,9 @@ impl Target {
 
 /// What a photo becomes, or None when it's uploaded as it is: no format
 /// change, no compression for its format, and no need to resize.
-fn plan(source: Source, has_alpha: bool, settings: ImageProcessing, resizing: bool) -> Option<Target> {
+/// `resizing` is true for any change to the pixels: a resize or a
+/// watermark, which re-encodes a photo in its own format.
+fn plan(source: Source, has_alpha: bool, settings: &ImageProcessing, resizing: bool) -> Option<Target> {
     match settings.format {
         // Lossless WebP for a transparent PNG (screenshots, logos) when no
         // compression was picked, so nothing is lost but the size.
@@ -137,8 +140,15 @@ pub fn within_pixel_limit(width: u32, height: u32) -> bool {
 
 /// A processed copy of `path`, or None when it's uploaded as it is (not a
 /// photo this handles, too big, or nothing to change). A photo that can't
-/// be decoded is uploaded as it is too, as if processing were off.
-pub fn process(path: &Path, settings: ImageProcessing, policy: ImageMetadataPolicy) -> Result<Option<Processed>, String> {
+/// be decoded is uploaded as it is too, as if processing were off. A
+/// watermark that can't be drawn is left out. `logo` is the destination's
+/// watermark logo, if it has one.
+pub fn process(
+    path: &Path,
+    settings: &ImageProcessing,
+    policy: ImageMetadataPolicy,
+    logo: Option<&DynamicImage>,
+) -> Result<Option<Processed>, String> {
     let size = std::fs::metadata(path).map_err(|error| error.to_string())?.len();
     if size > MAX_SOURCE_BYTES {
         return Ok(None);
@@ -148,19 +158,38 @@ pub fn process(path: &Path, settings: ImageProcessing, policy: ImageMetadataPoli
     let Some(decoded) = decoded else { return Ok(None) };
     let (width, height) = (decoded.image.width(), decoded.image.height());
     let resizing = settings.max_long_edge.is_some_and(|max| width.max(height) > max);
-    let Some(target) = plan(source, decoded.image.color().has_alpha(), settings, resizing) else { return Ok(None) };
+    // A logo whose file is gone falls back to the text, or to none: the
+    // rest of the processing still applies then (as on the Mac).
+    let watermarking = settings
+        .watermark
+        .as_ref()
+        .is_some_and(|w| (w.logo == Some(true) && logo.is_some()) || w.clean_text().is_some());
+    let Some(target) = plan(source, decoded.image.color().has_alpha(), settings, resizing || watermarking) else { return Ok(None) };
 
     let mut image = decoded.image;
     if let Some(max) = settings.max_long_edge.filter(|_| resizing) {
         image = image.resize(max, max, FilterType::Lanczos3);
+    }
+    let mut watermarked = false;
+    if let Some(watermark) = settings.watermark.as_ref().filter(|_| watermarking) {
+        match watermark.draw(&image, logo) {
+            Some(marked) => {
+                image = marked;
+                watermarked = true;
+            }
+            // Text the font can't draw: the rest still applies, if
+            // there's any.
+            None if plan(source, image.color().has_alpha(), settings, resizing).is_none() => return Ok(None),
+            None => {}
+        }
     }
     let exif = decoded.exif.as_deref().and_then(|exif| image_metadata::exif_for_reencoded(exif, policy));
     let encoded = encode(&image, target, decoded.icc.as_deref(), exif.as_deref())?;
 
     let same_format = target.is_format_of(source);
     // Recompressing in the same format that didn't make the file smaller
-    // isn't worth the quality it costs.
-    if same_format && !resizing && encoded.len() as u64 >= size {
+    // isn't worth the quality it costs. A watermark is worth it.
+    if same_format && !resizing && !watermarked && encoded.len() as u64 >= size {
         return Ok(None);
     }
     let extension = if same_format { None } else { Some(target.extension()) };
@@ -489,34 +518,34 @@ mod tests {
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
     fn settings(format: ImageFormat, quality: Option<u8>, max_long_edge: Option<u32>) -> ImageProcessing {
-        ImageProcessing { format, quality, max_long_edge }
+        ImageProcessing { format, quality, max_long_edge, watermark: None }
     }
 
     #[test]
     fn plans_what_each_photo_becomes() {
         let off = settings(ImageFormat::Original, None, None);
         for source in [Source::Jpeg, Source::Png, Source::Heif, Source::Webp { lossless: false }, Source::Tiff, Source::Bmp] {
-            assert_eq!(plan(source, false, off, false), None, "{source:?}");
+            assert_eq!(plan(source, false, &off, false), None, "{source:?}");
         }
         let webp = settings(ImageFormat::Webp, None, None);
-        assert_eq!(plan(Source::Jpeg, false, webp, false), Some(Target::WebpLossy(90)));
-        assert_eq!(plan(Source::Png, true, webp, false), Some(Target::WebpLossless));
-        assert_eq!(plan(Source::Png, false, webp, false), Some(Target::WebpLossy(90)));
-        assert_eq!(plan(Source::Png, true, settings(ImageFormat::Webp, Some(65), None), false), Some(Target::WebpLossy(65)));
-        assert_eq!(plan(Source::Heif, false, settings(ImageFormat::Avif, Some(80), None), false), Some(Target::Avif(80)));
+        assert_eq!(plan(Source::Jpeg, false, &webp, false), Some(Target::WebpLossy(90)));
+        assert_eq!(plan(Source::Png, true, &webp, false), Some(Target::WebpLossless));
+        assert_eq!(plan(Source::Png, false, &webp, false), Some(Target::WebpLossy(90)));
+        assert_eq!(plan(Source::Png, true, &settings(ImageFormat::Webp, Some(65), None), false), Some(Target::WebpLossy(65)));
+        assert_eq!(plan(Source::Heif, false, &settings(ImageFormat::Avif, Some(80), None), false), Some(Target::Avif(80)));
 
         // Keeping the format: lossy ones are recompressed, lossless ones
         // only change when resized.
         let medium = settings(ImageFormat::Original, Some(80), None);
-        assert_eq!(plan(Source::Jpeg, false, medium, false), Some(Target::Jpeg(80)));
-        assert_eq!(plan(Source::Webp { lossless: false }, false, medium, false), Some(Target::WebpLossy(80)));
-        assert_eq!(plan(Source::Heif, false, medium, false), None);
-        assert_eq!(plan(Source::Heif, false, medium, true), Some(Target::Jpeg(80)));
-        assert_eq!(plan(Source::Png, false, medium, false), None);
-        assert_eq!(plan(Source::Png, false, medium, true), Some(Target::Png));
-        assert_eq!(plan(Source::Tiff, false, off, true), Some(Target::Tiff));
-        assert_eq!(plan(Source::Jpeg, false, off, true), Some(Target::Jpeg(90)));
-        assert_eq!(plan(Source::Webp { lossless: true }, true, off, true), Some(Target::WebpLossless));
+        assert_eq!(plan(Source::Jpeg, false, &medium, false), Some(Target::Jpeg(80)));
+        assert_eq!(plan(Source::Webp { lossless: false }, false, &medium, false), Some(Target::WebpLossy(80)));
+        assert_eq!(plan(Source::Heif, false, &medium, false), None);
+        assert_eq!(plan(Source::Heif, false, &medium, true), Some(Target::Jpeg(80)));
+        assert_eq!(plan(Source::Png, false, &medium, false), None);
+        assert_eq!(plan(Source::Png, false, &medium, true), Some(Target::Png));
+        assert_eq!(plan(Source::Tiff, false, &off, true), Some(Target::Tiff));
+        assert_eq!(plan(Source::Jpeg, false, &off, true), Some(Target::Jpeg(90)));
+        assert_eq!(plan(Source::Webp { lossless: true }, true, &off, true), Some(Target::WebpLossless));
     }
 
     #[test]
@@ -557,7 +586,7 @@ mod tests {
     #[test]
     fn converts_a_photo_to_webp_without_its_location() {
         let original = Path::new(FIXTURES).join("location.jpg");
-        let processed = process(&original, settings(ImageFormat::Webp, Some(80), Some(1024)), ImageMetadataPolicy::RemoveLocation)
+        let processed = process(&original, &settings(ImageFormat::Webp, Some(80), Some(1024)), ImageMetadataPolicy::RemoveLocation, None)
             .unwrap()
             .unwrap();
         assert_eq!(processed.new_extension, Some("webp"));
@@ -577,10 +606,10 @@ mod tests {
     #[test]
     fn writes_no_metadata_for_remove_all() {
         let original = Path::new(FIXTURES).join("location.jpg");
-        let processed = process(&original, settings(ImageFormat::Webp, None, None), ImageMetadataPolicy::RemoveAll).unwrap().unwrap();
+        let processed = process(&original, &settings(ImageFormat::Webp, None, None), ImageMetadataPolicy::RemoveAll, None).unwrap().unwrap();
         assert!(exif_tags(&std::fs::read(&processed.path).unwrap()).is_empty());
         image_metadata::remove_copy(&processed.path);
-        let kept = process(&original, settings(ImageFormat::Original, None, Some(1024)), ImageMetadataPolicy::KeepAll).unwrap();
+        let kept = process(&original, &settings(ImageFormat::Original, None, Some(1024)), ImageMetadataPolicy::KeepAll, None).unwrap();
         // Smaller than 1024 already: nothing to do.
         let source = image::open(&original).unwrap();
         if source.width().max(source.height()) <= 1024 {
@@ -591,7 +620,7 @@ mod tests {
     #[test]
     fn resizes_without_upscaling() {
         let png = sample("shot.png", 3000, 1500, true);
-        let processed = process(&png, settings(ImageFormat::Original, None, Some(1920)), ImageMetadataPolicy::RemoveLocation)
+        let processed = process(&png, &settings(ImageFormat::Original, None, Some(1920)), ImageMetadataPolicy::RemoveLocation, None)
             .unwrap()
             .unwrap();
         assert_eq!(processed.new_extension, None);
@@ -601,9 +630,9 @@ mod tests {
         assert!(resized.color().has_alpha());
         image_metadata::remove_copy(&processed.path);
 
-        assert!(process(&png, settings(ImageFormat::Original, None, Some(3840)), ImageMetadataPolicy::RemoveLocation).unwrap().is_none());
+        assert!(process(&png, &settings(ImageFormat::Original, None, Some(3840)), ImageMetadataPolicy::RemoveLocation, None).unwrap().is_none());
         // A transparent PNG becomes lossless WebP, keeping its alpha.
-        let webp = process(&png, settings(ImageFormat::Webp, None, Some(3840)), ImageMetadataPolicy::RemoveLocation).unwrap().unwrap();
+        let webp = process(&png, &settings(ImageFormat::Webp, None, Some(3840)), ImageMetadataPolicy::RemoveLocation, None).unwrap().unwrap();
         let data = std::fs::read(&webp.path).unwrap();
         assert_eq!(&data[12..16], b"VP8L");
         let decoded = image::load_from_memory(&data).unwrap();
@@ -616,14 +645,14 @@ mod tests {
     #[test]
     fn plans_jpeg_and_png() {
         let jpeg = |quality| settings(ImageFormat::Jpeg, quality, None);
-        assert_eq!(plan(Source::Heif, false, jpeg(None), false), Some(Target::Jpeg(DEFAULT_QUALITY)));
-        assert_eq!(plan(Source::Png, true, jpeg(Some(80)), false), Some(Target::Jpeg(80)));
-        assert_eq!(plan(Source::Jpeg, false, jpeg(None), false), None);
-        assert_eq!(plan(Source::Jpeg, false, jpeg(Some(65)), false), Some(Target::Jpeg(65)));
-        assert_eq!(plan(Source::Jpeg, false, jpeg(None), true), Some(Target::Jpeg(DEFAULT_QUALITY)));
+        assert_eq!(plan(Source::Heif, false, &jpeg(None), false), Some(Target::Jpeg(DEFAULT_QUALITY)));
+        assert_eq!(plan(Source::Png, true, &jpeg(Some(80)), false), Some(Target::Jpeg(80)));
+        assert_eq!(plan(Source::Jpeg, false, &jpeg(None), false), None);
+        assert_eq!(plan(Source::Jpeg, false, &jpeg(Some(65)), false), Some(Target::Jpeg(65)));
+        assert_eq!(plan(Source::Jpeg, false, &jpeg(None), true), Some(Target::Jpeg(DEFAULT_QUALITY)));
         let png = settings(ImageFormat::Png, Some(80), None);
-        assert_eq!(plan(Source::Png, false, png, false), None);
-        assert_eq!(plan(Source::Webp { lossless: false }, false, png, false), Some(Target::Png));
+        assert_eq!(plan(Source::Png, false, &png, false), None);
+        assert_eq!(plan(Source::Webp { lossless: false }, false, &png, false), Some(Target::Png));
     }
 
     #[test]
@@ -639,7 +668,7 @@ mod tests {
     #[test]
     fn encodes_avif() {
         let jpeg = sample("photo.jpg", 640, 480, false);
-        let processed = process(&jpeg, settings(ImageFormat::Avif, Some(65), None), ImageMetadataPolicy::RemoveLocation).unwrap().unwrap();
+        let processed = process(&jpeg, &settings(ImageFormat::Avif, Some(65), None), ImageMetadataPolicy::RemoveLocation, None).unwrap().unwrap();
         assert_eq!(processed.new_extension, Some("avif"));
         let data = std::fs::read(&processed.path).unwrap();
         assert_eq!(&data[4..12], b"ftypavif");
@@ -698,7 +727,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let bomb = directory.join("bomb.bmp");
         std::fs::write(&bomb, bmp_header(40_000, 40_000)).unwrap();
-        let result = process(&bomb, settings(ImageFormat::Webp, Some(80), Some(1024)), ImageMetadataPolicy::RemoveAll);
+        let result = process(&bomb, &settings(ImageFormat::Webp, Some(80), Some(1024)), ImageMetadataPolicy::RemoveAll, None);
         assert!(matches!(result, Ok(None)), "{result:?}");
         std::fs::remove_dir_all(&directory).unwrap();
     }

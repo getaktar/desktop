@@ -40,10 +40,10 @@ import { FallbackImage, Preview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { shortLinkMenu } from "../../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../../components/temporaryLinkMenu";
-import { api, errorMessage, type DestinationConfig, type Job, type UploadRecord } from "../../lib/api";
-import { dayBucket, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay } from "../../lib/format";
+import { api, errorMessage, usesTrash, type DestinationConfig, type Job, type UploadRecord } from "../../lib/api";
+import { dayBucket, deleteMessage, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay } from "../../lib/format";
 import { hasTextSelection, useDestinations, useFlag, useHistory, useJobs, useSelection, useSettings } from "../../lib/hooks";
-import { useI18n } from "../../lib/i18n";
+import { useI18n, type Translate } from "../../lib/i18n";
 import { DetailRow, LinkSection } from "./BucketView";
 import { ShortLinkSection } from "./ShortLinkSection";
 
@@ -70,6 +70,8 @@ export function HistoryView({ active }: { active: boolean }) {
   const [zoomed, setZoomed] = useState<UploadRecord | null>(null);
   const [destinations] = useDestinations();
   const [qrRecord, setQrRecord] = useState<UploadRecord | null>(null);
+  /** Close Link asks first. */
+  const [pendingClose, setPendingClose] = useState<UploadRecord | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
 
@@ -177,6 +179,7 @@ export function HistoryView({ active }: { active: boolean }) {
       { label: t("Reveal Details"), onClick: () => selection.set([record.id]) },
       "divider",
       { label: t("Replace File…"), onClick: () => replace(record) },
+      ...pageLinkMenu(record, t, setPendingClose),
       { label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) },
       { label: t("Remove from History"), destructive: true, onClick: () => removeFromHistory([record]) },
     ];
@@ -359,6 +362,7 @@ export function HistoryView({ active }: { active: boolean }) {
             onRetryDeletion={() => deleteRemote([selectedRecords[0]])}
             onRemove={() => removeFromHistory([selectedRecords[0]])}
             onReplace={() => replace(selectedRecords[0])}
+            onCloseLink={() => setPendingClose(selectedRecords[0])}
           />
         ) : isEmpty ? (
           <EmptyLibrary onUpload={chooseAndUpload} />
@@ -371,13 +375,29 @@ export function HistoryView({ active }: { active: boolean }) {
 
       <ContextMenu state={contextMenu} onClose={() => setContextMenu(null)} />
       <ConfirmDialog
+        open={pendingClose !== null}
+        title={t("Close this link?")}
+        message={t("The page will say it's no longer available. The file itself stays in your bucket and its own link still works.")}
+        confirmLabel={t("Close Link")}
+        onCancel={() => setPendingClose(null)}
+        onConfirm={() => {
+          const record = pendingClose;
+          setPendingClose(null);
+          if (record) api.closePageLink(record.id).catch((error) => showPageLinkError(errorMessage(error), t));
+        }}
+      />
+      <ConfirmDialog
         open={pendingDeletion.length > 0}
         title={deleteTitle}
-        message={
-          pendingDeletion.length > 1
-            ? t("The remote files will be removed and their links may stop working. This can’t be undone.")
-            : t("The remote file will be removed and its link may stop working. This can’t be undone.")
-        }
+        message={deleteMessage(
+          pendingDeletion.length,
+          // To the trash only when every one's destination keeps one.
+          pendingDeletion.every((record) => {
+            const destination = destinations.find((destination) => destination.id === record.destinationId);
+            return destination !== undefined && usesTrash(destination);
+          }),
+          t,
+        )}
         confirmLabel={pendingDeletion.length > 1 ? t("Delete Remote Files") : t("Delete Remote File")}
         destructive
         onCancel={() => setPendingDeletion([])}
@@ -507,6 +527,7 @@ function UploadDetail(props: {
   onRetryDeletion: () => void;
   onRemove: () => void;
   onReplace: () => void;
+  onCloseLink: (record: UploadRecord) => void;
 }) {
   const { t, locale } = useI18n();
   const { record } = props;
@@ -540,6 +561,7 @@ function UploadDetail(props: {
     { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
     "divider",
     { label: t("Replace File…"), onClick: props.onReplace },
+    ...pageLinkMenu(record, t, props.onCloseLink),
     props.deleting
       ? { label: t("Deleting…"), disabled: true, onClick: () => {} }
       : { label: t("Delete Remote File…"), destructive: true, onClick: props.onDelete },
@@ -605,6 +627,8 @@ function UploadDetail(props: {
           </Text>
           <DetailRow label={t("Destination")} value={record.destinationName} />
           {sourceLabel(record, t) && <DetailRow label={t("Source")} value={sourceLabel(record, t) ?? ""} />}
+          {record.requestNote && <DetailRow label={t("Message")} value={record.requestNote} multiline />}
+          {record.sharePageClosed && <DetailRow label={t("Link")} value={t("Closed")} />}
           <DetailRow label={t("File size")} value={formatBytes(record.byteSize, locale)} />
           <DetailRow
             label={t("Uploaded")}
@@ -682,6 +706,21 @@ function ZoomedPreview({ record, onClose }: { record: UploadRecord | null; onClo
       </DialogSurface>
     </Dialog>
   );
+}
+
+/** Close Link… / Reopen Link for an upload with a share page or a gallery
+ * (docs/share-pages.md, "Closing a page's link"). Close asks first
+ * (`onClose`); Reopen doesn't. */
+function pageLinkMenu(record: UploadRecord, t: Translate, onClose: (record: UploadRecord) => void): MenuEntry[] {
+  if (!record.sharePageKey) return [];
+  if (record.sharePageClosed) {
+    return [{ label: t("Reopen Link"), onClick: () => api.reopenPageLink(record.id).catch((error) => showPageLinkError(errorMessage(error), t)) }];
+  }
+  return [{ label: t("Close Link…"), onClick: () => onClose(record) }];
+}
+
+function showPageLinkError(text: string, t: Translate) {
+  message(text, { title: t("The link couldn't be changed"), kind: "warning" }).catch(() => {});
 }
 
 /** Signing happens locally, so this only shows when the upload's

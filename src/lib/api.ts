@@ -152,6 +152,9 @@ export interface DestinationConfig {
   /** SFTP: the server's public key (`ssh-ed25519 AAAA...`), trusted on
    * first use; saving the form keeps the one Test Connection showed. */
   sshHostKey?: string | null;
+  /** "Keep Deleted Files for 30 Days" (src-tauri/src/trash.rs): only
+   * false turns it off; missing or null is on. */
+  trash?: boolean | null;
   /** SFTP: its `SHA256:...` fingerprint (from `list_destinations` only). */
   sshHostKeyFingerprint?: string;
 }
@@ -312,6 +315,24 @@ export interface ImageProcessing {
   /** The longest side photos are scaled down to (one of `imageSizes`);
    * null keeps their size. */
   maxLongEdge: number | null;
+  /** Drawn on each photo (docs/watermark.md); absent is none. */
+  watermark?: Watermark | null;
+}
+
+export type WatermarkPosition = "topLeft" | "topRight" | "bottomLeft" | "bottomRight" | "center";
+export const watermarkPositions: WatermarkPosition[] = ["topLeft", "topRight", "bottomLeft", "bottomRight", "center"];
+/** Percent. */
+export const watermarkOpacities = [30, 50, 80, 100];
+
+/** A text or a logo drawn on photos before they're uploaded. Both set:
+ * the logo. The logo's PNG is kept on this PC (`watermarkLogo`). */
+export interface Watermark {
+  text?: string | null;
+  logo?: boolean | null;
+  position: WatermarkPosition;
+  opacity: number;
+  /** The mark's width as a percent of the photo's: 10, 20 or 30. */
+  scale: number;
 }
 
 /** "Light", "Medium" and "Strong" compression. */
@@ -403,6 +424,8 @@ export interface UploadRecord {
   source?: string | null;
   /** The watched folder's name at the time. */
   sourceName?: string | null;
+  /** The message a file request's sender wrote on the request page. */
+  requestNote?: string | null;
   /** When the file was last replaced in place (Unix milliseconds), or null. */
   replacedAt?: number | null;
   hasThumbnail: boolean;
@@ -415,6 +438,8 @@ export interface UploadRecord {
   shortProvider?: string | null;
   /** The key of the upload's share page or gallery page, if it has one. */
   sharePageKey?: string | null;
+  /** True while its page's link is closed (Close Link). */
+  sharePageClosed?: boolean;
   /** The link to that page (with an encrypted upload's key in the
    * fragment when the key is in the link). */
   shareUrl?: string | null;
@@ -588,6 +613,44 @@ export interface Settings {
   /** The last lifecycle rules check of each destination, by ID. Left out
    * when there are none. */
   expiryRules?: Record<string, ExpiryRulesCheck>;
+  /** The destinations whose bucket has the trash rule, by ID. Left out
+   * when there are none. */
+  trashRules?: string[];
+}
+
+/** Whether deletes on this destination go to its bucket's trash first. */
+export function usesTrash(destination: DestinationConfig | undefined) {
+  return destination?.trash !== false;
+}
+
+/** One file in a destination's trash (src-tauri/src/trash.rs). */
+export interface TrashItem {
+  trashKey: string;
+  originalKey: string;
+  name: string;
+  /** The original folder, "" at the bucket's root. */
+  folder: string;
+  /** "yyyy-MM-dd", the day of the delete (UTC). */
+  deletedOn: string;
+  size: number;
+  daysLeft: number;
+  /** Its share pages, deleted for good with it. */
+  companions: string[];
+}
+
+export interface TrashGroup {
+  destinationId: string;
+  destinationName: string;
+  items: TrashItem[];
+  /** Every key under its trash (Empty Trash). */
+  allKeys: string[];
+  error: string | null;
+}
+
+export interface RestoreTarget {
+  key: string;
+  name: string;
+  renamed: boolean;
 }
 
 export type SettingsPatch = Partial<
@@ -786,6 +849,10 @@ export interface FileRequest {
   link: string;
   received: number;
   closedAt?: string | null;
+  /** The extensions it takes (lowercase, no dot); none takes any. */
+  accept?: string[] | null;
+  /** Where Aktar posts when files arrive; none for none. */
+  webhook?: string | null;
 }
 
 export interface NewFileRequest {
@@ -795,6 +862,16 @@ export interface NewFileRequest {
   seconds: number;
   slotCount: number;
   maxBytes: number;
+  /** Extensions as typed ("png, jpg"); empty takes any. */
+  accept: string;
+  /** The notify URL as typed; empty for none. */
+  webhook: string;
+}
+
+/** What "Extend" did. */
+export interface RequestExtension {
+  request: FileRequest;
+  linkChanged: boolean;
 }
 
 /** Why a request couldn't be made: the bucket refused the CORS rule (with
@@ -872,7 +949,9 @@ export const api = {
    * names, in the background. */
   /** `cloudflareToken`: null keeps the saved one, "" removes it.
    * `shortLinkToken`: the one typed; null keeps the saved one while the
-   * provider stays the same. */
+   * provider stays the same.
+   * `watermarkLogo`: a base64 PNG from `pickWatermarkLogo` to keep, "" to
+   * remove the saved one, null to leave it as it is. */
   saveDestination: (
     config: DestinationConfig,
     credentials: StorageCredentials | null,
@@ -880,8 +959,22 @@ export const api = {
     deleteOldThumbnails = false,
     cloudflareToken: string | null = null,
     shortLinkToken: string | null = null,
+    watermarkLogo: string | null = null,
   ) =>
-    invoke<DestinationConfig>("save_destination", { config, credentials, rules, deleteOldThumbnails, cloudflareToken, shortLinkToken }),
+    invoke<DestinationConfig>("save_destination", {
+      config,
+      credentials,
+      rules,
+      deleteOldThumbnails,
+      cloudflareToken,
+      shortLinkToken,
+      watermarkLogo,
+    }),
+  /** "Choose Image..." for a watermark logo: the PNG to keep (base64), or
+   * null when cancelled. Rejects with the message to show. */
+  pickWatermarkLogo: () => invoke<string | null>("pick_watermark_logo"),
+  /** The watermark logo saved for a destination (base64 PNG). */
+  watermarkLogo: (id: string) => invoke<string | null>("watermark_logo", { id }),
   /** The provider whose short link token is saved for the destination. */
   savedShortLinkProvider: (id: string) => invoke<string | null>("saved_short_link_provider", { id }),
   shortLinkProviders: () =>
@@ -1002,6 +1095,15 @@ export const api = {
   createRequest: (request: NewFileRequest) => invoke<FileRequest>("create_request", { request }),
   checkRequests: () => invoke<void>("check_requests"),
   closeRequest: (id: string) => invoke<void>("close_request", { id }),
+  /** "Extend": valid for `seconds` from now; the link changes on a
+   * destination that signs its links. */
+  extendRequest: (id: string, seconds: number) => invoke<RequestExtension>("extend_request", { id, seconds }),
+  /** "Clone…": the Request Files dialog's starting values, or null when
+   * the request is gone. */
+  cloneRequest: (id: string) => invoke<NewFileRequest | null>("clone_request", { id }),
+  /** "Close Link…" / "Reopen Link" on an upload with a share page. */
+  closePageLink: (id: string) => invoke<void>("close_page_link", { id }),
+  reopenPageLink: (id: string) => invoke<void>("reopen_page_link", { id }),
   forgetRequest: (id: string) => invoke<void>("forget_request", { id }),
   /** Uploads what waited with this password, or drops it for null. */
   resolvePassword: (id: string, password: string | null) => invoke<void>("resolve_password", { id, password }),
@@ -1026,6 +1128,12 @@ export const api = {
   recordTemporaryLink: (id: string, seconds: number) => invoke<string>("record_temporary_link", { id, seconds }),
   deleteRemote: (ids: string[]) => invoke<Record<string, string>>("delete_remote", { ids }),
   removeFromHistory: (ids: string[]) => invoke<void>("remove_from_history", { ids }),
+  trashList: () => invoke<TrashGroup[]>("trash_list"),
+  trashRestoreTarget: (destinationId: string, trashKey: string) =>
+    invoke<RestoreTarget>("trash_restore_target", { destinationId, trashKey }),
+  trashRestore: (destinationId: string, trashKey: string, key: string) =>
+    invoke<void>("trash_restore", { destinationId, trashKey, key }),
+  trashDelete: (destinationId: string, keys: string[]) => invoke<void>("trash_delete", { destinationId, keys }),
 
   listObjects: (destinationId: string, prefix: string, continuationToken: string | null, recursive: boolean) =>
     invoke<BucketListing>("list_objects", { destinationId, prefix, continuationToken, recursive }),

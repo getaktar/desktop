@@ -1,6 +1,6 @@
 [package]
 name = "aktar"
-version = "0.19.0"
+version = "0.20.0"
 description = "Upload files to your own S3-compatible storage from the Windows tray"
 authors = ["Mert Topuz"]
 license = "MIT"
@@ -75,6 +75,9 @@ webp = { version = "0.3", default-features = false }
 # carry the profile. Already built for `image`.
 moxcms = "0.8"
 qrcode = { version = "0.15", default-features = false }
+# Draws a watermark's text (see `watermark`) with the bundled Inter
+# SemiBold (resources/fonts, SIL Open Font License 1.1). Pure Rust.
+ab_glyph = "0.2"
 sha2 = "0.11"
 # "Share to Another Device": the transfer link is AES-256-GCM with a key
 # from PBKDF2-HMAC-SHA256 of the transfer code (see `transfer`).

@@ -15,7 +15,7 @@ pub const TEMPLATE: &str = include_str!("../../resources/share-page.html");
 /// SHA-256 of `TEMPLATE`, as `shasum -a 256 docs/share-page/template.html`
 /// prints it in the Mac repo.
 #[cfg(test)]
-const TEMPLATE_SHA256: &str = "d8e74e2f4b2df7e10f45de988d02f086c57b028842e67c2198be53f36e0ba777";
+const TEMPLATE_SHA256: &str = "85985dd327f4cc2a67530a48690d6f4e11cdf0ffa1026816831d3d20d6ff3a8a";
 
 /// How a page is uploaded: it opens in the browser (no
 /// Content-Disposition), and isn't cached for long, since Replace File
@@ -36,6 +36,9 @@ pub enum Kind {
     Text,
     Encrypted,
     Request,
+    /// What Close Link leaves at the page key: no other data than `v`,
+    /// `kind`, `lang`, `created` and `expires` (null).
+    Closed,
 }
 
 /// A file the page shows. `og_image` is only for the head (see
@@ -66,6 +69,10 @@ pub struct Request {
     pub max_bytes: u64,
     pub conditional: bool,
     pub slots: Vec<Slot>,
+    /// Extensions the page lets through (lowercase, no dot); empty is any.
+    /// Written only when there are some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accept: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -248,6 +255,7 @@ pub fn head_for(page: &Page) -> (String, String) {
     let mut video = None;
     let (title, description) = match page.kind {
         Kind::Encrypted => ("Encrypted file".to_string(), "Open the link to decrypt it in the browser.".to_string()),
+        Kind::Closed => ("Link closed".to_string(), "This link was closed by its owner.".to_string()),
         Kind::Request => {
             let request = page.request.as_ref();
             let title = request.map(|request| request.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Send files".into());
@@ -369,6 +377,11 @@ pub fn page_key(file_key: &str) -> String {
 /// A gallery's page, next to the first file that made it.
 pub fn gallery_key(first_file_key: &str) -> String {
     format!("{first_file_key}.gallery.html")
+}
+
+/// Where Close Link keeps the real page while the link is closed.
+pub fn closed_key(page_key: &str) -> String {
+    format!("{page_key}.closed")
 }
 
 /// An encrypted upload's key, ignoring the path template (names and
@@ -641,6 +654,7 @@ mod tests {
             max_bytes: 2_000_000_000,
             conditional: true,
             slots: vec![Slot { file: "https://s3/f?a=1&b=2".into(), meta: "https://s3/f.json".into() }],
+            accept: Vec::new(),
         });
         assert_eq!(
             data_json(&page),
@@ -655,6 +669,19 @@ mod tests {
         let (title, meta) = head_for(&page);
         assert_eq!(title, "Logs");
         assert!(meta.contains("content=\"Please send the logs\""));
+        page.request.as_mut().unwrap().accept = vec!["png".into(), "log".into()];
+        assert!(data_json(&page).ends_with(r#""conditional":true,"slots":[{"file":"https://s3/f?a=1&b=2","meta":"https://s3/f.json"}],"accept":["png","log"]}}"#));
+    }
+
+    #[test]
+    fn writes_a_closed_page() {
+        let page = Page::new(Kind::Closed, "en", 1_800_000_000_000);
+        assert_eq!(data_json(&page), r#"{"v":1,"kind":"closed","lang":"en","created":"2027-01-15T08:00:00Z","expires":null}"#);
+        let (title, meta) = head_for(&page);
+        assert_eq!(title, "Link closed");
+        assert!(meta.contains("This link was closed by its owner."));
+        assert!(!meta.contains("og:image"));
+        assert_eq!(closed_key("2026/12/x.png.html"), "2026/12/x.png.html.closed");
     }
 
     #[test]

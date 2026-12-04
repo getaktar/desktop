@@ -36,6 +36,7 @@ use serde_json::{json, Map, Value};
 
 use crate::credentials::StorageCredentials;
 use crate::destinations::{DestinationConfig, ImageProcessing, ProviderPreset, StorageKind};
+use crate::watermark::Watermark;
 use crate::output::OutputMode;
 use crate::watched::model::{Hook, HookKind};
 
@@ -215,11 +216,29 @@ fn encode_payload(payload: &TransferPayload, now: i64) -> Vec<u8> {
         // Kept as written: a custom body template's nulls are its own.
         let short_links = object.remove("shortLinks").filter(|value| !value.is_null());
         remove_nulls(object);
+        // Sent only when off (docs/trash.md).
+        if object.get("trash") != Some(&Value::Bool(false)) {
+            object.remove("trash");
+        }
         if let Some(short_links) = short_links {
             object.insert("shortLinks".into(), short_links);
         }
         if object.get("accountID").and_then(Value::as_str).is_some_and(str::is_empty) {
             object.remove("accountID");
+        }
+        // The watermark without its logo, whose file stays on this device
+        // (docs/watermark.md): text only, or none.
+        if let Some(Value::Object(processing)) = object.get_mut("imageProcessing") {
+            let text = payload.destination.image_processing.as_ref().and_then(|processing| processing.watermark.as_ref()).and_then(Watermark::clean_text);
+            match (text, processing.get_mut("watermark")) {
+                (Some(text), Some(Value::Object(watermark))) => {
+                    watermark.remove("logo");
+                    watermark.insert("text".into(), text.into());
+                }
+                _ => {
+                    processing.remove("watermark");
+                }
+            }
         }
     }
     let mut credentials = json!({
@@ -332,6 +351,8 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         // Set up again on this device's first request.
         request_cors_origin: None,
         ssh_host_key: trimmed(object.get("sshHostKey")),
+        // On unless it's false (docs/trash.md).
+        trash: (object.get("trash") == Some(&Value::Bool(false))).then_some(false),
     };
     // Values this app doesn't offer (a "Delete after" or link duration)
     // are dropped, the same as in destinations.json.
@@ -391,7 +412,15 @@ fn image_processing(value: Option<&Value>) -> Option<ImageProcessing> {
         format: known(object.get("format"))?,
         quality: integer(object.get("quality")).and_then(|quality| u8::try_from(quality).ok()),
         max_long_edge: integer(object.get("maxLongEdge")).and_then(|size| u32::try_from(size).ok()),
+        watermark: watermark(object.get("watermark")),
     })
+}
+
+/// Text only: a logo never travels. None without text.
+fn watermark(value: Option<&Value>) -> Option<Watermark> {
+    let watermark: Watermark = serde_json::from_value(value?.clone()).ok()?;
+    let text = watermark.clean_text()?;
+    Some(Watermark { text: Some(text), logo: None, ..watermark })
 }
 
 /// A string enum's value, or none for one this app doesn't know.
@@ -448,7 +477,7 @@ mod tests {
         assert_eq!(destination.folder_upload, Some(FolderUploadMode::KeepStructure));
         assert_eq!(
             destination.image_processing,
-            Some(ImageProcessing { format: ImageFormat::Webp, quality: Some(80), max_long_edge: Some(2560) })
+            Some(ImageProcessing { format: ImageFormat::Webp, quality: Some(80), max_long_edge: Some(2560), watermark: None })
         );
         assert_eq!(payload.credentials.access_key_id, "EXAMPLEACCESSKEYID000");
         assert_eq!(payload.credentials.secret_access_key, "example-secret-not-real-0000000000000000");
@@ -745,11 +774,36 @@ mod tests {
     }
 
     #[test]
+    fn trash_travels_only_when_off() {
+        let mut destination = open(FULL, CODE).unwrap().destination;
+        assert!(destination.uses_trash());
+        destination.trash = Some(false);
+        let payload = TransferPayload {
+            destination,
+            credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
+            custom_template: None,
+        };
+        let data = encode_payload(&payload, 1_000);
+        let json: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(json["destination"]["trash"], false);
+        let decoded = decode_payload(&data, 1_000).unwrap().destination;
+        assert_eq!(decoded.trash, Some(false));
+        assert!(!decoded.uses_trash());
+        // Anything but false is on.
+        for value in [json!(true), json!("no"), json!(0), Value::Null] {
+            let mut other = json.clone();
+            other["destination"]["trash"] = value;
+            let decoded = decode_payload(&serde_json::to_vec(&other).unwrap(), 1_000).unwrap().destination;
+            assert_eq!(decoded.trash, None);
+        }
+    }
+
+    #[test]
     fn round_trips() {
         let mut destination = open(FULL, CODE).unwrap().destination;
         destination.output_mode = Some(OutputMode::Custom);
         destination.is_default = true;
-        destination.image_processing = Some(ImageProcessing { format: ImageFormat::Avif, quality: None, max_long_edge: Some(1920) });
+        destination.image_processing = Some(ImageProcessing { format: ImageFormat::Avif, quality: None, max_long_edge: Some(1920), watermark: None });
         destination.thumbnails = Some(crate::thumbnails::ThumbnailMode::Bucket);
         destination.thumbnail_prefix = Some("previews/".into());
         destination.use_for = crate::routing::FileRouting {
@@ -789,6 +843,8 @@ mod tests {
         assert_eq!(json["destination"]["cloudflareZoneId"], "0123456789abcdef0123456789abcdef");
         assert_eq!(json["destination"]["hooks"][0]["kind"], "webhook");
         assert_eq!(json["credentials"]["cloudflareToken"], "cf-token");
+        // Trash is on: nothing is sent for it.
+        assert!(json["destination"].get("trash").is_none());
 
         let code = generate_code();
         let link = seal(&payload, &code).unwrap();
@@ -963,5 +1019,36 @@ mod tests {
         let mut three = envelope(&sealed).unwrap();
         three[0] = 3;
         assert_eq!(envelope(&BASE64URL.encode(three)).unwrap_err(), TransferError::NewerVersion);
+    }
+
+    #[test]
+    fn leaves_the_watermark_logo_out() {
+        use crate::watermark::WatermarkPosition;
+        let round_trip = |watermark: Watermark| {
+            let mut destination = open(FULL, CODE).unwrap().destination;
+            destination.image_processing = Some(ImageProcessing { watermark: Some(watermark), ..ImageProcessing::default() });
+            let payload = TransferPayload {
+                destination,
+                credentials: StorageCredentials {
+                    access_key_id: "a".into(),
+                    secret_access_key: "b".into(),
+                    session_token: None,
+                    cloudflare_token: None,
+                    short_link_token: None,
+                    key_passphrase: None,
+                },
+                custom_template: None,
+            };
+            let json: Value = serde_json::from_slice(&encode_payload(&payload, 1_000)).unwrap();
+            assert!(json["destination"]["imageProcessing"].get("watermark").is_none_or(|watermark| watermark.get("logo").is_none()));
+            let code = generate_code();
+            open(&seal(&payload, &code).unwrap(), &code).unwrap().destination.image_processing.and_then(|processing| processing.watermark)
+        };
+        let both = Watermark { text: Some(" © Me ".into()), logo: Some(true), position: WatermarkPosition::TopLeft, opacity: 80, scale: 10 };
+        assert_eq!(
+            round_trip(both),
+            Some(Watermark { text: Some("© Me".into()), logo: None, position: WatermarkPosition::TopLeft, opacity: 80, scale: 10 })
+        );
+        assert_eq!(round_trip(Watermark { logo: Some(true), ..Watermark::default() }), None);
     }
 }

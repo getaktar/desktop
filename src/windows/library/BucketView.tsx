@@ -40,8 +40,18 @@ import {
 } from "../../components/Dialogs";
 import { ObjectThumbnail, ProviderIcon, useObjectThumbnail } from "../../components/FileVisuals";
 import { Preview } from "../../components/Preview";
-import { api, canDo, errorMessage, kindOfPreset, temporaryLinkDurations, type BucketObject, type DestinationConfig } from "../../lib/api";
 import {
+  api,
+  canDo,
+  errorMessage,
+  kindOfPreset,
+  temporaryLinkDurations,
+  usesTrash,
+  type BucketObject,
+  type DestinationConfig,
+} from "../../lib/api";
+import {
+  deleteMessage,
   folderDisplayName,
   formatBytes,
   formatDateTime,
@@ -485,11 +495,7 @@ export function BucketView({
       <ConfirmDialog
         open={pendingDeletion.length > 0}
         title={deleteTitle(pendingDeletion)}
-        message={
-          pendingDeletion.length > 1
-            ? t("The remote files will be removed and their links may stop working. This can’t be undone.")
-            : t("The remote file will be removed and its link may stop working. This can’t be undone.")
-        }
+        message={deleteMessage(pendingDeletion.length, usesTrash(destination), t)}
         confirmLabel={pendingDeletion.length > 1 ? t("Delete Remote Files") : t("Delete Remote File")}
         destructive
         onCancel={() => setPendingDeletion([])}
@@ -646,11 +652,11 @@ export function LinkSection({ url, copied, onCopy }: { url: string; copied: bool
   );
 }
 
-export function DetailRow({ label, value, tooltip }: { label: string; value: string; tooltip?: string }) {
+export function DetailRow({ label, value, tooltip, multiline = false }: { label: string; value: string; tooltip?: string; multiline?: boolean }) {
   return (
     <div className="detail-row" title={tooltip}>
       <Text className="secondary detail-label">{label}</Text>
-      <Text className="selectable break">{value}</Text>
+      <Text className={multiline ? "selectable break keep-lines" : "selectable break"}>{value}</Text>
     </div>
   );
 }

@@ -8,11 +8,13 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::core::SharedCore;
 
@@ -24,6 +26,25 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BODY: u64 = 5 * 1024 * 1024 * 1024;
 /// A body that stops arriving for this long is given up on.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most connections open at once, as on the Mac: more are closed at
+/// once without an answer, so a misbehaving client can't use up the app's
+/// file handles or memory.
+const MAX_CONNECTIONS: usize = 32;
+
+/// Hands out the `MAX_CONNECTIONS` slots; each connection holds one until
+/// it's done.
+struct ConnectionLimit(Arc<Semaphore>);
+
+impl ConnectionLimit {
+    fn new(slots: usize) -> Self {
+        Self(Arc::new(Semaphore::new(slots)))
+    }
+
+    /// A free slot, or None when every one is taken.
+    fn admit(&self) -> Option<OwnedSemaphorePermit> {
+        self.0.clone().try_acquire_owned().ok()
+    }
+}
 
 pub struct Request {
     pub method: String,
@@ -68,6 +89,7 @@ struct Head {
 }
 
 pub async fn serve(listener: TcpListener, port: u16, token: String, core: SharedCore) {
+    let limit = ConnectionLimit::new(MAX_CONNECTIONS);
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -78,10 +100,16 @@ pub async fn serve(listener: TcpListener, port: u16, token: String, core: Shared
                 continue;
             }
         };
+        // Dropping the stream closes it, unanswered.
+        let Some(permit) = limit.admit() else {
+            log::debug!("Local API: {MAX_CONNECTIONS} connections open already; closing a new one.");
+            continue;
+        };
         let token = token.clone();
         let core = core.clone();
         tauri::async_runtime::spawn(async move {
             handle_connection(stream, port, &token, &core).await;
+            drop(permit);
         });
     }
 }
@@ -343,6 +371,18 @@ mod tests {
         assert_eq!(early_response(&rebinding, 47913, "secret").unwrap().status, 403);
         let wrong = head("GET / HTTP/1.1\r\nHost: localhost:47913\r\nAuthorization: Bearer nope");
         assert_eq!(early_response(&wrong, 47913, "secret").unwrap().status, 401);
+    }
+
+    #[test]
+    fn caps_open_connections() {
+        let limit = ConnectionLimit::new(MAX_CONNECTIONS);
+        let mut open: Vec<_> = (0..MAX_CONNECTIONS).map(|_| limit.admit().expect("a free slot")).collect();
+        assert_eq!(open.len(), 32);
+        assert!(limit.admit().is_none(), "the 33rd is refused");
+        open.pop();
+        let next = limit.admit();
+        assert!(next.is_some(), "a closed connection frees its slot");
+        assert!(limit.admit().is_none());
     }
 
     #[test]

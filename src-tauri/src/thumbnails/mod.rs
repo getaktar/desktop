@@ -191,6 +191,7 @@ mod tests {
             s3_provider: None,
             request_cors_origin: None,
             ssh_host_key: None,
+            trash: None,
         }
     }
 

@@ -112,6 +112,8 @@ pub struct RequestSource {
     pub request_id: String,
     /// Its title, empty when it has none.
     pub title: String,
+    /// The message its sender wrote on the request page.
+    pub note: Option<String>,
 }
 
 /// A file written over an existing upload or bucket object, keeping its key
@@ -1273,16 +1275,30 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     if !zipped {
         let mut processed = None;
         // A replacement keeps its key's extension, so its format stays too.
-        let processing = match &input.replacing {
+        let mut processing = match &input.replacing {
             Some(_) => destination
                 .image_processing()
                 .map(|settings| ImageProcessing { format: ImageFormat::Original, ..settings })
                 .filter(ImageProcessing::is_active),
             None => destination.image_processing(),
         };
+        // A file request brings someone else's files: no watermark on them
+        // (docs/watermark.md).
+        if input.request.is_some() {
+            processing = processing.map(|settings| ImageProcessing { watermark: None, ..settings }).filter(ImageProcessing::is_active);
+        }
         if let Some(settings) = processing {
             let original = path.clone();
-            match tauri::async_runtime::spawn_blocking(move || image_processing::process(&original, settings, policy))
+            let logo_path = settings
+                .watermark
+                .as_ref()
+                .filter(|watermark| watermark.logo == Some(true))
+                .and_then(|_| crate::watermark::data_dir(&core.app))
+                .and_then(|folder| crate::watermark::logo_path(&folder, &destination.id));
+            match tauri::async_runtime::spawn_blocking(move || {
+                let logo = logo_path.and_then(|path| crate::watermark::load_logo(&path));
+                image_processing::process(&original, &settings, policy, logo.as_ref())
+            })
                 .await
                 .map_err(|error| error.to_string())?
             {
@@ -1578,7 +1594,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                         thumbnail: thumbnail.as_deref(),
                         encryption: encryption.as_ref(),
                     }
-                    .write(page_key.clone().unwrap_or_else(|| crate::share_page::page_key(&object_key)))
+                    .write(page_key.clone().unwrap_or_else(|| crate::share_page::page_key(&object_key)), &core.history)
                     .await;
                     match written {
                         Ok(written) => page = Some(written),
@@ -1693,7 +1709,10 @@ struct PageSource<'a> {
 impl PageSource<'_> {
     /// Writes the page at `page_key` (a plain PUT: the file's key was
     /// free, so this one is too, or it's the upload's own page).
-    async fn write(self, page_key: String) -> Result<SharedPage, StorageError> {
+    /// While the page's link is closed, it's rebuilt aside at
+    /// `<page_key>.closed` instead (docs/share-pages.md, "Closing a page's
+    /// link"); the link and the record keep `page_key`.
+    async fn write(self, page_key: String, history: &crate::history::History) -> Result<SharedPage, StorageError> {
         use crate::share_page::{Encrypted, Kind, Page, PageFile};
         let destination = self.destination;
         let now = crate::util::now_millis();
@@ -1749,7 +1768,8 @@ impl PageSource<'_> {
             }
         }
         page.expires = expires.map(crate::share_page::iso8601);
-        self.provider.put_page(&page_key, crate::share_page::build_page(&page)).await?;
+        let write_key = history.page_write_key(&destination.id, &page_key);
+        self.provider.put_page(&write_key, crate::share_page::build_page(&page)).await?;
         let fragment = self.encryption.filter(|key| !key.is_password()).map(|key| format!("#k={}", key.encoded_key()));
         Ok(SharedPage {
             key: page_key,
@@ -2005,7 +2025,8 @@ async fn earlier_upload(
 ) -> Option<UploadRecord> {
     let now = crate::util::now_millis();
     for record in core.history.with_content(&destination.id, sha256) {
-        if !expires_alike(&record, input.expire_after_days(), now) {
+        // A closed link isn't handed out again.
+        if record.share_page_closed || !expires_alike(&record, input.expire_after_days(), now) {
             continue;
         }
         // Something else went to its key since ({filename} paths): the
@@ -2139,6 +2160,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
                 content_hash: content_hash.as_deref(),
                 watched_folder: input.watched.as_ref().map(|source| (source.folder_id.as_str(), source.folder_name.as_str())),
                 source: request_source.as_ref().map(|(source, name)| (source.as_str(), name.as_str())),
+                request_note: input.request.as_ref().and_then(|request| request.note.as_deref()),
                 created_at: None,
                 share_page_key: page.as_ref().map(|page| page.key.as_str()),
                 encryption: encryption_ref,
@@ -2353,6 +2375,7 @@ fn replaced_record(
             content_hash,
             watched_folder: None,
             source: None,
+            request_note: None,
             created_at: None,
             share_page_key: None,
             encryption: None,
@@ -2722,6 +2745,8 @@ pub async fn temporary_url(core: &SharedCore, record: &UploadRecord, seconds: u6
 /// destination or its credentials are gone there's nothing left to delete
 /// remotely, so the entry is cleaned up silently. A real failure from the
 /// provider is returned so the caller can keep the record and offer a retry.
+/// With Trash on for its destination, the file goes to the bucket's trash
+/// instead and the entry stays, hidden (`trash`).
 pub async fn delete_remote(core: &SharedCore, record_id: &str) -> Result<(), String> {
     delete_upload(core, record_id).await.map_err(|failure| failure.message)
 }
@@ -2729,18 +2754,25 @@ pub async fn delete_remote(core: &SharedCore, record_id: &str) -> Result<(), Str
 /// `delete_remote`, saying whether a failure may go away on its own: a
 /// watched folder deleting the upload of a deleted file tries again then.
 pub async fn delete_upload(core: &SharedCore, record_id: &str) -> Result<(), Failure> {
-    delete_record(core, record_id, true).await
+    delete_record(core, record_id, true, true).await
+}
+
+/// Undo: the upload is withdrawn, as if it never happened, never through
+/// the trash.
+pub async fn withdraw_upload(core: &SharedCore, record_id: &str) -> Result<(), String> {
+    delete_record(core, record_id, true, false).await.map_err(|failure| failure.message)
 }
 
 /// The expiry sweep's delete: the upload's short links are marked expired
 /// afterwards (rule 10) rather than deleted at the provider.
 pub async fn delete_expired(core: &SharedCore, record_id: &str) -> Result<(), String> {
-    delete_record(core, record_id, false).await.map_err(|failure| failure.message)
+    delete_record(core, record_id, false, false).await.map_err(|failure| failure.message)
 }
 
 /// `clean_up_short_links`: once the file is gone, its short links follow
-/// in the background (rule 5).
-async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links: bool) -> Result<(), Failure> {
+/// in the background (rule 5). `to_trash`: when the destination has Trash
+/// on, the file goes there (`trash::move_to_trash`).
+async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links: bool, to_trash: bool) -> Result<(), Failure> {
     let Some(record) = core.history.get(record_id) else { return Ok(()) };
     let destination = core
         .destinations
@@ -2755,12 +2787,23 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
             Ok(credentials) => {
                 let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
                 let storage = crate::storage::backend(&destination, &credentials)?;
+                if to_trash && destination.uses_trash() && !crate::trash::is_trash_key(&record.object_key) {
+                    crate::trash::move_to_trash(core, &record, &destination, &storage, crate::util::now_millis()).await?;
+                    return Ok(());
+                }
                 crate::bucket::delete_object(&storage, &record.object_key, &prefixes).await?;
                 // Its page goes with it, unless other files share it (a
                 // gallery). One that's gone already is fine.
                 if let Some(page_key) = record.share_page_key.as_deref().filter(|key| !core.history.others_with_page(&destination.id, key, &record.id)) {
                     if let Err(error) = storage.delete(page_key).await {
                         log::debug!("Could not delete the share page {page_key}: {error}");
+                    }
+                    // A closed link's real page waits next to it.
+                    if record.share_page_closed {
+                        let closed = crate::share_page::closed_key(page_key);
+                        if let Err(error) = storage.delete(&closed).await {
+                            log::debug!("Could not delete the share page {closed}: {error}");
+                        }
                     }
                 }
                 crate::thumbnails::remote::forget(core, &destination.id, &record.object_key);
@@ -2775,6 +2818,51 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
     core.history.delete(&record.id);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
+}
+
+// MARK: - Closing a page's link
+
+/// Close Link (docs/share-pages.md, "Closing a page's link"): the page
+/// moves aside to `<page_key>.closed` and a closed page takes its place,
+/// for every record that shares the page (a gallery).
+pub async fn close_page_link(core: &SharedCore, record_id: &str) -> Result<(), String> {
+    let (record, destination, storage) = page_context(core, record_id)?;
+    let Some(page_key) = record.share_page_key.as_deref().filter(|_| !record.share_page_closed) else { return Ok(()) };
+    storage.copy(page_key, &crate::share_page::closed_key(page_key)).await.map_err(|error| error.to_string())?;
+    let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis());
+    storage.put_page(page_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
+    core.history.set_page_closed(&destination.id, page_key, true);
+    core.notify(events::HISTORY_CHANGED);
+    crate::cloudflare::purge_in_background(core, &destination, &output::resolve_public_url(&destination.public_base_url, page_key));
+    Ok(())
+}
+
+/// Reopen Link: the page kept aside goes back over the closed one. When
+/// it's gone, the closed page stays.
+pub async fn reopen_page_link(core: &SharedCore, record_id: &str) -> Result<(), String> {
+    let (record, destination, storage) = page_context(core, record_id)?;
+    let Some(page_key) = record.share_page_key.as_deref().filter(|_| record.share_page_closed) else { return Ok(()) };
+    let closed = crate::share_page::closed_key(page_key);
+    if !storage.object_exists(&closed).await.map_err(|error| error.to_string())? {
+        return Err(t!("The original page is gone, so this link can't be reopened."));
+    }
+    storage.copy(&closed, page_key).await.map_err(|error| error.to_string())?;
+    if let Err(error) = storage.delete(&closed).await {
+        log::debug!("Could not delete the share page {closed}: {error}");
+    }
+    core.history.set_page_closed(&destination.id, page_key, false);
+    core.notify(events::HISTORY_CHANGED);
+    crate::cloudflare::purge_in_background(core, &destination, &output::resolve_public_url(&destination.public_base_url, page_key));
+    Ok(())
+}
+
+fn page_context(core: &SharedCore, record_id: &str) -> Result<(UploadRecord, DestinationConfig, crate::storage::Backend), String> {
+    let gone = || t!("This upload’s destination was removed.");
+    let record = core.history.get(record_id).ok_or_else(gone)?;
+    let destination = core.destinations.all().into_iter().find(|destination| destination.id == record.destination_id).ok_or_else(gone)?;
+    let credentials = credentials::load(&destination.id).map_err(|_| gone())?;
+    let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
+    Ok((record, destination, storage))
 }
 
 #[cfg(test)]
@@ -2824,7 +2912,7 @@ mod tests {
         assert!(!gets_own_page(&watched) && !asks_for_password(&watched));
         let api = UploadInput { waited: true, ..input.clone() };
         assert!(!gets_own_page(&api) && !asks_for_password(&api));
-        let request = UploadInput { request: Some(RequestSource { request_id: "R".into(), title: String::new() }), ..input.clone() };
+        let request = UploadInput { request: Some(RequestSource { request_id: "R".into(), title: String::new(), note: None }), ..input.clone() };
         assert!(!gets_own_page(&request) && !asks_for_password(&request));
         let folder_file = UploadInput { folder_key: Some("f/a.png".into()), ..input.clone() };
         assert!(!gets_own_page(&folder_file));
@@ -2865,6 +2953,7 @@ mod tests {
             content_hash: Some("h".into()),
             source: None,
             source_name: None,
+            request_note: None,
             replaced_at: None,
             has_thumbnail: false,
             thumbnail_path: None,
@@ -2872,10 +2961,13 @@ mod tests {
             short_link_id: None,
             short_provider: None,
             share_page_key: None,
+            share_page_closed: false,
             encryption_key: None,
             encryption_salt: None,
             share_url: None,
             encrypted: false,
+            trashed_at: None,
+            trash_key: None,
         }
     }
 

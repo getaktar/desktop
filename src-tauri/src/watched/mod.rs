@@ -250,6 +250,14 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
     let credentials = crate::credentials::load(&destination.id).map_err(|error| (error.to_string(), false))?;
     let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     let storage = crate::storage::backend(&destination, &credentials).map_err(|error| (error.to_string(), false))?;
+    if destination.uses_trash() {
+        // To the trash (`trash`).
+        crate::trash::trash_object(core, object_key, &destination, &storage)
+            .await
+            .map_err(|error| (error.to_string(), error.is_transient()))?;
+        core.notify(events::HISTORY_CHANGED);
+        return Ok(());
+    }
     crate::bucket::delete_object(&storage, object_key, &prefixes)
         .await
         .map_err(|error| (error.to_string(), error.is_transient()))?;

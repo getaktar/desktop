@@ -1,18 +1,19 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody, Text } from "@fluentui/react-components";
-import { ArrowDownloadRegular, DismissRegular, HistoryRegular, MailInboxArrowDownRegular } from "@fluentui/react-icons";
+import { ArrowDownloadRegular, DeleteRegular, DismissRegular, HistoryRegular, MailInboxArrowDownRegular } from "@fluentui/react-icons";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ProviderIcon } from "../components/FileVisuals";
-import { api, type DestinationConfig } from "../lib/api";
+import { api, usesTrash, type DestinationConfig } from "../lib/api";
 import { storageLocation } from "../lib/format";
 import { useDestinations } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { BucketView } from "./library/BucketView";
 import { HistoryView } from "./library/HistoryView";
 import { RequestsView } from "./library/RequestsView";
+import { TrashView } from "./library/TrashView";
 
-type Source = { kind: "history" } | { kind: "requests" } | { kind: "bucket"; id: string };
+type Source = { kind: "history" } | { kind: "requests" } | { kind: "trash" } | { kind: "bucket"; id: string };
 
 /** Uploads into a bucket view's open folder; resolves to how many files
  * were queued. */
@@ -49,6 +50,9 @@ export default function Library() {
 
   useEffect(() => {
     if (source.kind === "bucket" && !destinations.some((destination) => destination.id === source.id)) {
+      setSource({ kind: "history" });
+    }
+    if (source.kind === "trash" && !destinations.some(usesTrash)) {
       setSource({ kind: "history" });
     }
     setVisited((current) => current.filter((id) => destinations.some((destination) => destination.id === id)));
@@ -111,6 +115,16 @@ export default function Library() {
           <MailInboxArrowDownRegular fontSize={18} />
           <span className="ellipsis">{t("Requests")}</span>
         </button>
+        {destinations.some(usesTrash) && (
+          <button
+            type="button"
+            className={`source ${source.kind === "trash" ? "source-selected" : ""}`}
+            onClick={() => setSource({ kind: "trash" })}
+          >
+            <DeleteRegular fontSize={18} />
+            <span className="ellipsis">{t("Trash")}</span>
+          </button>
+        )}
         {destinations.length > 0 && (
           <Text size={200} weight="semibold" className="secondary sources-heading">
             {t("Buckets")}
@@ -132,6 +146,7 @@ export default function Library() {
 
       <HistoryView active={source.kind === "history"} />
       <RequestsView active={source.kind === "requests"} />
+      <TrashView active={source.kind === "trash"} />
       {visited.map((id) => {
         const destination = destinations.find((candidate) => candidate.id === id);
         if (!destination) return null;

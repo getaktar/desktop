@@ -93,9 +93,14 @@ impl WebdavProvider {
         &self.config
     }
 
-    /// The URL of `key`: a folder's ends in "/" like its key.
-    fn url(&self, key: &str) -> String {
-        format!("{}{}", self.base.as_str(), encode_copy_source(key.trim_start_matches('/')))
+    /// The URL of `key`: a folder's ends in "/" like its key. A key with a
+    /// "." or ".." segment is refused: the HTTP client (and many servers)
+    /// would resolve it, reaching outside the endpoint's folder.
+    fn url(&self, key: &str) -> Result<String, StorageError> {
+        if crate::bucket::has_dot_segment(key) {
+            return Err(StorageError::Unknown(t!("A name or path can’t have “.” or “..” as a folder or file name.")));
+        }
+        Ok(format!("{}{}", self.base.as_str(), encode_copy_source(key.trim_start_matches('/'))))
     }
 
     fn method(name: &str) -> Method {
@@ -197,7 +202,7 @@ impl WebdavProvider {
         // takes as long as it takes, and the upload's stall watchdog stops
         // one that stopped moving.
         let response = self
-            .send(Method::PUT, &self.url(object_key), false, |request| {
+            .send(Method::PUT, &self.url(object_key)?, false, |request| {
                 progress.sent.store(0, Ordering::Relaxed);
                 let inner = file.try_clone().unwrap_or_else(SdkBody::taken);
                 let mut request = request
@@ -235,7 +240,7 @@ impl WebdavProvider {
     async fn put(&self, key: &str, data: Vec<u8>, content_type: &str, cache_control: Option<&str>) -> Result<(), StorageError> {
         self.create_parents(key).await?;
         let response = self
-            .send(Method::PUT, &self.url(key), true, |request| {
+            .send(Method::PUT, &self.url(key)?, true, |request| {
                 let request = request.header(CONTENT_TYPE, content_type).header(CONTENT_LENGTH, data.len()).body(data.clone());
                 match cache_control {
                     Some(cache_control) => request.header(CACHE_CONTROL, cache_control),
@@ -274,7 +279,7 @@ impl WebdavProvider {
         if self.made_folders.lock().unwrap().contains(folder) {
             return Ok(());
         }
-        let response = self.send(Self::method("MKCOL"), &self.url(folder), true, |request| request).await?;
+        let response = self.send(Self::method("MKCOL"), &self.url(folder)?, true, |request| request).await?;
         match response.status().as_u16() {
             200..=299 | 405 => {
                 self.made_folders.lock().unwrap().insert(folder.to_string());
@@ -287,7 +292,7 @@ impl WebdavProvider {
     /// A small file and when it was last written, or None when it's not
     /// there. Anything over `max_bytes` is refused.
     pub async fn get_small(&self, key: &str, max_bytes: u64) -> Result<Option<(Vec<u8>, Option<i64>)>, StorageError> {
-        let mut response = self.send(Method::GET, &self.url(key), true, |request| request).await?;
+        let mut response = self.send(Method::GET, &self.url(key)?, true, |request| request).await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -315,7 +320,7 @@ impl WebdavProvider {
         use tokio::io::AsyncWriteExt;
         // Only connecting and the headers are timed: the body takes as long
         // as the file needs.
-        let mut response = self.send(Method::GET, &self.url(key), false, |request| request).await?;
+        let mut response = self.send(Method::GET, &self.url(key)?, false, |request| request).await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(false);
         }
@@ -351,7 +356,7 @@ impl WebdavProvider {
                 return Ok(());
             }
         }
-        let response = self.send(Method::DELETE, &self.url(object_key), true, |request| request).await?;
+        let response = self.send(Method::DELETE, &self.url(object_key)?, true, |request| request).await?;
         if object_key.ends_with('/') {
             self.made_folders.lock().unwrap().retain(|folder| !folder.starts_with(object_key));
         }
@@ -378,7 +383,7 @@ impl WebdavProvider {
     /// server that would gzip the file (rclone) reports the compressed size
     /// otherwise.
     pub async fn object_info(&self, key: &str) -> Result<Option<BucketObject>, StorageError> {
-        let response = self.send(Method::HEAD, &self.url(key), true, |request| request.header(ACCEPT_ENCODING, "identity")).await?;
+        let response = self.send(Method::HEAD, &self.url(key)?, true, |request| request.header(ACCEPT_ENCODING, "identity")).await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -399,7 +404,7 @@ impl WebdavProvider {
     /// on S3; only the endpoint itself missing is an error.
     pub async fn list(&self, prefix: &str, _continuation_token: Option<String>) -> Result<BucketListing, StorageError> {
         let prefix = folder_prefix(prefix);
-        let response = self.propfind(&self.url(&prefix), "1").await?;
+        let response = self.propfind(&self.url(&prefix)?, "1").await?;
         let status = response.status();
         if status == StatusCode::NOT_FOUND && !prefix.is_empty() {
             return Ok(BucketListing { prefix, folders: Vec::new(), objects: Vec::new(), next_continuation_token: None });
@@ -480,9 +485,9 @@ impl WebdavProvider {
     /// there, after creating its folders.
     pub async fn copy(&self, source_key: &str, destination_key: &str) -> Result<(), StorageError> {
         self.create_parents(destination_key).await?;
-        let destination = self.url(destination_key);
+        let destination = self.url(destination_key)?;
         let response = self
-            .send(Self::method("COPY"), &self.url(source_key), true, |request| {
+            .send(Self::method("COPY"), &self.url(source_key)?, true, |request| {
                 request.header("Destination", destination.as_str()).header("Overwrite", "T")
             })
             .await?;
@@ -816,15 +821,38 @@ mod tests {
     #[test]
     fn keys_become_urls_segment_by_segment() {
         let storage = provider("https://cloud.example.com/remote.php/dav/files/me/aktar");
-        assert_eq!(storage.url("2026/11/a b+c (1).png"), "https://cloud.example.com/remote.php/dav/files/me/aktar/2026/11/a%20b%2Bc%20%281%29.png");
-        assert_eq!(storage.url("ü/é~x_y-z.txt"), "https://cloud.example.com/remote.php/dav/files/me/aktar/%C3%BC/%C3%A9~x_y-z.txt");
-        assert_eq!(storage.url("a/#?%.txt"), "https://cloud.example.com/remote.php/dav/files/me/aktar/a/%23%3F%25.txt");
-        assert_eq!(storage.url("folder/"), "https://cloud.example.com/remote.php/dav/files/me/aktar/folder/");
-        assert_eq!(storage.url(""), "https://cloud.example.com/remote.php/dav/files/me/aktar/");
+        assert_eq!(storage.url("2026/11/a b+c (1).png").unwrap(), "https://cloud.example.com/remote.php/dav/files/me/aktar/2026/11/a%20b%2Bc%20%281%29.png");
+        assert_eq!(storage.url("ü/é~x_y-z.txt").unwrap(), "https://cloud.example.com/remote.php/dav/files/me/aktar/%C3%BC/%C3%A9~x_y-z.txt");
+        assert_eq!(storage.url("a/#?%.txt").unwrap(), "https://cloud.example.com/remote.php/dav/files/me/aktar/a/%23%3F%25.txt");
+        assert_eq!(storage.url("folder/").unwrap(), "https://cloud.example.com/remote.php/dav/files/me/aktar/folder/");
+        assert_eq!(storage.url("").unwrap(), "https://cloud.example.com/remote.php/dav/files/me/aktar/");
         // The endpoint's own path may need encoding too.
         let spaced = provider("https://nas.example.com/home/My Files/");
-        assert_eq!(spaced.url("x.png"), "https://nas.example.com/home/My%20Files/x.png");
+        assert_eq!(spaced.url("x.png").unwrap(), "https://nas.example.com/home/My%20Files/x.png");
         assert_eq!(spaced.base_path, "/home/My Files/");
+        // Names with dots are fine; dot segments never become a URL.
+        assert_eq!(storage.url("a/.../.env").unwrap(), "https://cloud.example.com/remote.php/dav/files/me/aktar/a/.../.env");
+        for key in ["..", "../x", "/../x", "a/../../b", "a/..", "./a", "a/./b", "a/../"] {
+            assert!(storage.url(key).is_err(), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_dot_segments_before_sending_anything() {
+        let (endpoint, mut requests) = fake_server("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").await;
+        let storage = provider(&endpoint);
+        assert!(storage.delete("../../etc/passwd").await.is_err());
+        assert!(storage.delete("a/../../x/").await.is_err());
+        assert!(storage.copy("../outside.txt", "in.txt").await.is_err());
+        assert!(storage.copy("in.txt", "../outside.txt").await.is_err());
+        assert!(storage.object_info("a/../../x").await.is_err());
+        assert!(storage.list("../", None).await.is_err());
+        assert!(storage.put_bytes("../x", vec![1], "text/plain").await.is_err());
+        assert!(storage.get_small("..", 10).await.is_err());
+        assert!(requests.try_recv().is_err(), "nothing should reach the server");
+        // A plain key still goes through.
+        storage.delete("a/b.txt").await.unwrap();
+        assert!(requests.recv().await.unwrap().starts_with("DELETE /dav/a/b.txt "));
     }
 
     #[test]

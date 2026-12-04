@@ -27,6 +27,7 @@ import {
   requestSlotCounts,
   type DestinationConfig,
   type FileRequest,
+  type NewFileRequest,
   type QrMatrix,
   type RequestError,
 } from "../lib/api";
@@ -45,14 +46,45 @@ export function requestSizeLabel(bytes: number) {
   return bytes >= 1_000_000_000 ? `${bytes / 1_000_000_000} GB` : `${bytes / 1_000_000} MB`;
 }
 
+/** Where the last notify URL used is kept, to start the next request with. */
+const lastWebhookKey = "requestWebhook";
+
+function lastWebhook() {
+  try {
+    return localStorage.getItem(lastWebhookKey) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberWebhook(url: string) {
+  try {
+    localStorage.setItem(lastWebhookKey, url.trim());
+  } catch {
+    // Not kept; the next request starts empty.
+  }
+}
+
+/** A notify URL's host, for the Requests list; null when it has none. */
+export function webhookHost(url: string | null | undefined) {
+  if (!url) return null;
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
+  }
+}
+
 function requestError(error: unknown): RequestError {
   if (error && typeof error === "object" && "kind" in error) return error as RequestError;
   return { kind: "failed", message: errorMessage(error) };
 }
 
 /** "Request Files" (docs/share-pages.md, part 4): a link where anyone can
- * send files straight into a destination's bucket until it expires. */
-export function RequestFilesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+ * send files straight into a destination's bucket until it expires.
+ * `template` (Clone, see "Extend and Clone") fills the form with another
+ * request's settings: everything but its ID and link. */
+export function RequestFilesDialog({ open, onClose, template }: { open: boolean; onClose: () => void; template?: NewFileRequest | null }) {
   const { t } = useI18n();
   // Only destinations whose storage can take file requests (S3).
   const [allDestinations] = useDestinations();
@@ -63,6 +95,8 @@ export function RequestFilesDialog({ open, onClose }: { open: boolean; onClose: 
   const [seconds, setSeconds] = useState(86_400);
   const [slotCount, setSlotCount] = useState(10);
   const [maxBytes, setMaxBytes] = useState(2_000_000_000);
+  const [accept, setAccept] = useState("");
+  const [webhook, setWebhook] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<RequestError | null>(null);
   const [made, setMade] = useState<FileRequest | null>(null);
@@ -74,11 +108,23 @@ export function RequestFilesDialog({ open, onClose }: { open: boolean; onClose: 
     setSeconds(86_400);
     setSlotCount(10);
     setMaxBytes(2_000_000_000);
+    setAccept("");
+    setWebhook(lastWebhook());
     setError(null);
     setMade(null);
     setBusy(false);
     setDestinationId((destinations.find((destination) => destination.isDefault) ?? destinations[0])?.id ?? "");
-  }, [open]);
+    if (template) {
+      if (destinations.some((destination) => destination.id === template.destinationId)) setDestinationId(template.destinationId ?? "");
+      setTitle(template.title);
+      setNote(template.note);
+      setSeconds(template.seconds);
+      setSlotCount(template.slotCount);
+      setMaxBytes(template.maxBytes);
+      setAccept(template.accept);
+      setWebhook(template.webhook);
+    }
+  }, [open, template]);
 
   const destination: DestinationConfig | undefined = destinations.find((candidate) => candidate.id === destinationId);
   const conditional = destination?.preset === "amazonS3" || destination?.preset === "cloudflareR2";
@@ -87,7 +133,8 @@ export function RequestFilesDialog({ open, onClose }: { open: boolean; onClose: 
     setBusy(true);
     setError(null);
     try {
-      const request = await api.createRequest({ destinationId: destinationId || null, title, note, seconds, slotCount, maxBytes });
+      const request = await api.createRequest({ destinationId: destinationId || null, title, note, seconds, slotCount, maxBytes, accept, webhook });
+      rememberWebhook(webhook);
       setMade(request);
       await api.copyText(request.link);
     } catch (error) {
@@ -156,6 +203,21 @@ export function RequestFilesDialog({ open, onClose }: { open: boolean; onClose: 
                     </Select>
                   </Field>
                 </div>
+                <Field label={t("File types")}>
+                  <Input value={accept} placeholder={t("Any type, or e.g. png, jpg, pdf")} onChange={(_, data) => setAccept(data.value)} />
+                </Field>
+                <Field label={t("Notify URL")}>
+                  <Input
+                    type="url"
+                    value={webhook}
+                    maxLength={2000}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    placeholder={t("Optional")}
+                    onChange={(_, data) => setWebhook(data.value)}
+                  />
+                </Field>
                 {error && (
                   <MessageBar intent="error" layout="multiline">
                     <MessageBarBody>
@@ -166,7 +228,8 @@ export function RequestFilesDialog({ open, onClose }: { open: boolean; onClose: 
                 )}
                 <Text size={200} className="secondary">
                   {t("Anyone with the link can send files until it expires.")}{" "}
-                  {t("The size limit is checked by the page, not the bucket. Files sent while Aktar isn’t running wait in the bucket until it runs.")}
+                  {t("The size limit is checked by the page, not the bucket. Files sent while Aktar isn’t running wait in the bucket until it runs.")}{" "}
+                  {t("When files arrive, Aktar posts to the notify URL: ntfy, Slack and Discord get a message, any other address gets JSON.")}
                 </Text>
               </>
             )}

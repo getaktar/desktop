@@ -49,6 +49,8 @@ import {
   imageSizes,
   temporaryLinkDurations,
   thumbnailModes,
+  watermarkOpacities,
+  watermarkPositions,
   type ConnectionResult,
   type DestinationConfig,
   type EncryptionMode,
@@ -66,6 +68,9 @@ import {
   type StorageKind,
   type ThumbnailMode,
   type WatchHook,
+  type Watermark,
+  type WatermarkPosition,
+  usesTrash,
 } from "../lib/api";
 import {
   cleanURLTemplate,
@@ -233,6 +238,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const [beforeUploadScript, setBeforeUploadScript] = useState<string | null>(null);
   /** Share Page and Encryption (docs/share-pages.md). */
   const [sharePage, setSharePage] = useState(false);
+  /** Deleted files go to the bucket's trash first (src-tauri/src/trash.rs). */
+  const [trash, setTrash] = useState(true);
   const [encryption, setEncryption] = useState<EncryptionMode | null>(null);
   const [expiryDays, setExpiryDays] = useState(0);
   const [imageMetadata, setImageMetadata] = useState<ImageMetadataPolicy>("removeLocation");
@@ -240,6 +247,17 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const [imageFormat, setImageFormat] = useState<ImageFormat>("original");
   const [imageQuality, setImageQuality] = useState<number | null>(null);
   const [imageMaxLongEdge, setImageMaxLongEdge] = useState<number | null>(null);
+  /** docs/watermark.md: off, text, or a logo kept on this PC. */
+  const [watermarkKind, setWatermarkKind] = useState<"off" | "text" | "logo">("off");
+  const [watermarkText, setWatermarkText] = useState("");
+  const [watermarkPosition, setWatermarkPosition] = useState<WatermarkPosition>("bottomRight");
+  const [watermarkOpacity, setWatermarkOpacity] = useState(50);
+  const [watermarkScale, setWatermarkScale] = useState(20);
+  /** The logo shown (base64 PNG): the saved one or one just picked. */
+  const [watermarkLogo, setWatermarkLogo] = useState<string | null>(null);
+  /** What saving does to the saved logo: null leaves it, "" removes it. */
+  const [watermarkLogoChange, setWatermarkLogoChange] = useState<string | null>(null);
+  const [watermarkError, setWatermarkError] = useState<string | null>(null);
   const [thumbnailMode, setThumbnailMode] = useState<ThumbnailMode>("local");
   const [thumbnailPrefix, setThumbnailPrefix] = useState(defaultThumbnailPrefix);
   const [useForKinds, setUseForKinds] = useState<FileKind[]>([]);
@@ -317,6 +335,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     setCopiedLink(existing?.copiedLink ?? "best");
     setBeforeUploadScript(existing?.beforeUploadScript ?? null);
     setSharePage(existing?.sharePage ?? false);
+    setTrash(usesTrash(existing ?? undefined));
     setEncryption(existing?.encryption ?? null);
     setExpiryDays(existing?.expiryDays ?? settings?.deleteAfterDays ?? 0);
     setImageMetadata(existing?.imageMetadata ?? "removeLocation");
@@ -324,6 +343,16 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     setImageFormat(existing?.imageProcessing?.format ?? "original");
     setImageQuality(existing?.imageProcessing?.quality ?? null);
     setImageMaxLongEdge(existing?.imageProcessing?.maxLongEdge ?? null);
+    const watermark = existing?.imageProcessing?.watermark;
+    setWatermarkKind(watermark?.logo ? "logo" : watermark?.text?.trim() ? "text" : "off");
+    setWatermarkText(watermark?.text ?? "");
+    setWatermarkPosition(watermark?.position ?? "bottomRight");
+    setWatermarkOpacity(watermark?.opacity ?? 50);
+    setWatermarkScale(watermark?.scale ?? 20);
+    setWatermarkLogo(null);
+    setWatermarkLogoChange(null);
+    setWatermarkError(null);
+    if (existing) api.watermarkLogo(existing.id).then(setWatermarkLogo).catch(() => {});
     setThumbnailMode(existing?.thumbnails ?? "local");
     setThumbnailPrefix(normalizedThumbnailPrefix(existing?.thumbnailPrefix ?? "") ?? defaultThumbnailPrefix);
     setOldThumbnailPrefix(null);
@@ -420,6 +449,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     // Set up again by the next request when the origin changes.
     requestCorsOrigin: existing?.requestCorsOrigin ?? null,
     sshHostKey: isSftp ? sshHostKey : null,
+    trash: trash ? null : false,
   });
 
   /** Null when it claims nothing, so uploads only come here when picked. */
@@ -471,10 +501,43 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   };
 
   /** None when it's all off, so photos go up untouched. */
-  const imageProcessingConfig = (): ImageProcessing | null =>
-    imageFormat === "original" && imageQuality === null && imageMaxLongEdge === null
-      ? null
-      : { format: imageFormat, quality: imageQuality, maxLongEdge: imageMaxLongEdge };
+  const imageProcessingConfig = (): ImageProcessing | null => {
+    const watermark = watermarkConfig();
+    if (imageFormat === "original" && imageQuality === null && imageMaxLongEdge === null && !watermark) return null;
+    return {
+      format: imageFormat,
+      quality: imageQuality,
+      maxLongEdge: imageMaxLongEdge,
+      ...(watermark ? { watermark } : {}),
+    };
+  };
+
+  /** None when off, without text, or a logo that isn't there. */
+  const watermarkConfig = (): Watermark | null => {
+    const common = { position: watermarkPosition, opacity: watermarkOpacity, scale: watermarkScale };
+    switch (watermarkKind) {
+      case "off":
+        return null;
+      case "text": {
+        const text = watermarkText.trim();
+        return text ? { text, ...common } : null;
+      }
+      case "logo":
+        return watermarkLogo ? { logo: true, ...common } : null;
+    }
+  };
+
+  const chooseWatermarkLogo = async () => {
+    try {
+      const picked = await api.pickWatermarkLogo();
+      if (!picked) return;
+      setWatermarkLogo(picked);
+      setWatermarkLogoChange(picked);
+      setWatermarkError(null);
+    } catch (error) {
+      setWatermarkError(errorMessage(error));
+    }
+  };
 
   const credentials = () =>
     hasNewCredentials
@@ -641,6 +704,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
         deleteOldThumbnails ?? false,
         tokenChange(),
         shortLinks.token.trim() || null,
+        watermarkLogoChange,
       );
       if (!existing && shortcut) await api.setDestinationShortcut(saved.id, shortcut).catch(() => {});
       // A new destination's note closed before it had an id.
@@ -1209,6 +1273,21 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
               </div>
 
               <Text weight="semibold" className="form-heading">
+                {t("Trash")}
+              </Text>
+              <div className="form-group">
+                <Switch label={t("Keep Deleted Files for 30 Days")} checked={trash} onChange={(_, data) => setTrash(data.checked)} />
+                <Text size={200} className="secondary">
+                  {t("Deleted files go to a trash folder in your bucket first, so you can restore them with the same link.")}
+                </Text>
+                {trash && existing && usesTrash(existing) && !settings?.trashRules?.includes(existing.id) && (
+                  <Text size={200} className="secondary">
+                    {t("This key can't set a lifecycle rule, so Aktar empties the trash itself while it's running.")}
+                  </Text>
+                )}
+              </div>
+
+              <Text weight="semibold" className="form-heading">
                 {t("Use For")}
               </Text>
               <div className="form-group">
@@ -1290,6 +1369,85 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                     ))}
                   </Select>
                 </Field>
+                <Field label={t("Watermark")}>
+                  <Select
+                    value={watermarkKind}
+                    onChange={(_, data) => setWatermarkKind(data.value as "off" | "text" | "logo")}
+                  >
+                    <option value="off">{t("Off")}</option>
+                    <option value="text">{t("Text")}</option>
+                    <option value="logo">{t("Logo")}</option>
+                  </Select>
+                </Field>
+                {watermarkKind === "text" && (
+                  <Field label={t("Text")}>
+                    <Input
+                      value={watermarkText}
+                      maxLength={100}
+                      placeholder={`© ${name.trim() || "Aktar"}`}
+                      onChange={(_, data) => setWatermarkText(data.value)}
+                    />
+                  </Field>
+                )}
+                {watermarkKind === "logo" && (
+                  <Field validationMessage={watermarkError ?? undefined}>
+                    <div className="inline-row">
+                      {watermarkLogo && (
+                        <img className="watermark-logo" src={`data:image/png;base64,${watermarkLogo}`} alt="" />
+                      )}
+                      <span className="grow" />
+                      <Button onClick={() => void chooseWatermarkLogo()}>{t("Choose Image…")}</Button>
+                      {watermarkLogo && (
+                        <Button
+                          onClick={() => {
+                            setWatermarkLogo(null);
+                            setWatermarkLogoChange("");
+                          }}
+                        >
+                          {t("Remove")}
+                        </Button>
+                      )}
+                    </div>
+                  </Field>
+                )}
+                {watermarkKind !== "off" && (
+                  <>
+                    <Field label={t("Position")}>
+                      <Select
+                        value={watermarkPosition}
+                        onChange={(_, data) => setWatermarkPosition(data.value as WatermarkPosition)}
+                      >
+                        {watermarkPositions.map((position) => (
+                          <option key={position} value={position}>
+                            {watermarkPositionLabel(position, t)}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label={t("Opacity")}>
+                      <Select
+                        value={String(watermarkOpacity)}
+                        onChange={(_, data) => setWatermarkOpacity(Number(data.value))}
+                      >
+                        {watermarkOpacities.map((opacity) => (
+                          <option key={opacity} value={opacity}>
+                            {`${opacity}%`}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label={t("Size")}>
+                      <Select value={String(watermarkScale)} onChange={(_, data) => setWatermarkScale(Number(data.value))}>
+                        <option value="10">{t("Small")}</option>
+                        <option value="20">{t("Medium")}</option>
+                        <option value="30">{t("Large")}</option>
+                      </Select>
+                    </Field>
+                    <Text size={200} className="secondary">
+                      {t("Drawn on photos before they're uploaded. The original on this device stays as it is.")}
+                    </Text>
+                  </>
+                )}
                 <Text size={200} className="secondary">
                   {t(
                     "Applies to JPEG, PNG, HEIC, WebP, TIFF and BMP photos and screenshots. GIFs, SVGs and files inside ZIPs are left as they are.",
@@ -1669,5 +1827,20 @@ export function sharePageHost(publicBaseURL: string, bucket: string) {
     return { host: url.hostname.toLowerCase(), pathStyle: name !== "" && (first === name || (first === "file" && url.pathname.split("/").filter(Boolean)[1] === name)) };
   } catch {
     return { host: "", pathStyle: false };
+  }
+}
+
+function watermarkPositionLabel(position: WatermarkPosition, t: Translate): string {
+  switch (position) {
+    case "topLeft":
+      return t("Top Left");
+    case "topRight":
+      return t("Top Right");
+    case "bottomLeft":
+      return t("Bottom Left");
+    case "bottomRight":
+      return t("Bottom Right");
+    case "center":
+      return t("Center");
   }
 }

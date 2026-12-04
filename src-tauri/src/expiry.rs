@@ -179,6 +179,34 @@ pub fn merged_rules(existing: &[XmlRule]) -> Option<String> {
     Some(document(kept.chain(DURATIONS.into_iter().map(aktar_rule_xml))))
 }
 
+/// Whether the trash rule (`trash`, docs/trash.md) is in `rules` as
+/// installed.
+pub fn trash_rule_in_place(rules: &[XmlRule]) -> bool {
+    rules.iter().any(|rule| {
+        rule.id.as_deref() == Some(crate::trash::RULE_ID)
+            && rule.prefix.as_deref() == Some(crate::trash::PREFIX)
+            && rule.status.as_deref() == Some("Enabled")
+            && rule.expiration_days == Some(crate::trash::DAYS)
+    })
+}
+
+/// The configuration to PUT for the trash rule: every other rule as it
+/// came, then the trash rule. None when it's already in place. Its ID
+/// isn't an expiry one, so the expiry merge and removal leave it alone.
+pub fn merged_with_trash(existing: &[XmlRule]) -> Option<String> {
+    if trash_rule_in_place(existing) {
+        return None;
+    }
+    let kept = existing.iter().filter(|rule| rule.id.as_deref() != Some(crate::trash::RULE_ID)).map(|rule| rule.raw.clone());
+    let rule = format!(
+        "<ID>{}</ID><Filter><Prefix>{}</Prefix></Filter><Status>Enabled</Status><Expiration><Days>{}</Days></Expiration>",
+        crate::trash::RULE_ID,
+        crate::trash::PREFIX,
+        crate::trash::DAYS
+    );
+    Some(document(kept.chain(std::iter::once(rule))))
+}
+
 /// What taking Aktar's rules out of a configuration comes to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Removal {

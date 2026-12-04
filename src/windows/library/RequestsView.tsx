@@ -1,9 +1,23 @@
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Text } from "@fluentui/react-components";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  Text,
+} from "@fluentui/react-components";
 import { AddRegular, ArrowSyncRegular, CopyRegular, DismissRegular, QrCodeRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 
-import { RequestFilesDialog, RequestLink, requestSizeLabel } from "../../components/RequestFilesDialog";
-import { api, canDo, errorMessage, type FileRequest } from "../../lib/api";
+import { RequestFilesDialog, RequestLink, requestDurationLabel, requestSizeLabel, webhookHost } from "../../components/RequestFilesDialog";
+import { api, canDo, errorMessage, requestDurations, type FileRequest, type NewFileRequest } from "../../lib/api";
 import { formatDateTime } from "../../lib/format";
 import { useDestinations, useRequests } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -17,6 +31,11 @@ export function RequestsView({ active }: { active: boolean }) {
   const [checking, setChecking] = useState(false);
   const [shown, setShown] = useState<FileRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Clone: the dialog starts with these. */
+  const [template, setTemplate] = useState<NewFileRequest | null>(null);
+  /** Requests being extended, and what Extend said for each. */
+  const [extending, setExtending] = useState<Set<string>>(new Set());
+  const [extendNotes, setExtendNotes] = useState<Record<string, string>>({});
 
   const now = Date.now();
   const isOpen = (request: FileRequest) => !request.closedAt && Date.parse(request.expiresAt) > now;
@@ -30,6 +49,40 @@ export function RequestsView({ active }: { active: boolean }) {
       .finally(() => setChecking(false));
   };
 
+  /** Extend (docs/share-pages.md, "Extend and Clone"): valid for
+   * `seconds` from now. On a destination that signs its links the link
+   * changes; the new one is copied. */
+  const extend = (request: FileRequest, seconds: number) => {
+    setExtending((current) => new Set([...current, request.id]));
+    setError(null);
+    setExtendNotes(({ [request.id]: _, ...rest }) => rest);
+    api
+      .extendRequest(request.id, seconds)
+      .then(async (result) => {
+        let note: string;
+        if (result.linkChanged) {
+          await api.copyText(result.request.link);
+          note = t("The link changed because this destination signs its links. Send the new one.");
+        } else {
+          note = t("Valid until {0}.", formatDateTime(Date.parse(result.request.expiresAt), locale));
+        }
+        setExtendNotes((current) => ({ ...current, [request.id]: note }));
+      })
+      .catch((error) => setError(errorMessage(error)))
+      .finally(() => setExtending((current) => new Set([...current].filter((id) => id !== request.id))));
+  };
+
+  const clone = (request: FileRequest) => {
+    api
+      .cloneRequest(request.id)
+      .then((draft) => {
+        if (!draft) return;
+        setTemplate(draft);
+        setCreating(true);
+      })
+      .catch((error) => setError(errorMessage(error)));
+  };
+
   return (
     <section className="requests-view" hidden={!active}>
       <div className="requests-toolbar">
@@ -40,7 +93,10 @@ export function RequestsView({ active }: { active: boolean }) {
           <Button icon={<ArrowSyncRegular />} disabled={checking} onClick={checkNow}>
             {t("Check Now")}
           </Button>
-          <Button appearance="primary" icon={<AddRegular />} disabled={!destinations.some((destination) => canDo(destination, "fileRequests"))} onClick={() => setCreating(true)}>
+          <Button appearance="primary" icon={<AddRegular />} disabled={!destinations.some((destination) => canDo(destination, "fileRequests"))} onClick={() => {
+              setTemplate(null);
+              setCreating(true);
+            }}>
             {t("Request Files…")}
           </Button>
         </div>
@@ -59,6 +115,11 @@ export function RequestsView({ active }: { active: boolean }) {
           {sorted.map((request) => {
             const open = isOpen(request);
             const destination = destinations.find((candidate) => candidate.id === request.destinationID);
+            const host = webhookHost(request.webhook);
+            const extras = [
+              request.accept?.length ? `${t("File types")}: ${request.accept.map((extension) => `.${extension}`).join(" ")}` : null,
+              host ? `${t("Notify URL")}: ${host}` : null,
+            ].filter(Boolean);
             return (
               <div key={request.id} className="request-item">
                 <div className="grow">
@@ -77,7 +138,34 @@ export function RequestsView({ active }: { active: boolean }) {
                       .filter(Boolean)
                       .join(" · ")}
                   </Text>
+                  {extras.length > 0 && (
+                    <Text size={200} className="secondary" block>
+                      {extras.join(" · ")}
+                    </Text>
+                  )}
+                  {extendNotes[request.id] && (
+                    <Text size={200} className="secondary" block>
+                      {extendNotes[request.id]}
+                    </Text>
+                  )}
                 </div>
+                {!request.closedAt && (
+                  <Menu>
+                    <MenuTrigger disableButtonEnhancement>
+                      <Button disabled={extending.has(request.id)}>{t("Extend")}</Button>
+                    </MenuTrigger>
+                    <MenuPopover>
+                      <MenuList>
+                        {requestDurations.map((seconds) => (
+                          <MenuItem key={seconds} onClick={() => extend(request, seconds)}>
+                            {requestDurationLabel(seconds, t)}
+                          </MenuItem>
+                        ))}
+                      </MenuList>
+                    </MenuPopover>
+                  </Menu>
+                )}
+                <Button onClick={() => clone(request)}>{t("Clone…")}</Button>
                 {open ? (
                   <>
                     <Button appearance="subtle" icon={<CopyRegular />} title={t("Copy Link")} aria-label={t("Copy Link")} onClick={() => api.copyText(request.link)} />
@@ -94,7 +182,7 @@ export function RequestsView({ active }: { active: boolean }) {
           })}
         </div>
       )}
-      <RequestFilesDialog open={creating} onClose={() => setCreating(false)} />
+      <RequestFilesDialog open={creating} template={template} onClose={() => setCreating(false)} />
       <Dialog open={shown !== null} onOpenChange={(_, data) => !data.open && setShown(null)}>
         <DialogSurface className="qr-surface">
           <DialogBody>

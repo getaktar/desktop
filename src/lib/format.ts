@@ -442,3 +442,16 @@ export function formatRecord(record: UploadRecord, mode: OutputMode, customTempl
   if (media && (mode === "markdown" || mode === "html")) return formatOutput(record.publicUrl, mode, record.localFilename, customTemplate, record.mimeType);
   return formatOutput(record.shareUrl, mode, record.localFilename, customTemplate, record.mimeType, record.shortUrl, record.publicUrl);
 }
+
+/** The delete confirmation's message: with the trash on, it says where the
+ * files go instead of "This can't be undone" (Mac's DeleteCopy). */
+export function deleteMessage(count: number, trash: boolean, t: Translate) {
+  if (trash) {
+    return count > 1
+      ? t("The files go to the trash in your bucket. For 30 days you can restore them from the Library's Trash, with the same links.")
+      : t("The file goes to the trash in your bucket. For 30 days you can restore it from the Library's Trash, with the same link.");
+  }
+  return count > 1
+    ? t("The remote files will be removed and their links may stop working. This can’t be undone.")
+    : t("The remote file will be removed and its link may stop working. This can’t be undone.");
+}

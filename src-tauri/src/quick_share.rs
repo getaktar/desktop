@@ -785,7 +785,7 @@ pub async fn undo(core: &SharedCore, action_id: &str, upload_id: Option<String>)
     if !known {
         let Some(upload_id) = upload_id else { return };
         let Some(record) = core.history.get(&upload_id) else { return };
-        match uploads::delete_remote(core, &upload_id).await {
+        match uploads::withdraw_upload(core, &upload_id).await {
             Ok(()) => notify_undone(core, &[record.local_filename]),
             Err(reason) => uploads::show_notification(core, &t!("Couldn't delete {0} from the bucket", record.local_filename), &reason),
         }
@@ -828,7 +828,7 @@ pub async fn undo(core: &SharedCore, action_id: &str, upload_id: Option<String>)
     for record_id in record_ids {
         let Some(record) = core.history.get(&record_id) else { continue };
         names.push(record.local_filename.clone());
-        if let Err(reason) = uploads::delete_remote(core, &record_id).await {
+        if let Err(reason) = uploads::withdraw_upload(core, &record_id).await {
             failures.push((record.local_filename, reason));
         }
     }

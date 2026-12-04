@@ -144,7 +144,7 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
 /// The upload's active short link, with clicks when its provider has them
 /// (fetched at most every few minutes), or null.
 async fn short_link(core: &SharedCore, id: &str) -> Response {
-    let Some(record) = core.history.get(id) else {
+    let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
     let link = match crate::short_links::active(core, &record.id) {
@@ -156,7 +156,7 @@ async fn short_link(core: &SharedCore, id: &str) -> Response {
 
 /// Makes a short link for the upload, or returns its active one.
 async fn create_short_link(core: &SharedCore, id: &str) -> Response {
-    let Some(record) = core.history.get(id) else {
+    let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
     if let Some(active) = crate::short_links::active(core, &record.id) {
@@ -201,7 +201,7 @@ fn check_short_links(short: Option<bool>, destination: &DestinationConfig) -> Re
 /// The thumbnail of an upload, as the app shows it (made or fetched now if
 /// it has none yet), unless thumbnails are off for its destination.
 async fn upload_thumbnail(core: &SharedCore, request: &Request, id: &str) -> Response {
-    let Some(record) = core.history.get(id) else {
+    let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
     let destination = core.destinations.all().into_iter().find(|destination| destination.id == record.destination_id);
@@ -252,7 +252,7 @@ fn status(core: &SharedCore) -> Response {
             api_version: API_VERSION,
             default_destination_id: core.destinations.default_destination().map(|d| d.id),
             output_format: settings.output_mode.raw_value(),
-            platform: "windows",
+            platform: PLATFORM,
             watching: {
                 let overview = core.watched.overview();
                 WatchingDto { paused: overview.paused, folders: overview.folders.len() }
@@ -260,6 +260,9 @@ fn status(core: &SharedCore) -> Response {
         },
     )
 }
+
+/// What `/v1/status` says it runs on (the Mac leaves it out).
+const PLATFORM: &str = if cfg!(target_os = "linux") { "linux" } else { "windows" };
 
 fn list_uploads(core: &SharedCore, request: &Request) -> Response {
     // Same as the Mac app: a negative limit means 1, and a destinationId
@@ -293,7 +296,7 @@ fn list_uploads(core: &SharedCore, request: &Request) -> Response {
 }
 
 async fn delete_upload(core: &SharedCore, id: &str) -> Response {
-    let Some(record) = core.history.get(id) else {
+    let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
     match uploads::delete_remote(core, &record.id).await {
@@ -484,7 +487,7 @@ fn filename_from(request: &Request) -> Option<String> {
 }
 
 async fn replace_upload(core: &SharedCore, request: &Request, id: &str) -> Response {
-    let Some(record) = core.history.get(id) else {
+    let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
     let filename = filename_from(request).unwrap_or_else(|| record.local_filename.clone());
@@ -644,6 +647,9 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                 Ok(mut listing) => {
                     listing.folders.retain(|folder| !crate::thumbnails::is_hidden_folder(folder, &thumbnail_prefixes));
                     listing.objects.retain(|object| !crate::thumbnails::is_thumbnail(&object.key, &thumbnail_prefixes));
+                    // And the trash (`trash`).
+                    listing.folders.retain(|folder| !crate::trash::is_trash_key(folder));
+                    listing.objects.retain(|object| !crate::trash::is_trash_key(&object.key));
                     Response::json(200, listing_dto(&listing, &destination))
                 }
                 Err(error) => Response::error(502, error.to_string()),
@@ -653,6 +659,9 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             let Some(key) = request.query.get("key").filter(|key| !key.is_empty()) else {
                 return Response::error(400, "The key query parameter is required.");
             };
+            if let Err(response) = existing_key("key", key) {
+                return response;
+            }
             if destination.thumbnail_mode() == crate::thumbnails::ThumbnailMode::Off {
                 return Response::no_content();
             }
@@ -676,11 +685,8 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             let Some(key) = request.query.get("key").filter(|key| !key.is_empty()).cloned() else {
                 return Response::error(400, "The key query parameter is required.");
             };
-            if let Err(message) = bucket::check_key(&key) {
-                return Response::error(400, message);
-            }
-            if crate::thumbnails::is_thumbnail(&key, &thumbnail_prefixes) {
-                return Response::error(400, "That key is in this bucket's thumbnail folder.");
+            if let Err(response) = replace_target(&storage, &key, &thumbnail_prefixes).await {
+                return response;
             }
             let filename = filename_from(request).unwrap_or_else(|| crate::bucket::split_key(&key).1.to_string());
             let (directory, path) = match staged_body(request, &filename).await {
@@ -698,6 +704,19 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             let Some(key) = request.query.get("key").filter(|key| !key.is_empty()) else {
                 return Response::error(400, "The key query parameter is required.");
             };
+            if let Err(response) = existing_key("key", key) {
+                return response;
+            }
+            if destination.uses_trash() {
+                // To the trash (`trash`); history entries stay, hidden.
+                return match crate::trash::trash_object(core, key, &destination, &storage).await {
+                    Ok(()) => {
+                        core.notify(events::HISTORY_CHANGED);
+                        Response::json(200, serde_json::json!({ "deleted": key }))
+                    }
+                    Err(error) => Response::error(502, error.to_string()),
+                };
+            }
             match bucket::delete_object(&storage, key, &thumbnail_prefixes).await {
                 Ok(()) => {
                     crate::thumbnails::remote::forget(core, &destination.id, key);
@@ -717,6 +736,9 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             let new_key = body.to.trim().trim_end_matches('/').to_string();
             if new_key.is_empty() || new_key == body.from {
                 return Response::error(400, "Pick a different name or folder.");
+            }
+            if let Err(response) = existing_key("from", &body.from) {
+                return response;
             }
             if let Err(message) = bucket::check_key(&new_key) {
                 return Response::error(400, message);
@@ -770,6 +792,9 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                 Ok(body) => body,
                 Err(response) => return response,
             };
+            if let Err(response) = existing_key("key", &body.key) {
+                return response;
+            }
             // Presigned links are S3's alone; another kind can't make one.
             let Some(s3) = storage.as_s3().filter(|_| destination.capabilities().temporary_links) else {
                 return Response::error(409, "This destination can't make temporary links.");
@@ -785,6 +810,28 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             }
         }
         _ => Response::error(404, "Not found."),
+    }
+}
+
+/// 400 for the key of an object that's already there when it could be
+/// resolved to another object ("." or ".." segments, control characters),
+/// as the Mac app's `problem(withExistingKey:)`; `name` is the parameter.
+fn existing_key(name: &str, key: &str) -> Result<(), Response> {
+    bucket::check_existing_key(key).map_err(|message| Response::error(400, format!("{name}: {message}")))
+}
+
+/// What `PUT /objects` writes over: an object that's there (404
+/// otherwise, so the route can't make new ones), with a key checked as an
+/// existing one, outside the thumbnail folder.
+async fn replace_target(storage: &crate::storage::Backend, key: &str, thumbnail_prefixes: &[String]) -> Result<(), Response> {
+    existing_key("key", key)?;
+    if crate::thumbnails::is_thumbnail(key, thumbnail_prefixes) {
+        return Err(Response::error(400, "That key is in this bucket's thumbnail folder."));
+    }
+    match storage.object_exists(key).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Response::error(404, "No object with that key.")),
+        Err(error) => Err(Response::error(502, error.to_string())),
     }
 }
 
@@ -975,14 +1022,34 @@ struct UploadDto {
 }
 
 fn upload_dto(core: &SharedCore, record: &UploadRecord) -> UploadDto {
-    let template = core.settings.get().custom_template;
+    upload_dto_with(record, &core.settings.get().custom_template)
+}
+
+/// An encrypted upload's file is noise: its link is the share page, with
+/// the key in the fragment when it's in the link, as on the Mac. None for
+/// any other upload.
+fn encrypted_page_link(record: &UploadRecord) -> Option<&str> {
+    record.share_url.as_deref().filter(|_| record.encrypted)
+}
+
+fn upload_dto_with(record: &UploadRecord, template: &str) -> UploadDto {
     let short_url = record.short_url.as_deref();
-    let formatted = |mode: OutputMode| output::format(&record.public_url, short_url, mode, &record.local_filename, &template);
+    let page_link = encrypted_page_link(record);
+    let formatted = |mode: OutputMode| match page_link {
+        // Never formatted, and the key goes after the short link (the
+        // shortener never sees it), as copying does.
+        Some(page_link) => match (short_url, page_link.find('#')) {
+            (Some(short_url), Some(fragment)) => format!("{short_url}{}", &page_link[fragment..]),
+            (Some(short_url), None) => short_url.to_string(),
+            (None, _) => page_link.to_string(),
+        },
+        None => output::format(&record.public_url, short_url, mode, &record.local_filename, template),
+    };
     UploadDto {
         id: record.id.clone(),
         filename: record.local_filename.clone(),
         object_key: record.object_key.clone(),
-        url: record.public_url.clone(),
+        url: page_link.unwrap_or(&record.public_url).to_string(),
         destination_id: record.destination_id.clone(),
         destination_name: record.destination_name.clone(),
         mime_type: record.mime_type.clone(),
@@ -1173,5 +1240,143 @@ mod tests {
         assert_eq!((webdav["provider"].as_str(), webdav["kind"].as_str(), webdav["providerName"].as_str()), (Some("webdav"), Some("webdav"), Some("WebDAV")));
         let sftp = dto(&destination("sftp"));
         assert_eq!((sftp["provider"].as_str(), sftp["kind"].as_str(), sftp["providerName"].as_str()), (Some("sftp"), Some("sftp"), Some("SFTP")));
+    }
+
+    #[test]
+    fn says_which_desktop_it_runs_on() {
+        let expected = if cfg!(target_os = "linux") { "linux" } else { "windows" };
+        assert_eq!(PLATFORM, expected);
+    }
+
+    fn status_and_error(response: Response) -> (u16, String) {
+        let body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+        (response.status, body["error"].as_str().unwrap_or_default().to_string())
+    }
+
+    #[test]
+    fn existing_keys_with_dot_segments_or_control_characters_are_refused() {
+        for key in ["../x", "a/../../b", "/../etc/passwd", "a/./b", "..", "a\u{0}b", "a\nb"] {
+            let (status, message) = status_and_error(existing_key("from", key).expect_err(key));
+            assert_eq!(status, 400, "{key:?}");
+            assert!(message.starts_with("from: "), "{message}");
+        }
+        // Keys a bucket can hold, though new ones can't use them.
+        for key in ["/a.png", "a//b.png", "a:b.png", "a\\b.png", "a/.env", "a/..."] {
+            assert!(existing_key("key", key).is_ok(), "{key:?}");
+        }
+    }
+
+    /// A WebDAV server on 127.0.0.1 answering HEAD with `status`, and
+    /// counting the requests it gets.
+    async fn webdav_answering(status: u16) -> (crate::storage::Backend, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = requests.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 8192];
+                    let mut data = Vec::new();
+                    while let Ok(read) = socket.read(&mut buffer).await {
+                        if read == 0 {
+                            break;
+                        }
+                        data.extend_from_slice(&buffer[..read]);
+                        if data.windows(4).any(|window| window == b"\r\n\r\n") {
+                            let answer = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            let _ = socket.write_all(answer.as_bytes()).await;
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let mut config = destination("webdav");
+        config.endpoint = format!("http://{address}/dav/");
+        let credentials = crate::credentials::StorageCredentials {
+            access_key_id: "me".into(),
+            secret_access_key: "secret".into(),
+            session_token: None,
+            cloudflare_token: None,
+            short_link_token: None,
+            key_passphrase: None,
+        };
+        (crate::storage::backend(&config, &credentials).unwrap(), requests)
+    }
+
+    #[tokio::test]
+    async fn replaces_only_objects_that_are_there() {
+        let (missing, _) = webdav_answering(404).await;
+        assert_eq!(status_and_error(replace_target(&missing, "a.png", &[]).await.unwrap_err()).0, 404);
+        let (present, _) = webdav_answering(200).await;
+        assert!(replace_target(&present, "a.png", &[]).await.is_ok());
+        // Existing-key rules, not new-key ones: keys the bucket can hold.
+        assert!(replace_target(&present, "/a.png", &[]).await.is_ok());
+        assert!(replace_target(&present, "a//b.png", &[]).await.is_ok());
+        let (failing, _) = webdav_answering(403).await;
+        assert_eq!(status_and_error(replace_target(&failing, "a.png", &[]).await.unwrap_err()).0, 502);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_replace_target_before_asking_the_storage() {
+        let (storage, requests) = webdav_answering(200).await;
+        for key in ["../outside.png", "a/../../b.png", "a\u{1}b"] {
+            assert_eq!(status_and_error(replace_target(&storage, key, &[]).await.unwrap_err()).0, 400, "{key:?}");
+        }
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    fn record(encrypted: bool, share_url: Option<&str>, short_url: Option<&str>) -> UploadRecord {
+        UploadRecord {
+            id: "U".into(),
+            local_filename: "a.png".into(),
+            object_key: "e/X".into(),
+            public_url: "https://img.example.com/e/X".into(),
+            destination_id: "A".into(),
+            destination_name: "N".into(),
+            mime_type: "image/png".into(),
+            byte_size: 5,
+            created_at: 0,
+            expires_at: None,
+            content_hash: None,
+            source: None,
+            source_name: None,
+            request_note: None,
+            replaced_at: None,
+            has_thumbnail: false,
+            thumbnail_path: None,
+            short_url: short_url.map(str::to_string),
+            short_link_id: None,
+            short_provider: None,
+            share_page_key: share_url.map(|_| "e/X.html".to_string()),
+            share_page_closed: false,
+            encryption_key: encrypted.then(|| "KEY".to_string()),
+            encryption_salt: None,
+            share_url: share_url.map(str::to_string),
+            encrypted,
+            trashed_at: None,
+            trash_key: None,
+        }
+    }
+
+    #[test]
+    fn encrypted_uploads_link_their_page_with_the_key() {
+        let page = "https://img.example.com/e/X.html#k=KEY";
+        let dto = upload_dto_with(&record(true, Some(page), None), "{url}");
+        assert_eq!(dto.url, page);
+        assert_eq!((dto.formats.url.as_str(), dto.formats.markdown.as_str(), dto.formats.html.as_str(), dto.formats.custom.as_str()), (page, page, page, page));
+        // The key goes after the short link; `url` stays the page.
+        let dto = upload_dto_with(&record(true, Some(page), Some("https://s.example/ab")), "{url}");
+        assert_eq!(dto.url, page);
+        assert_eq!(dto.formats.markdown, "https://s.example/ab#k=KEY");
+        // A password's key is never in the link.
+        let dto = upload_dto_with(&record(true, Some("https://img.example.com/e/X.html"), Some("https://s.example/ab")), "{url}");
+        assert_eq!((dto.url.as_str(), dto.formats.url.as_str()), ("https://img.example.com/e/X.html", "https://s.example/ab"));
+        // Anything else keeps the file's own link.
+        let dto = upload_dto_with(&record(false, Some("https://img.example.com/e/X.html"), None), "{url}");
+        assert_eq!((dto.url.as_str(), dto.formats.url.as_str()), ("https://img.example.com/e/X", "https://img.example.com/e/X"));
     }
 }

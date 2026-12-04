@@ -726,6 +726,7 @@ fn history_carries_the_active_short_link() {
         content_hash: None,
         watched_folder: None,
         source: None,
+        request_note: None,
         created_at: None,
         share_page_key: None,
         encryption: None,

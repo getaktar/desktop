@@ -39,6 +39,7 @@ mod qr;
 mod qr_reader;
 mod quick_share;
 mod remote_download;
+mod request_webhook;
 mod routing;
 mod s3_providers;
 mod settings;
@@ -51,12 +52,14 @@ mod storage;
 mod system;
 mod thumbnails;
 mod transfer;
+mod trash;
 mod text_reader;
 mod tray;
 mod updater;
 mod uploads;
 mod util;
 mod watched;
+mod watermark;
 mod win32;
 mod windows;
 
@@ -143,6 +146,8 @@ pub fn run() {
             commands::list_destinations,
             commands::storage_presets,
             commands::read_private_key_file,
+            commands::pick_watermark_logo,
+            commands::watermark_logo,
             commands::fetch_object_preview,
             commands::save_destination,
             commands::has_cloudflare_token,
@@ -189,6 +194,10 @@ pub fn run() {
             commands::create_request,
             commands::check_requests,
             commands::close_request,
+            commands::extend_request,
+            commands::clone_request,
+            commands::close_page_link,
+            commands::reopen_page_link,
             commands::forget_request,
             commands::resolve_password,
             commands::alt_key_down,
@@ -208,6 +217,10 @@ pub fn run() {
             commands::clear_thumbnails,
             commands::thumbnail_cleanup_prefix,
             commands::delete_remote,
+            commands::trash_list,
+            commands::trash_restore_target,
+            commands::trash_restore,
+            commands::trash_delete,
             commands::remove_from_history,
             commands::list_objects,
             commands::bucket_delete,
@@ -337,6 +350,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     local_api::start(&core);
     updater::schedule(&core);
     expiry::schedule_sweep(&core);
+    trash::schedule(&core);
     multipart::clean_up(&core);
     watched::start(&core);
     // Uploads whose link was copied before Aktar last quit go on, and

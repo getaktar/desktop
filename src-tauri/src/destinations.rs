@@ -285,6 +285,12 @@ pub struct DestinationConfig {
     /// is refused. Not a secret: it travels in QR transfers.
     #[serde(default)]
     pub ssh_host_key: Option<String>,
+    /// "Keep Deleted Files for 30 Days": deleted files go to a trash
+    /// folder in the bucket first (`trash`, the Mac repo's docs/trash.md).
+    /// Only `false` turns it off; none (and anything this version can't
+    /// read) is on.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub trash: Option<bool>,
 }
 
 /// A destination as the windows get it: its settings, plus its kind and
@@ -362,7 +368,7 @@ pub enum FolderUploadMode {
 
 /// What happens to a photo's pixels before it's uploaded (the destination's
 /// "Image Processing" settings), see `image_processing`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageProcessing {
     #[serde(default)]
@@ -374,6 +380,9 @@ pub struct ImageProcessing {
     /// none keeps their size.
     #[serde(default)]
     pub max_long_edge: Option<u32>,
+    /// Drawn on each photo (see `watermark`); none is no watermark.
+    #[serde(default, deserialize_with = "crate::watermark::lenient", skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<crate::watermark::Watermark>,
 }
 
 /// The format photos are uploaded in.
@@ -398,7 +407,12 @@ pub const IMAGE_SIZES: [u32; 5] = [3840, 2560, 1920, 1280, 1024];
 impl ImageProcessing {
     /// Whether it changes anything at all.
     pub fn is_active(&self) -> bool {
-        self.format != ImageFormat::Original || self.quality.is_some() || self.max_long_edge.is_some()
+        self.format != ImageFormat::Original || self.quality.is_some() || self.max_long_edge.is_some() || self.has_watermark()
+    }
+
+    /// Whether a watermark is drawn: one with text or a logo.
+    pub fn has_watermark(&self) -> bool {
+        self.watermark.as_ref().is_some_and(|watermark| !watermark.is_empty())
     }
 }
 
@@ -443,6 +457,11 @@ impl DestinationConfig {
         self.share_page.unwrap_or(false)
     }
 
+    /// Whether deletes here go to the bucket's trash first.
+    pub fn uses_trash(&self) -> bool {
+        self.trash != Some(false)
+    }
+
     /// The hooks that run after an upload or replace here.
     pub fn enabled_hooks(&self) -> Vec<Hook> {
         self.hooks.iter().flatten().filter(|hook| hook.enabled).cloned().collect()
@@ -450,7 +469,7 @@ impl DestinationConfig {
 
     /// The image processing to apply, or none when it's all off.
     pub fn image_processing(&self) -> Option<ImageProcessing> {
-        self.image_processing.filter(ImageProcessing::is_active)
+        self.image_processing.clone().filter(ImageProcessing::is_active)
     }
 
     /// Settings that can't be right (edited by hand, or from a newer
@@ -490,6 +509,16 @@ impl DestinationConfig {
             if processing.max_long_edge.is_some_and(|size| !IMAGE_SIZES.contains(&size)) {
                 processing.max_long_edge = None;
             }
+            // Stored trimmed; one with neither text nor a logo is off.
+            if let Some(watermark) = &mut processing.watermark {
+                watermark.text = watermark.clean_text();
+                if watermark.logo != Some(true) {
+                    watermark.logo = None;
+                }
+            }
+            if !processing.has_watermark() {
+                processing.watermark = None;
+            }
             if !processing.is_active() {
                 self.image_processing = None;
             }
@@ -506,6 +535,10 @@ impl DestinationConfig {
         }
         if self.share_page == Some(false) {
             self.share_page = None;
+        }
+        // On is written as nothing, like on the Mac.
+        if self.trash != Some(false) {
+            self.trash = None;
         }
         self.request_cors_origin = self.request_cors_origin.take().filter(|origin| !origin.trim().is_empty());
         if self.hooks.as_ref().is_some_and(Vec::is_empty) {
@@ -712,6 +745,31 @@ mod tests {
     ];
 
     #[test]
+    fn trash_is_on_unless_false() {
+        let base = serde_json::json!({
+            "id": "A", "name": "N", "preset": "minIO", "endpoint": "https://e.example.com", "region": "", "bucket": "b",
+            "publicBaseURL": "https://p.example.com", "objectPathTemplate": "{uuid}.{ext}", "forcePathStyle": false,
+        });
+        let read = |trash: Option<serde_json::Value>| {
+            let mut value = base.clone();
+            if let Some(trash) = trash {
+                value["trash"] = trash;
+            }
+            let mut destination: DestinationConfig = serde_json::from_value(value).unwrap();
+            destination.sanitize();
+            destination
+        };
+        assert!(read(None).uses_trash());
+        assert!(read(Some(true.into())).uses_trash());
+        assert!(read(Some("off".into())).uses_trash());
+        let off = read(Some(false.into()));
+        assert!(!off.uses_trash());
+        assert_eq!(serde_json::to_value(&off).unwrap()["trash"], false);
+        // On is written as nothing.
+        assert!(serde_json::to_value(read(Some(true.into()))).unwrap().get("trash").is_none());
+    }
+
+    #[test]
     fn presets_tell_the_kind() {
         for preset in S3_PRESETS {
             assert_eq!(preset.kind(), StorageKind::S3, "{preset:?}");
@@ -901,17 +959,17 @@ mod tests {
         assert_eq!(decoded.image_processing(), None);
 
         let mut config = decoded.clone();
-        config.image_processing = Some(ImageProcessing { format: ImageFormat::Webp, quality: Some(80), max_long_edge: Some(1920) });
+        config.image_processing = Some(ImageProcessing { format: ImageFormat::Webp, quality: Some(80), max_long_edge: Some(1920), watermark: None });
         let json = serde_json::to_string(&config).unwrap();
         assert!(json.contains(r#""imageProcessing":{"format":"webp","quality":80,"maxLongEdge":1920}"#), "{json}");
         let round_trip: DestinationConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(round_trip, config);
 
         // Values no version offers are dropped, and nothing left is off.
-        config.image_processing = Some(ImageProcessing { format: ImageFormat::Original, quality: Some(42), max_long_edge: Some(999) });
+        config.image_processing = Some(ImageProcessing { format: ImageFormat::Original, quality: Some(42), max_long_edge: Some(999), watermark: None });
         config.sanitize();
         assert_eq!(config.image_processing, None);
         let partial: ImageProcessing = serde_json::from_str(r#"{"format":"avif"}"#).unwrap();
-        assert_eq!(partial, ImageProcessing { format: ImageFormat::Avif, quality: None, max_long_edge: None });
+        assert_eq!(partial, ImageProcessing { format: ImageFormat::Avif, quality: None, max_long_edge: None, watermark: None });
     }
 }
