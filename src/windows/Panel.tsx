@@ -52,6 +52,8 @@ import {
   api,
   canDo,
   effectiveDeleteAfterDays,
+  canDeleteRemotely,
+  destinationOf,
   errorMessage,
   events,
   expiryChoices,
@@ -882,8 +884,9 @@ function RecentRow({
     "divider",
     { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
     { label: t("Show in Library"), onClick: () => api.openWindow("library") },
-    "divider",
-    { label: t("Delete Remote File…"), destructive: true, onClick: () => setConfirmingDelete(true) },
+    ...(canDeleteRemotely(destinationOf(record, destinations), record)
+      ? (["divider", { label: t("Delete Remote File…"), destructive: true, onClick: () => setConfirmingDelete(true) }] as MenuEntry[])
+      : []),
   ];
 
   return (

@@ -1,5 +1,6 @@
 import { Badge } from "@fluentui/react-components";
 import {
+  CloudArrowUpRegular,
   CloudRegular,
   DatabaseRegular,
   DocumentPdfRegular,
@@ -66,6 +67,8 @@ export function ProviderIcon({ preset, size = 20 }: { preset: ProviderPreset; si
       return <GlobeRegular style={style} />;
     case "sftp":
       return <WindowConsoleRegular style={style} />;
+    case "customHTTP":
+      return <CloudArrowUpRegular style={style} />;
   }
 }
 

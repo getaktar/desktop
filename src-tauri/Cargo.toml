@@ -56,6 +56,7 @@ md-5 = "0.11"
 # WebDAV PROPFIND answers, read by namespace (see `storage::webdav`).
 # Already in the lock file for Tauri's own tools, so nothing new is fetched.
 quick-xml = { version = "0.42", default-features = false }
+regex = "1"
 # SFTP destinations (see `storage::sftp`): the SSH and SFTP work is the
 # shared core in crates/sftp-core (russh with ring, see its Cargo.toml),
 # which the Mac app uses too.

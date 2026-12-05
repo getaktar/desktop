@@ -43,8 +43,13 @@ use crate::watched::model::{Hook, HookKind};
 pub const LINK_PREFIX: &str = "aktar://import#";
 /// What S3 destinations are sent with, which every version reads.
 const FORMAT_VERSION: u8 = 1;
-/// What other kinds (WebDAV) are sent with, and the newest read here.
-const NEWEST_FORMAT_VERSION: u8 = 2;
+/// What WebDAV and SFTP destinations are sent with.
+const OTHER_KINDS_FORMAT_VERSION: u8 = 2;
+/// What custom uploaders are sent with (the Mac repo's
+/// docs/custom-uploaders.md, "QR transfer"): they carry `httpUploader` and
+/// have no public base URL, so apps that know only 1 and 2 turn them down.
+/// The newest read here.
+const NEWEST_FORMAT_VERSION: u8 = 3;
 /// Crockford base32, which leaves out I, L, O and U.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH: usize = 12;
@@ -138,11 +143,13 @@ pub fn seal(payload: &TransferPayload, code: &str) -> Result<String, String> {
     seal_with(&encode_payload(payload, now_seconds()), format_version(&payload.destination), code, &salt, &nonce)
 }
 
-/// 1 for S3, which older versions import, 2 for a kind they can't use.
+/// 1 for S3, which older versions import, 2 for WebDAV and SFTP, 3 for a
+/// custom uploader.
 fn format_version(destination: &DestinationConfig) -> u8 {
     match destination.kind() {
         StorageKind::S3 => FORMAT_VERSION,
-        StorageKind::Webdav | StorageKind::Sftp => NEWEST_FORMAT_VERSION,
+        StorageKind::Webdav | StorageKind::Sftp => OTHER_KINDS_FORMAT_VERSION,
+        StorageKind::Http => NEWEST_FORMAT_VERSION,
     }
 }
 
@@ -307,20 +314,34 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
     let id = uuid::Uuid::parse_str(&required(object, "id")?).map_err(|_| TransferError::NotTransfer)?;
     let preset: ProviderPreset = serde_json::from_value(Value::String(required(object, "preset")?)).map_err(|_| TransferError::NotTransfer)?;
     let s3 = preset.kind() == StorageKind::S3;
+    let http = preset.kind() == StorageKind::Http;
+    let endpoint = required(object, "endpoint")?;
+    // A custom uploader can't work without a definition this app can run.
+    let http_uploader = if http {
+        let uploader: crate::custom_uploader::HttpUploader =
+            object.get("httpUploader").and_then(|raw| serde_json::from_value(raw.clone()).ok()).ok_or(TransferError::NotTransfer)?;
+        if uploader.problem().is_some() || uploader.endpoint_problem(&endpoint).is_some() {
+            return Err(TransferError::NotTransfer);
+        }
+        Some(uploader)
+    } else {
+        None
+    };
     let mut destination = DestinationConfig {
         id: id.hyphenated().to_string().to_uppercase(),
         name: required(object, "name")?,
         preset,
         account_id: trimmed(object.get("accountID")),
-        endpoint: required(object, "endpoint")?,
+        endpoint,
         region: trimmed(object.get("region")).unwrap_or_else(|| default_region(preset).into()),
         // SFTP's folder may be empty: the login folder.
         bucket: match preset.kind() {
             StorageKind::S3 => required(object, "bucket")?,
             StorageKind::Sftp => trimmed(object.get("bucket")).unwrap_or_default(),
-            StorageKind::Webdav => String::new(),
+            StorageKind::Webdav | StorageKind::Http => String::new(),
         },
-        public_base_url: required(object, "publicBaseURL")?,
+        // A custom uploader has no public base URL.
+        public_base_url: if http { String::new() } else { required(object, "publicBaseURL")? },
         object_path_template: trimmed(object.get("objectPathTemplate")).unwrap_or_else(|| DEFAULT_OBJECT_PATH.into()),
         force_path_style: s3 && object.get("forcePathStyle").and_then(Value::as_bool).unwrap_or(preset == ProviderPreset::MinIO),
         is_default: false,
@@ -353,14 +374,16 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         ssh_host_key: trimmed(object.get("sshHostKey")),
         // On unless it's false (docs/trash.md).
         trash: (object.get("trash") == Some(&Value::Bool(false))).then_some(false),
+        http_uploader,
     };
     // Values this app doesn't offer (a "Delete after" or link duration)
     // are dropped, the same as in destinations.json.
     destination.sanitize();
 
     let credentials = StorageCredentials {
-        access_key_id: required(keys, "accessKeyId")?,
-        secret_access_key: required(keys, "secretAccessKey")?,
+        // A custom uploader has only its token, which may be empty.
+        access_key_id: if http { String::new() } else { required(keys, "accessKeyId")? },
+        secret_access_key: if http { string(keys.get("secretAccessKey")).unwrap_or_default() } else { required(keys, "secretAccessKey")? },
         session_token: string(keys.get("sessionToken")),
         cloudflare_token: trimmed(keys.get("cloudflareToken")),
         // Only along with the settings it's for.
@@ -399,7 +422,7 @@ fn hooks(value: Option<&Value>) -> Option<Vec<Hook>> {
 fn default_region(preset: ProviderPreset) -> &'static str {
     match preset {
         ProviderPreset::AmazonS3 => "us-east-1",
-        ProviderPreset::Webdav | ProviderPreset::Sftp => "",
+        ProviderPreset::Webdav | ProviderPreset::Sftp | ProviderPreset::CustomHttp => "",
         _ => "auto",
     }
 }
@@ -509,14 +532,14 @@ mod tests {
         assert_eq!(open(FULL, "K7P2QX9M4TRX").unwrap_err(), TransferError::WrongCode);
         assert_eq!(open(FULL, "K7P2-QX9M").unwrap_err(), TransferError::WrongCode);
         // The shared vector for a newer format has 2 as its first byte,
-        // which is format 2 now (other kinds of storage): it opens. 3 is
-        // still newer.
+        // which is format 2 now (other kinds of storage): it opens. 3 is a
+        // custom uploader now; 4 is still newer.
         assert!(open(NEWER_VERSION, CODE).is_ok());
-        let mut three = envelope(NEWER_VERSION).unwrap();
-        three[0] = 3;
-        assert_eq!(envelope(&BASE64URL.encode(&three)).unwrap_err(), TransferError::NewerVersion);
-        // Its payload with "v": 2 too; a "v" of 3 is turned down
-        // (`reads_version_two_and_turns_down_three`).
+        let mut four = envelope(NEWER_VERSION).unwrap();
+        four[0] = 4;
+        assert_eq!(envelope(&BASE64URL.encode(&four)).unwrap_err(), TransferError::NewerVersion);
+        // Its payload with "v": 2 too; a "v" of 4 is turned down
+        // (`reads_versions_two_and_three_and_turns_down_four`).
         assert!(open(NEWER_PAYLOAD, CODE).is_ok());
         for input in ["https://example.com", "aktar://import#", "aktar://import#AAAA", "hello", "", "aktar://other#AQAB"] {
             assert_eq!(envelope(input).unwrap_err(), TransferError::NotTransfer, "{input}");
@@ -979,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_version_two_and_turns_down_three() {
+    fn reads_versions_two_and_three_and_turns_down_four() {
         let decoded = |version: i64, destination: Value| {
             let data = serde_json::to_vec(&json!({
                 "v": version,
@@ -1010,15 +1033,63 @@ mod tests {
         let mut no_bucket = s3;
         no_bucket["bucket"] = "".into();
         assert_eq!(decoded(2, no_bucket).unwrap_err(), TransferError::NotTransfer);
-        assert_eq!(decoded(3, webdav).unwrap_err(), TransferError::NewerVersion);
+        assert!(decoded(3, webdav.clone()).is_ok());
+        assert_eq!(decoded(4, webdav).unwrap_err(), TransferError::NewerVersion);
 
-        // The envelope: 2 opens, 3 needs a newer version.
+        // The envelope: 2 and 3 open, 4 needs a newer version.
         let payload = webdav_payload();
         let sealed = seal_with(&encode_payload(&payload, now_seconds()), 2, CODE, &[1; SALT_LENGTH], &[2; NONCE_LENGTH]).unwrap();
         assert!(open(&sealed, CODE).is_ok());
-        let mut three = envelope(&sealed).unwrap();
-        three[0] = 3;
-        assert_eq!(envelope(&BASE64URL.encode(three)).unwrap_err(), TransferError::NewerVersion);
+        let mut four = envelope(&sealed).unwrap();
+        four[0] = 4;
+        assert_eq!(envelope(&BASE64URL.encode(four)).unwrap_err(), TransferError::NewerVersion);
+    }
+
+    #[test]
+    fn sends_a_custom_uploader_as_version_three() {
+        use crate::custom_uploader::{Field, HttpUploader};
+        let mut payload = webdav_payload();
+        payload.destination.preset = ProviderPreset::CustomHttp;
+        payload.destination.endpoint = "https://up.example.com/api/upload".into();
+        payload.destination.public_base_url = String::new();
+        payload.destination.http_uploader = Some(HttpUploader {
+            headers: vec![Field::new("Authorization", "Bearer {token}")],
+            url: "{json:data.url}".into(),
+            deletion_url: Some("{json:data.delete}".into()),
+            ..Default::default()
+        });
+        payload.destination.sanitize();
+        payload.credentials.access_key_id = String::new();
+        payload.credentials.secret_access_key = "t0k".into();
+        assert_eq!(format_version(&payload.destination), 3);
+        let sealed = seal_with(&encode_payload(&payload, now_seconds()), 3, CODE, &[1; SALT_LENGTH], &[2; NONCE_LENGTH]).unwrap();
+        assert_eq!(envelope(&sealed).unwrap()[0], 3);
+        let opened = open(&sealed, CODE).unwrap();
+        assert_eq!(opened.destination.preset, ProviderPreset::CustomHttp);
+        assert_eq!(opened.destination.http_uploader, payload.destination.http_uploader);
+        assert_eq!(opened.destination.public_base_url, "");
+        assert_eq!(opened.credentials.secret_access_key, "t0k");
+        assert_eq!(opened.credentials.access_key_id, "");
+
+        // No token at all is fine; no definition, or one that can't run, isn't.
+        let decoded = |destination: Value, credentials: Value| {
+            let data = serde_json::to_vec(&json!({ "v": 3, "destination": destination, "credentials": credentials })).unwrap();
+            decode_payload(&data, 0)
+        };
+        let base = json!({
+            "id": "0F0E8A57-4D8C-4C61-9B26-7C3F7E0E9A11", "name": "Up", "preset": "customHTTP",
+            "endpoint": "https://up.example.com/api/upload", "httpUploader": { "url": "{json:url}" },
+        });
+        assert!(decoded(base.clone(), json!({})).is_ok());
+        let mut missing = base.clone();
+        missing.as_object_mut().unwrap().remove("httpUploader");
+        assert_eq!(decoded(missing, json!({})).unwrap_err(), TransferError::NotTransfer);
+        let mut broken = base.clone();
+        broken["httpUploader"]["url"] = "{random}".into();
+        assert_eq!(decoded(broken, json!({})).unwrap_err(), TransferError::NotTransfer);
+        let mut insecure = base;
+        insecure["endpoint"] = "http://up.example.com/u".into();
+        assert_eq!(decoded(insecure, json!({})).unwrap_err(), TransferError::NotTransfer);
     }
 
     #[test]

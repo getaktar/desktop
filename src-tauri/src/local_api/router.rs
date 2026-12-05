@@ -299,6 +299,11 @@ async fn delete_upload(core: &SharedCore, id: &str) -> Response {
     let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
+    // A custom uploader's file goes only through its deletion link.
+    let keyless = core.destinations.find(Some(&record.destination_id)).is_some_and(|destination| destination.id == record.destination_id && !destination.capabilities().keys);
+    if keyless && record.deletion_url.is_none() {
+        return Response::error(409, "This upload has no deletion link, so it can't be deleted from Aktar.");
+    }
     match uploads::delete_remote(core, &record.id).await {
         Ok(()) => Response::json(200, serde_json::json!({ "deleted": id })),
         Err(message) => Response::error(502, message),
@@ -310,6 +315,9 @@ async fn delete_upload(core: &SharedCore, id: &str) -> Response {
 /// Callers send the file's bytes rather than a path, same as on the Mac.
 /// They're written back out under the original name (the content type comes
 /// from the extension) and handed to the upload manager like any other file.
+/// For what needs keys on a custom uploader.
+const NO_KEYS: &str = "This destination's server names its files, so it has no keys or folders to work with.";
+
 async fn upload_body(core: &SharedCore, request: &Request) -> Response {
     let filename = crate::util::last_component(request.query.get("filename").map(String::as_str).unwrap_or_default()).to_string();
     if filename.is_empty() || filename == "." || filename == ".." {
@@ -332,6 +340,9 @@ async fn upload_body(core: &SharedCore, request: &Request) -> Response {
     let Some(destination) = destination else {
         return Response::error(404, "No destination to upload to. Add one in Aktar's Settings.");
     };
+    if request.query.contains_key("prefix") && !destination.capabilities().keys {
+        return Response::error(409, NO_KEYS);
+    }
     let expiry = match expiry_from(request, &destination, &crate::expiry::durations(core, &destination.id)) {
         Ok(expiry) => expiry,
         Err(response) => return response,
@@ -490,6 +501,9 @@ async fn replace_upload(core: &SharedCore, request: &Request, id: &str) -> Respo
     let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
+    if core.destinations.find(Some(&record.destination_id)).is_some_and(|destination| destination.id == record.destination_id && !destination.capabilities().keys) {
+        return Response::error(409, NO_KEYS);
+    }
     let filename = filename_from(request).unwrap_or_else(|| record.local_filename.clone());
     let (directory, path) = match staged_body(request, &filename).await {
         Ok(staged) => staged,
@@ -629,6 +643,11 @@ struct LinkBody {
 }
 
 async fn handle_bucket(core: &SharedCore, request: &Request, destination: DestinationConfig, route: &[&str]) -> Response {
+    // A custom uploader's server names its files: there are no keys to
+    // list, move or link to (docs/custom-uploaders.md, "Local API").
+    if !destination.capabilities().keys {
+        return Response::error(409, NO_KEYS);
+    }
     let storage = match credentials::load(&destination.id) {
         Ok(creds) => match crate::storage::backend(&destination, &creds) {
             Ok(storage) => storage,
@@ -955,7 +974,7 @@ struct DestinationDto {
     id: String,
     name: String,
     provider: &'static str,
-    /// The kind of storage (`s3`, `webdav`, `sftp`), told by `provider`.
+    /// The kind of storage (`s3`, `webdav`, `sftp`, `http`), told by `provider`.
     kind: crate::destinations::StorageKind,
     provider_name: String,
     bucket: String,
@@ -967,6 +986,8 @@ struct DestinationDto {
     use_for: Option<crate::routing::FileRouting>,
     short_cache: bool,
     has_cloudflare_purge: bool,
+    /// A link shortener is set up, so `POST /v1/uploads/{id}/short-link` can make one.
+    has_shortener: bool,
     /// How many "After Upload" hooks are on.
     hooks: usize,
 }
@@ -985,6 +1006,7 @@ fn destination_dto(core: &SharedCore, destination: &DestinationConfig) -> Destin
         short_cache: destination.short_cache(),
         has_cloudflare_purge: destination.cloudflare_zone_id.is_some()
             && credentials::load(&destination.id).is_ok_and(|keys| keys.cloudflare_token.is_some_and(|token| !token.is_empty())),
+        has_shortener: destination.short_links.as_ref().and_then(|settings| settings.definition()).is_some(),
         hooks: destination.enabled_hooks().len(),
     }
 }
@@ -1019,10 +1041,15 @@ struct UploadDto {
     formats: Formats,
     /// The active short link; null (written out) when there's none.
     short_url: Option<String>,
+    /// Whether Aktar can delete the file: always where files have keys,
+    /// and a custom uploader's only with a deletion link. The link itself
+    /// is never returned.
+    deletable: bool,
 }
 
 fn upload_dto(core: &SharedCore, record: &UploadRecord) -> UploadDto {
-    upload_dto_with(record, &core.settings.get().custom_template)
+    let keys = core.destinations.find(Some(&record.destination_id)).filter(|destination| destination.id == record.destination_id).is_none_or(|destination| destination.capabilities().keys);
+    upload_dto_with(record, &core.settings.get().custom_template, keys)
 }
 
 /// An encrypted upload's file is noise: its link is the share page, with
@@ -1032,7 +1059,7 @@ fn encrypted_page_link(record: &UploadRecord) -> Option<&str> {
     record.share_url.as_deref().filter(|_| record.encrypted)
 }
 
-fn upload_dto_with(record: &UploadRecord, template: &str) -> UploadDto {
+fn upload_dto_with(record: &UploadRecord, template: &str, keys: bool) -> UploadDto {
     let short_url = record.short_url.as_deref();
     let page_link = encrypted_page_link(record);
     let formatted = |mode: OutputMode| match page_link {
@@ -1064,6 +1091,7 @@ fn upload_dto_with(record: &UploadRecord, template: &str) -> UploadDto {
             custom: formatted(OutputMode::Custom),
         },
         short_url: record.short_url.clone(),
+        deletable: keys || record.deletion_url.is_some(),
     }
 }
 
@@ -1230,6 +1258,7 @@ mod tests {
                 use_for: None,
                 short_cache: false,
                 has_cloudflare_purge: false,
+                has_shortener: false,
                 hooks: 0,
             })
             .unwrap()
@@ -1240,6 +1269,9 @@ mod tests {
         assert_eq!((webdav["provider"].as_str(), webdav["kind"].as_str(), webdav["providerName"].as_str()), (Some("webdav"), Some("webdav"), Some("WebDAV")));
         let sftp = dto(&destination("sftp"));
         assert_eq!((sftp["provider"].as_str(), sftp["kind"].as_str(), sftp["providerName"].as_str()), (Some("sftp"), Some("sftp"), Some("SFTP")));
+        let http = dto(&destination("customHTTP"));
+        assert_eq!((http["provider"].as_str(), http["kind"].as_str()), (Some("customHTTP"), Some("http")));
+        assert_eq!(http["hasShortener"].as_bool(), Some(false));
     }
 
     #[test]
@@ -1359,24 +1391,39 @@ mod tests {
             encrypted,
             trashed_at: None,
             trash_key: None,
+            deletion_url: None,
+            has_deletion_url: false,
+            remote_thumbnail_url: None,
         }
+    }
+
+    #[test]
+    fn custom_uploader_uploads_are_deletable_only_with_a_link() {
+        let mut plain = record(false, None, None);
+        assert!(upload_dto_with(&plain, "{url}", true).deletable);
+        assert!(!upload_dto_with(&plain, "{url}", false).deletable);
+        plain.deletion_url = Some("https://up.example.com/d/1?k=secret".into());
+        let dto = upload_dto_with(&plain, "{url}", false);
+        assert!(dto.deletable);
+        // The link itself is never in the answer.
+        assert!(!serde_json::to_string(&dto).unwrap().contains("secret"));
     }
 
     #[test]
     fn encrypted_uploads_link_their_page_with_the_key() {
         let page = "https://img.example.com/e/X.html#k=KEY";
-        let dto = upload_dto_with(&record(true, Some(page), None), "{url}");
+        let dto = upload_dto_with(&record(true, Some(page), None), "{url}", true);
         assert_eq!(dto.url, page);
         assert_eq!((dto.formats.url.as_str(), dto.formats.markdown.as_str(), dto.formats.html.as_str(), dto.formats.custom.as_str()), (page, page, page, page));
         // The key goes after the short link; `url` stays the page.
-        let dto = upload_dto_with(&record(true, Some(page), Some("https://s.example/ab")), "{url}");
+        let dto = upload_dto_with(&record(true, Some(page), Some("https://s.example/ab")), "{url}", true);
         assert_eq!(dto.url, page);
         assert_eq!(dto.formats.markdown, "https://s.example/ab#k=KEY");
         // A password's key is never in the link.
-        let dto = upload_dto_with(&record(true, Some("https://img.example.com/e/X.html"), Some("https://s.example/ab")), "{url}");
+        let dto = upload_dto_with(&record(true, Some("https://img.example.com/e/X.html"), Some("https://s.example/ab")), "{url}", true);
         assert_eq!((dto.url.as_str(), dto.formats.url.as_str()), ("https://img.example.com/e/X.html", "https://s.example/ab"));
         // Anything else keeps the file's own link.
-        let dto = upload_dto_with(&record(false, Some("https://img.example.com/e/X.html"), None), "{url}");
+        let dto = upload_dto_with(&record(false, Some("https://img.example.com/e/X.html"), None), "{url}", true);
         assert_eq!((dto.url.as_str(), dto.formats.url.as_str()), ("https://img.example.com/e/X", "https://img.example.com/e/X"));
     }
 }

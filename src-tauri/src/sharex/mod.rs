@@ -294,6 +294,8 @@ pub enum UploaderKind {
     Sftp,
     /// The ownCloud / Nextcloud uploader, which is WebDAV.
     OwnCloud,
+    /// A WebDAV server from PicList (`custom_uploader::import`).
+    Webdav,
 }
 
 /// A destination found in ShareX's settings, before the review.
@@ -336,7 +338,14 @@ pub struct ShortenerCandidate {
 pub struct Parsed {
     pub destinations: Vec<Candidate>,
     pub shorteners: Vec<ShortenerCandidate>,
+    /// Custom uploaders (the Mac repo's docs/custom-uploaders.md).
+    pub uploaders: Vec<crate::custom_uploader::import::UploaderCandidate>,
     pub skipped: Vec<Skipped>,
+}
+
+/// DPAPI on Windows (ShareX's encrypted secrets); nothing elsewhere.
+pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    platform::unprotect(data)
 }
 
 /// Reads an UploadersConfig.json. `unprotect` is DPAPI on Windows.
@@ -377,7 +386,14 @@ pub fn parse_uploaders_config(text: &str, unprotect: &dyn Fn(&[u8]) -> Option<Ve
     for (index, uploader) in root.get("CustomUploadersList").and_then(Value::as_array).into_iter().flatten().enumerate() {
         let name = uploader.get("Name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| t!("Custom uploader {0}", index + 1), str::to_string);
         if !is_shortener(uploader) {
-            parsed.skipped.push(Skipped { name, reason: t!("Custom uploaders to other web services aren’t supported.") });
+            // A file uploader becomes a custom uploader (docs/custom-uploaders.md).
+            match uploader.as_object().ok_or_else(|| t!("This ShareX file can’t be read.")).and_then(crate::custom_uploader::import::sharex) {
+                Ok(mut candidate) => {
+                    candidate.review_id = format!("uploader-{index}");
+                    parsed.uploaders.push(candidate);
+                }
+                Err(reason) => parsed.skipped.push(Skipped { name, reason }),
+            }
             continue;
         }
         let mut uploader = uploader.clone();
@@ -458,7 +474,7 @@ fn b2_region(host: &str) -> Option<String> {
     (!rest.is_empty() && !rest.contains('.')).then(|| rest.to_string())
 }
 
-fn host_of(endpoint: &str) -> String {
+pub(crate) fn host_of(endpoint: &str) -> String {
     url::Url::parse(endpoint).ok().and_then(|url| url.host_str().map(str::to_ascii_lowercase)).unwrap_or_default()
 }
 
@@ -478,7 +494,7 @@ pub fn preset_for(host: &str) -> ProviderPreset {
     }
 }
 
-fn new_destination(name: String, preset: ProviderPreset) -> DestinationConfig {
+pub(crate) fn new_destination(name: String, preset: ProviderPreset) -> DestinationConfig {
     DestinationConfig {
         id: crate::util::new_id(),
         name,
@@ -512,6 +528,7 @@ fn new_destination(name: String, preset: ProviderPreset) -> DestinationConfig {
         request_cors_origin: None,
         ssh_host_key: None,
         trash: None,
+        http_uploader: None,
     }
 }
 
@@ -667,7 +684,7 @@ fn browser_scheme(account: &Value) -> &'static str {
 
 /// `host`, or `host:port` for a port other than 22 (`[v6]:port` for an
 /// IPv6 address).
-fn sftp_endpoint(host: &str, port: u16) -> String {
+pub(crate) fn sftp_endpoint(host: &str, port: u16) -> String {
     let bracketed = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
     if port == crate::storage::sftp::DEFAULT_PORT {
         host.to_string()
@@ -946,6 +963,54 @@ pub struct HistoryEntry {
     /// Unix milliseconds.
     pub date_time: Option<i64>,
     pub url: String,
+    /// The uploader ShareX names, such as "Custom image uploader: catbox".
+    pub host: String,
+    /// A custom uploader's links; None when empty.
+    pub thumbnail_url: Option<String>,
+    pub deletion_url: Option<String>,
+}
+
+/// What an imported destination's history entries are recognized by: a
+/// bucket destination's public base URL, or a custom uploader's name and
+/// request URL.
+#[derive(Debug, Clone)]
+pub enum HistoryMatcher {
+    Base(String),
+    Uploader { name: String, endpoint: String },
+}
+
+impl HistoryMatcher {
+    /// For a destination of either kind, from its name, endpoint and the
+    /// ShareX base URL it was imported with.
+    pub fn uploader(destination_name: &str, endpoint: &str) -> Self {
+        let name = destination_name.strip_prefix("ShareX: ").unwrap_or(destination_name).to_string();
+        HistoryMatcher::Uploader { name, endpoint: endpoint.to_string() }
+    }
+
+    /// The object key of `entry` under this destination, or None.
+    pub fn key(&self, entry: &HistoryEntry) -> Option<String> {
+        match self {
+            HistoryMatcher::Base(base) => object_key_under(base, &entry.url),
+            HistoryMatcher::Uploader { name, endpoint } => custom_uploader_key(entry, name, endpoint),
+        }
+    }
+}
+
+/// A custom uploader has no base URL (the Mac's `customUploaderKey`): an
+/// entry is its own when ShareX names it as the uploader ("Custom image
+/// uploader: <name>") or the link is on the request URL's host. The key is
+/// the link's path, percent-decoded, without slashes at either end.
+pub fn custom_uploader_key(entry: &HistoryEntry, name: &str, endpoint: &str) -> Option<String> {
+    let url = url::Url::parse(entry.url.trim()).ok()?;
+    let endpoint_host = url::Url::parse(endpoint.trim()).ok().and_then(|endpoint| endpoint.host_str().map(str::to_ascii_lowercase));
+    let by_name = !name.is_empty() && entry.host.to_lowercase().ends_with(&format!(": {}", name.to_lowercase()));
+    let by_host = endpoint_host.is_some() && url.host_str().map(str::to_ascii_lowercase) == endpoint_host;
+    if !by_name && !by_host {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(url.path()).decode_utf8().map_or_else(|_| url.path().to_string(), |path| path.into_owned());
+    let path = decoded.trim_matches('/');
+    Some(if path.is_empty() { url.host_str().unwrap_or_default().to_string() } else { path.to_string() })
 }
 
 /// History.db (copied, with its -wal and -shm, to a temporary folder
@@ -977,7 +1042,16 @@ pub fn read_history(path: &Path) -> Result<Vec<HistoryEntry>, String> {
 
 fn read_history_db(path: &Path) -> rusqlite::Result<Vec<HistoryEntry>> {
     let connection = rusqlite::Connection::open(path)?;
-    let mut statement = connection.prepare("SELECT FileName, DateTime, URL FROM History")?;
+    // Older History.db files may lack a column: read what's there.
+    let columns: Vec<String> = connection.prepare("PRAGMA table_info(History)")?.query_map([], |row| row.get::<_, String>(1))?.filter_map(Result::ok).collect();
+    let column_or_empty = |name: &str| if columns.iter().any(|column| column.eq_ignore_ascii_case(name)) { name.to_string() } else { "NULL".to_string() };
+    let sql = format!(
+        "SELECT FileName, DateTime, URL, {}, {}, {} FROM History",
+        column_or_empty("Host"),
+        column_or_empty("ThumbnailURL"),
+        column_or_empty("DeletionURL")
+    );
+    let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map([], |row| {
         let column = |index: usize| -> rusqlite::Result<String> {
             Ok(match row.get_ref(index)? {
@@ -985,7 +1059,14 @@ fn read_history_db(path: &Path) -> rusqlite::Result<Vec<HistoryEntry>> {
                 _ => String::new(),
             })
         };
-        Ok(HistoryEntry { file_name: column(0)?, date_time: parse_sharex_date(&column(1)?), url: column(2)? })
+        Ok(HistoryEntry {
+            file_name: column(0)?,
+            date_time: parse_sharex_date(&column(1)?),
+            url: column(2)?,
+            host: column(3)?,
+            thumbnail_url: non_empty(column(4)?),
+            deletion_url: non_empty(column(5)?),
+        })
     })?;
     Ok(rows.filter_map(Result::ok).filter(|entry| !entry.url.trim().is_empty()).collect())
 }
@@ -1003,13 +1084,22 @@ pub fn parse_history_json(text: &str) -> Vec<HistoryEntry> {
         .iter()
         .filter_map(|item| {
             let url = item.get("URL").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+            let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
             (!url.is_empty()).then(|| HistoryEntry {
-                file_name: item.get("FileName").and_then(Value::as_str).unwrap_or_default().to_string(),
+                file_name: text("FileName"),
                 date_time: item.get("DateTime").and_then(Value::as_str).and_then(parse_sharex_date),
                 url,
+                host: text("Host"),
+                thumbnail_url: non_empty(text("ThumbnailURL")),
+                deletion_url: non_empty(text("DeletionURL")),
             })
         })
         .collect()
+}
+
+fn non_empty(text: String) -> Option<String> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 /// A `DateTime.ToString("o")`: with an offset (or Z), or without one, in

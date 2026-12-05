@@ -40,7 +40,7 @@ import { FallbackImage, Preview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { shortLinkMenu } from "../../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../../components/temporaryLinkMenu";
-import { api, errorMessage, usesTrash, type DestinationConfig, type Job, type UploadRecord } from "../../lib/api";
+import { api, canDeleteRemotely, destinationOf, errorMessage, hasKeys, usesTrash, type DestinationConfig, type Job, type UploadRecord } from "../../lib/api";
 import { dayBucket, deleteMessage, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay } from "../../lib/format";
 import { hasTextSelection, useDestinations, useFlag, useHistory, useJobs, useSelection, useSettings } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
@@ -157,15 +157,28 @@ export function HistoryView({ active }: { active: boolean }) {
     }
   };
 
+  /** What a remote delete can take: a custom uploader's uploads only with
+   * the deletion link its server gave. */
+  const deletable = (records: UploadRecord[]) => records.filter((record) => canDeleteRemotely(destinationOf(record, destinations), record));
+
   const recordMenu = (record: UploadRecord): MenuEntry[] => {
     const targets =
       selection.selected.has(record.id) && selection.selected.size > 1 ? selectedRecords : [record];
     if (targets.length > 1) {
+      const deletableTargets = deletable(targets);
       return [
         { label: t("Copy {0} URLs", targets.length), onClick: () => copyAll(targets, "url") },
         { label: t("Copy {0} as Markdown", targets.length), onClick: () => copyAll(targets, "markdown") },
-        "divider",
-        { label: t("Delete {0} Remote Files…", targets.length), destructive: true, onClick: () => setPendingDeletion(targets) },
+        ...(deletableTargets.length > 0
+          ? ([
+              "divider",
+              {
+                label: t("Delete {0} Remote Files…", deletableTargets.length),
+                destructive: true,
+                onClick: () => setPendingDeletion(deletableTargets),
+              },
+            ] as MenuEntry[])
+          : []),
       ];
     }
     return [
@@ -178,9 +191,13 @@ export function HistoryView({ active }: { active: boolean }) {
       { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
       { label: t("Reveal Details"), onClick: () => selection.set([record.id]) },
       "divider",
-      { label: t("Replace File…"), onClick: () => replace(record) },
+      // A custom uploader's server names its files: nothing to replace,
+      // and only a deletion link it gave deletes one.
+      ...(hasKeys(destinationOf(record, destinations)) ? [{ label: t("Replace File…"), onClick: () => replace(record) }] : []),
       ...pageLinkMenu(record, t, setPendingClose),
-      { label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) },
+      ...(canDeleteRemotely(destinationOf(record, destinations), record)
+        ? [{ label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) }]
+        : []),
       { label: t("Remove from History"), destructive: true, onClick: () => removeFromHistory([record]) },
     ];
   };
@@ -215,8 +232,8 @@ export function HistoryView({ active }: { active: boolean }) {
         api.copyText(recordLink(selectedRecords[0]));
       } else if (event.ctrlKey && event.key.toLowerCase() === "a") {
         selection.set(ids);
-      } else if (event.key === "Delete" && selectedRecords.length > 0) {
-        setPendingDeletion(selectedRecords);
+      } else if (event.key === "Delete" && deletable(selectedRecords).length > 0) {
+        setPendingDeletion(deletable(selectedRecords));
       } else if (event.key === "Enter" && selectedRecords.length === 1) {
         api.openUrl(recordLink(selectedRecords[0]));
       } else {
@@ -346,7 +363,8 @@ export function HistoryView({ active }: { active: boolean }) {
           <MultiSelection
             records={selectedRecords}
             onCopy={(mode) => copyAll(selectedRecords, mode)}
-            onDelete={() => setPendingDeletion(selectedRecords)}
+            deletableCount={deletable(selectedRecords).length}
+            onDelete={() => setPendingDeletion(deletable(selectedRecords))}
           />
         ) : selectedRecords.length === 1 ? (
           <UploadDetail
@@ -560,11 +578,13 @@ function UploadDetail(props: {
     "divider",
     { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
     "divider",
-    { label: t("Replace File…"), onClick: props.onReplace },
+    ...(hasKeys(destinationOf(record, props.destinations)) ? [{ label: t("Replace File…"), onClick: props.onReplace }] : []),
     ...pageLinkMenu(record, t, props.onCloseLink),
-    props.deleting
-      ? { label: t("Deleting…"), disabled: true, onClick: () => {} }
-      : { label: t("Delete Remote File…"), destructive: true, onClick: props.onDelete },
+    ...(!canDeleteRemotely(destinationOf(record, props.destinations), record)
+      ? []
+      : props.deleting
+        ? [{ label: t("Deleting…"), disabled: true, onClick: () => {} }]
+        : [{ label: t("Delete Remote File…"), destructive: true, onClick: props.onDelete }]),
     { label: t("Remove from History"), destructive: true, onClick: props.onRemove },
   ];
 
@@ -651,6 +671,8 @@ function UploadDetail(props: {
 function MultiSelection(props: {
   records: UploadRecord[];
   onCopy: (mode: "url" | "markdown") => void;
+  /** How many of them a remote delete takes; the button hides at 0. */
+  deletableCount: number;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
@@ -672,9 +694,11 @@ function MultiSelection(props: {
       <div className="button-row">
         <Button onClick={() => props.onCopy("url")}>{t("Copy URLs")}</Button>
         <Button onClick={() => props.onCopy("markdown")}>{t("Copy Markdown")}</Button>
-        <Button className="destructive-outline" onClick={props.onDelete}>
-          {t("Delete Remote Files…")}
-        </Button>
+        {props.deletableCount > 0 && (
+          <Button className="destructive-outline" onClick={props.onDelete}>
+            {props.deletableCount === props.records.length ? t("Delete Remote Files…") : t("Delete {0} Remote Files…", props.deletableCount)}
+          </Button>
+        )}
       </div>
     </div>
   );

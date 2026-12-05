@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::{Candidate, HistoryEntry, Parsed, Places, Secret, Skipped, UploaderKind};
+use super::{Candidate, HistoryEntry, HistoryMatcher, Parsed, Places, Secret, Skipped, UploaderKind};
 use crate::core::{events, SharedCore};
 use crate::credentials::{self, StorageCredentials};
 use crate::destinations::{DestinationConfig, ProviderPreset};
@@ -25,6 +25,7 @@ type Core<'a> = State<'a, SharedCore>;
 struct Pending {
     destinations: Vec<Candidate>,
     shorteners: Vec<super::ShortenerCandidate>,
+    uploaders: Vec<crate::custom_uploader::import::UploaderCandidate>,
     history: Vec<HistoryEntry>,
 }
 
@@ -78,6 +79,29 @@ pub struct ReviewShortener {
     pub secret_locations: Vec<SecretLocation>,
 }
 
+/// A custom uploader, with what the consent screen says about it
+/// (the Mac repo's docs/custom-uploaders.md, "Security"): the host that
+/// gets the files and the token, the method, the whole endpoint, where the
+/// token goes and every function the answer is read with.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewUploader {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub method: String,
+    pub endpoint: String,
+    pub body: crate::custom_uploader::Body,
+    pub has_token: bool,
+    pub secret_locations: Vec<SecretLocation>,
+    pub answer_functions: Vec<String>,
+    /// The server gives a deletion link, so uploads can be deleted.
+    pub deletable: bool,
+    #[serde(rename = "usesHTTP")]
+    pub uses_http: bool,
+    pub notes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareXReview {
@@ -85,6 +109,7 @@ pub struct ShareXReview {
     pub source: String,
     pub destinations: Vec<ReviewDestination>,
     pub shorteners: Vec<ReviewShortener>,
+    pub uploaders: Vec<ReviewUploader>,
     /// History entries under one of these destinations' URLs.
     pub history_count: usize,
     /// The other entries (Imgur, other hosts).
@@ -117,6 +142,9 @@ pub struct ImportChoices {
     pub destinations: Vec<DestinationChoice>,
     #[serde(default)]
     pub shorteners: Vec<ShortenerChoice>,
+    /// The custom uploaders to add, by their `id`.
+    #[serde(default)]
+    pub uploaders: Vec<String>,
     #[serde(default)]
     pub history: bool,
 }
@@ -207,7 +235,7 @@ pub async fn sharex_pick_file(window: tauri::WebviewWindow, core: Core<'_>) -> R
 }
 
 async fn scan(core: &SharedCore, config: PathBuf, text: Option<String>, history: Option<PathBuf>, source: String) -> Result<ShareXReview, String> {
-    let (mut parsed, history) = tauri::async_runtime::spawn_blocking(move || -> Result<(Parsed, Vec<HistoryEntry>), String> {
+    let (parsed, history) = tauri::async_runtime::spawn_blocking(move || -> Result<(Parsed, Vec<HistoryEntry>), String> {
         let text = match text {
             Some(text) => text,
             None => super::read_text(&config, super::MAX_CONFIG_BYTES)?,
@@ -224,6 +252,23 @@ async fn scan(core: &SharedCore, config: PathBuf, text: Option<String>, history:
     })
     .await
     .map_err(|error| error.to_string())??;
+    Ok(review_found(core, parsed, history, source).await)
+}
+
+/// The one custom uploader of a reviewed file, taken out of the review
+/// for the destination form (a file with only that in it). None when the
+/// review is gone or has no such uploader.
+pub fn take_uploader(id: &str) -> Option<crate::custom_uploader::import::UploaderCandidate> {
+    let mut pending = PENDING.lock().unwrap();
+    let candidate = pending.as_ref()?.uploaders.iter().find(|candidate| candidate.review_id == id).cloned()?;
+    *pending = None;
+    Some(candidate)
+}
+
+/// The review of what was found, kept until it's imported: B2 keys are
+/// asked for their endpoint and SFTP key files read first. Also for files
+/// of other apps (`custom_uploader::commands`).
+pub async fn review_found(core: &SharedCore, mut parsed: Parsed, history: Vec<HistoryEntry>, source: String) -> ShareXReview {
     for candidate in parsed.destinations.iter_mut().filter(|candidate| candidate.kind == UploaderKind::BackblazeB2) {
         authorize(candidate).await;
     }
@@ -231,8 +276,8 @@ async fn scan(core: &SharedCore, config: PathBuf, text: Option<String>, history:
         read_key_file(candidate);
     }
     let review = review(core, &parsed, &history, source);
-    *PENDING.lock().unwrap() = Some(Pending { destinations: parsed.destinations, shorteners: parsed.shorteners, history });
-    Ok(review)
+    *PENDING.lock().unwrap() = Some(Pending { destinations: parsed.destinations, shorteners: parsed.shorteners, uploaders: parsed.uploaders, history });
+    review
 }
 
 /// An SFTP account's key file (ShareX's `Keypath`) as its secret, when
@@ -322,9 +367,40 @@ fn review(core: &SharedCore, parsed: &Parsed, history: &[HistoryEntry], source: 
             secret_locations: shortener.import.secret_locations.clone(),
         })
         .collect();
-    let bases: Vec<&str> = parsed.destinations.iter().filter_map(|candidate| candidate.sharex_base_url.as_deref()).collect();
-    let history_count = history.iter().filter(|entry| bases.iter().any(|base| super::object_key_under(base, &entry.url).is_some())).count();
-    ShareXReview { source, destinations, shorteners, history_count, history_skipped: history.len() - history_count, skipped: parsed.skipped.clone() }
+    let uploaders = parsed
+        .uploaders
+        .iter()
+        .map(|candidate| ReviewUploader {
+            id: candidate.review_id.clone(),
+            name: candidate.name.clone(),
+            host: candidate.host(),
+            method: candidate.uploader.method.clone(),
+            endpoint: candidate.endpoint.clone(),
+            body: candidate.uploader.body,
+            has_token: !candidate.token.is_empty(),
+            secret_locations: candidate.secret_locations.clone(),
+            answer_functions: candidate.uploader.answer_functions(),
+            deletable: candidate.uploader.deletion_url.is_some(),
+            uses_http: candidate.endpoint.trim().to_ascii_lowercase().starts_with("http://"),
+            notes: candidate.notes.clone(),
+        })
+        .collect();
+    let matchers: Vec<HistoryMatcher> = parsed
+        .destinations
+        .iter()
+        .filter_map(|candidate| candidate.sharex_base_url.clone().map(HistoryMatcher::Base))
+        .chain(parsed.uploaders.iter().map(|candidate| HistoryMatcher::uploader(&candidate.name, &candidate.endpoint)))
+        .collect();
+    let history_count = history.iter().filter(|entry| matchers.iter().any(|matcher| matcher.key(entry).is_some())).count();
+    ShareXReview {
+        source,
+        destinations,
+        shorteners,
+        uploaders,
+        history_count,
+        history_skipped: history.len() - history_count,
+        skipped: parsed.skipped.clone(),
+    }
 }
 
 #[tauri::command]
@@ -338,12 +414,12 @@ pub async fn sharex_import(core: Core<'_>, choices: ImportChoices) -> Result<Sha
     let mut failures: Vec<ImportFailure> = Vec::new();
     // Review ID -> the destination it is in Aktar now (new or already there).
     let mut by_review: HashMap<String, DestinationConfig> = HashMap::new();
-    let mut matchers: Vec<(String, DestinationConfig)> = Vec::new();
+    let mut matchers: Vec<(HistoryMatcher, DestinationConfig)> = Vec::new();
     for candidate in &pending.destinations {
         if let Some(destination) = existing_match(candidate, &existing) {
             by_review.insert(candidate.review_id.clone(), destination.clone());
             if let Some(base) = &candidate.sharex_base_url {
-                matchers.push((base.clone(), destination));
+                matchers.push((HistoryMatcher::Base(base.clone()), destination));
             }
         }
     }
@@ -359,7 +435,7 @@ pub async fn sharex_import(core: Core<'_>, choices: ImportChoices) -> Result<Sha
         }
         let Secret::Known(secret) = candidate.secret.clone() else {
             let message = match candidate.kind {
-                UploaderKind::Sftp | UploaderKind::OwnCloud => t!("Enter the password."),
+                UploaderKind::Sftp | UploaderKind::OwnCloud | UploaderKind::Webdav => t!("Enter the password."),
                 UploaderKind::AmazonS3 | UploaderKind::BackblazeB2 => t!("Enter the secret key."),
             };
             fail(&mut failures, message);
@@ -397,8 +473,25 @@ pub async fn sharex_import(core: Core<'_>, choices: ImportChoices) -> Result<Sha
         crate::trash::set_up_rule_in_background(&core, &saved);
         by_review.insert(candidate.review_id.clone(), saved.clone());
         if let Some(base) = &candidate.sharex_base_url {
-            matchers.push((base.clone(), saved.clone()));
+            matchers.push((HistoryMatcher::Base(base.clone()), saved.clone()));
         }
+        imported.push(saved);
+    }
+
+    // Custom uploaders: the definition as reviewed, the token as the secret.
+    for id in &choices.uploaders {
+        let Some(candidate) = pending.uploaders.iter().find(|candidate| candidate.review_id == *id) else { continue };
+        let mut config = candidate.config();
+        config.sanitize();
+        let keys = StorageCredentials { secret_access_key: candidate.token.clone(), ..Default::default() };
+        if let Err(error) = credentials::save(&keys, &config.id) {
+            failures.push(ImportFailure { name: candidate.name.clone(), message: error.to_string() });
+            continue;
+        }
+        core.destinations.add(config.clone());
+        let saved = core.destinations.find(Some(&config.id)).unwrap_or(config);
+        by_review.insert(candidate.review_id.clone(), saved.clone());
+        matchers.push((HistoryMatcher::uploader(&saved.name, &saved.endpoint), saved.clone()));
         imported.push(saved);
     }
 
@@ -459,11 +552,11 @@ fn attach_shortener(core: &SharedCore, destination: &DestinationConfig, import: 
 /// History entries under an imported destination's URL become history
 /// records; ones already there (same destination and key) are skipped.
 /// Returns how many were imported and how many were there already.
-fn import_history(core: &SharedCore, entries: &[HistoryEntry], matchers: &[(String, DestinationConfig)]) -> (usize, usize) {
+fn import_history(core: &SharedCore, entries: &[HistoryEntry], matchers: &[(HistoryMatcher, DestinationConfig)]) -> (usize, usize) {
     let mut imported = 0;
     let mut duplicates = 0;
     for entry in entries {
-        let Some((destination, key)) = matchers.iter().find_map(|(base, destination)| super::object_key_under(base, &entry.url).map(|key| (destination, key))) else {
+        let Some((destination, key)) = matchers.iter().find_map(|(matcher, destination)| matcher.key(entry).map(|key| (destination, key))) else {
             continue;
         };
         if !core.history.with_object(&destination.id, &key).is_empty() {
@@ -472,7 +565,7 @@ fn import_history(core: &SharedCore, entries: &[HistoryEntry], matchers: &[(Stri
         }
         let name = record_name(&entry.file_name, &key);
         let mime_type = crate::output::content_type(&name);
-        core.history.insert(NewRecord {
+        let mut record = core.history.insert(NewRecord {
             local_filename: &name,
             object_key: &key,
             public_url: entry.url.trim(),
@@ -488,6 +581,10 @@ fn import_history(core: &SharedCore, entries: &[HistoryEntry], matchers: &[(Stri
             share_page_key: None,
             encryption: None,
         });
+        // A custom uploader's own links, so the upload can be deleted.
+        if destination.kind() == crate::destinations::StorageKind::Http {
+            core.history.set_http_links(&mut record, entry.deletion_url.as_deref(), entry.thumbnail_url.as_deref());
+        }
         imported += 1;
     }
     (imported, duplicates)

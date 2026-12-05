@@ -48,7 +48,7 @@ import { ConfirmDialog } from "../components/Dialogs";
 import { DestinationForm } from "../components/DestinationForm";
 import { ProviderIcon } from "../components/FileVisuals";
 import { Card, CardRow, SettingsPage, SettingsSection, ToggleRow } from "../components/SettingsLayout";
-import { ShareXImportDialog } from "../components/ShareXImportDialog";
+import { ShareXImportDialog, type ImportSource } from "../components/ShareXImportDialog";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
@@ -57,7 +57,7 @@ import { formatBytes, destinationProviderName, storageLocation } from "../lib/fo
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useUpdateStatus } from "../lib/hooks";
 import { useI18n, websiteURL } from "../lib/i18n";
 import { links } from "../lib/links";
-import { sharex, type ShareXStatus } from "../lib/sharex";
+import { sharex, type PrefilledUploader, type ShareXStatus } from "../lib/sharex";
 import appIcon from "../../src-tauri/icons/128x128.png";
 import { WatchedFoldersSettings } from "./settings/WatchedFolders";
 import { isLinux } from "../lib/platform";
@@ -436,33 +436,52 @@ function DestinationsSettings({
   const [destinations] = useDestinations();
   const [editing, setEditing] = useState<DestinationConfig | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  /** A new destination filled in from an uploader file. */
+  const [prefilled, setPrefilled] = useState<PrefilledUploader | null>(null);
   const [removing, setRemoving] = useState<DestinationConfig | null>(null);
   const [sharing, setSharing] = useState<ShareRequest | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [cloudflareOpen, setCloudflareOpen] = useState(false);
   const [pendingImportLink, setPendingImportLink] = useState<string | null>(null);
   const [shareX, setShareX] = useState<ShareXStatus | null>(null);
-  /** Import from ShareX: from its folder, or a picked file. */
-  const [shareXImport, setShareXImport] = useState<{ pick: boolean } | null>(null);
+  /** Import from ShareX (its folder or a picked file), or another app's
+   * uploaders: the same review. */
+  const [shareXImport, setShareXImport] = useState<ImportSource | null>(null);
+  /** PicGo or PicList settings are on this computer. */
+  const [hasPicGo, setHasPicGo] = useState(false);
 
   useEffect(() => {
     sharex
       .status()
       .then(setShareX)
       .catch(() => setShareX(null));
+    sharex
+      .hasPicGo()
+      .then(setHasPicGo)
+      .catch(() => setHasPicGo(false));
   }, []);
 
   useEffect(() => {
     if (!shareXRequested) return;
-    setShareXImport({ pick: false });
+    setShareXImport("sharex");
     onShareXHandled();
   }, [shareXRequested]);
 
-  const openShareXImport = () => setShareXImport({ pick: !shareX?.hasSettings });
+  const openShareXImport = () => setShareXImport(shareX?.hasSettings ? "sharex" : "sharexFile");
   const shareXButton = (
-    <Button icon={<ArrowImportRegular />} onClick={openShareXImport}>
-      {t("Import from ShareX")}
-    </Button>
+    <>
+      <Button icon={<ArrowImportRegular />} onClick={openShareXImport}>
+        {t("Import from ShareX")}
+      </Button>
+      <Button icon={<ArrowImportRegular />} onClick={() => setShareXImport("uploaderFile")}>
+        {t("Import Uploader File…")}
+      </Button>
+      {hasPicGo && (
+        <Button icon={<ArrowImportRegular />} onClick={() => setShareXImport("picgo")}>
+          {t("Import from PicGo or PicList")}
+        </Button>
+      )}
+    </>
   );
   const shareXFound = shareX?.hasSettings && shareX.folder && (
     <Text size={200} className="secondary break">
@@ -479,6 +498,7 @@ function DestinationsSettings({
 
   const openForm = (destination: DestinationConfig | null) => {
     setEditing(destination);
+    setPrefilled(null);
     setFormOpen(true);
   };
 
@@ -590,11 +610,22 @@ function DestinationsSettings({
       <DestinationForm
         open={formOpen}
         existing={editing}
+        prefilled={prefilled}
         onCancel={() => setFormOpen(false)}
         onSaved={() => setFormOpen(false)}
       />
       <ShareDestinationDialog share={sharing} onClose={() => setSharing(null)} />
-      <ShareXImportDialog open={shareXImport !== null} pick={shareXImport?.pick ?? false} onClose={() => setShareXImport(null)} />
+      <ShareXImportDialog
+        open={shareXImport !== null}
+        source={shareXImport ?? "sharex"}
+        onClose={() => setShareXImport(null)}
+        onPrefill={(filled) => {
+          setShareXImport(null);
+          setEditing(null);
+          setPrefilled(filled);
+          setFormOpen(true);
+        }}
+      />
       <ImportDestinationDialog
         open={importOpen}
         initialLink={pendingImportLink}

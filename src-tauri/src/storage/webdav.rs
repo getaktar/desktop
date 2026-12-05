@@ -168,7 +168,15 @@ impl WebdavProvider {
         }
 
         let test_key = format!("_aktar_test_{}.txt", &uuid::Uuid::new_v4().to_string().to_uppercase()[..8]);
-        let writable = self.put(&test_key, b"aktar connection test".to_vec(), "text/plain", None).await.is_ok();
+        // Only a server that refused the write (403, 405) makes the account
+        // read-only; any other failure (a redirect, wrong login, no space,
+        // a server or network error) is the test's error, as for PROPFIND.
+        let response = self.put_response(&test_key, b"aktar connection test".to_vec(), "text/plain", None).await?;
+        let writable = match response.status().as_u16() {
+            200..=299 => true,
+            403 | 405 => false,
+            _ => return Err(self.status_error(&response, false)),
+        };
         let mut public_link = None;
         if writable && !self.config.public_base_url.trim().is_empty() {
             public_link = Some(probe(&resolve_public_url(&self.config.public_base_url, &test_key)).await);
@@ -227,6 +235,8 @@ impl WebdavProvider {
             object_key: object_key.to_string(),
             public_url: resolve_public_url(&self.config.public_base_url, object_key),
             byte_size: byte_size as i64,
+            deletion_url: None,
+            thumbnail_url: None,
         })
     }
 
@@ -238,21 +248,26 @@ impl WebdavProvider {
     /// A small file from memory (thumbnails, share pages), after creating
     /// the folders it goes in.
     async fn put(&self, key: &str, data: Vec<u8>, content_type: &str, cache_control: Option<&str>) -> Result<(), StorageError> {
-        self.create_parents(key).await?;
-        let response = self
-            .send(Method::PUT, &self.url(key)?, true, |request| {
-                let request = request.header(CONTENT_TYPE, content_type).header(CONTENT_LENGTH, data.len()).body(data.clone());
-                match cache_control {
-                    Some(cache_control) => request.header(CACHE_CONTROL, cache_control),
-                    None => request,
-                }
-            })
-            .await?;
+        let response = self.put_response(key, data, content_type, cache_control).await?;
         if response.status().is_success() {
             Ok(())
         } else {
             Err(self.status_error(&response, false))
         }
+    }
+
+    /// The folders `key` goes in, then the `PUT`, with the server's answer
+    /// whatever its status.
+    async fn put_response(&self, key: &str, data: Vec<u8>, content_type: &str, cache_control: Option<&str>) -> Result<reqwest::Response, StorageError> {
+        self.create_parents(key).await?;
+        self.send(Method::PUT, &self.url(key)?, true, |request| {
+            let request = request.header(CONTENT_TYPE, content_type).header(CONTENT_LENGTH, data.len()).body(data.clone());
+            match cache_control {
+                Some(cache_control) => request.header(CACHE_CONTROL, cache_control),
+                None => request,
+            }
+        })
+        .await
     }
 
     pub async fn put_bytes(&self, object_key: &str, data: Vec<u8>, content_type: &str) -> Result<(), StorageError> {
@@ -996,6 +1011,11 @@ mod tests {
     /// A server on 127.0.0.1 that answers every request with `answer` and
     /// hands back the requests' heads (request line and headers).
     async fn fake_server(answer: &'static str) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        fake_server_with(move |_| answer).await
+    }
+
+    /// `fake_server` answering each request by its head.
+    async fn fake_server_with(answer: impl Fn(&str) -> &'static str + Copy + Send + 'static) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1019,8 +1039,9 @@ mod tests {
                                 .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|value| value.trim().parse().unwrap_or(0)))
                                 .unwrap_or(0);
                             if data.len() >= end + 4 + length {
+                                let reply = answer(&head);
                                 let _ = sender.send(head);
-                                let _ = socket.write_all(answer.as_bytes()).await;
+                                let _ = socket.write_all(reply.as_bytes()).await;
                                 break;
                             }
                         }
@@ -1029,6 +1050,38 @@ mod tests {
             }
         });
         (format!("http://{address}/dav/"), receiver)
+    }
+
+    /// The endpoint is there (207 to PROPFIND); the test file's PUT gets
+    /// what `put` answers.
+    async fn test_connection_with(put: fn(&str) -> &'static str) -> Result<ConnectionResult, StorageError> {
+        let (endpoint, _requests) = fake_server_with(move |head| {
+            if head.starts_with("PROPFIND ") {
+                "HTTP/1.1 207 Multi-Status\r\nContent-Type: application/xml\r\nContent-Length: 0\r\n\r\n"
+            } else {
+                put(head)
+            }
+        })
+        .await;
+        provider(&endpoint).test_connection().await
+    }
+
+    #[tokio::test]
+    async fn test_connection_is_read_only_only_when_the_server_refuses_the_write() {
+        let forbidden = test_connection_with(|_| "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        assert!(forbidden.bucket_reachable && !forbidden.writable && forbidden.public_link.is_none());
+        let not_allowed = test_connection_with(|_| "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        assert!(not_allowed.bucket_reachable && !not_allowed.writable);
+    }
+
+    #[tokio::test]
+    async fn test_connection_reports_other_write_failures() {
+        let redirected = test_connection_with(|_| "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://elsewhere.example.com/dav/x\r\nContent-Length: 0\r\n\r\n").await;
+        assert!(matches!(&redirected, Err(StorageError::Redirected(location)) if location == "https://elsewhere.example.com/dav/x"), "{redirected:?}");
+        let login = test_connection_with(|_| "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n").await;
+        assert!(matches!(login, Err(StorageError::InvalidLogin)), "{login:?}");
+        let full = test_connection_with(|_| "HTTP/1.1 507 Insufficient Storage\r\nContent-Length: 0\r\n\r\n").await;
+        assert!(matches!(full, Err(StorageError::OutOfSpace)), "{full:?}");
     }
 
     #[tokio::test]

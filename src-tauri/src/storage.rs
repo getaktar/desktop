@@ -9,6 +9,7 @@
 //! itself, after checking the destination's capabilities.
 
 mod backend;
+pub mod http;
 pub mod sftp;
 mod webdav;
 
@@ -67,6 +68,13 @@ pub struct ConnectionResult {
     /// another one. Nothing else was tried then (no sign-in).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_host_key_fingerprint: Option<String>,
+    /// Custom uploader: the link the server gave the test file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploaded_link: Option<String>,
+    /// Custom uploader: the server gave no deletion link, so the test file
+    /// (aktar-test.png) stays there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub test_file_stays: bool,
 }
 
 /// The outcome of opening a link the way someone it's shared with would.
@@ -112,6 +120,10 @@ pub struct UploadResult {
     pub object_key: String,
     pub public_url: String,
     pub byte_size: i64,
+    /// Custom uploader: the link that deletes the file, from the answer.
+    pub deletion_url: Option<String>,
+    /// Custom uploader: the server's own thumbnail, from the answer.
+    pub thumbnail_url: Option<String>,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -389,6 +401,8 @@ impl S3Provider {
             object_key: object_key.to_string(),
             public_url: resolve_public_url(&self.config.public_base_url, object_key),
             byte_size: byte_size as i64,
+            deletion_url: None,
+            thumbnail_url: None,
         })
     }
 
@@ -1467,6 +1481,7 @@ mod tests {
             request_cors_origin: None,
             ssh_host_key: None,
             trash: None,
+            http_uploader: None,
         }
     }
 
@@ -1604,6 +1619,7 @@ mod live_tests {
             request_cors_origin: None,
             ssh_host_key: None,
             trash: None,
+            http_uploader: None,
         };
         // Moto takes any key unless it's started with authentication on.
         let credentials = StorageCredentials {

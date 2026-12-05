@@ -44,6 +44,12 @@ pub struct EarlyLink {
     pub short_link_error: Option<String>,
     /// What was put on the clipboard.
     pub copied_text: String,
+    /// The file's public URL when the link was copied (the file under a
+    /// share page, short or temporary link): Retry keeps the link only
+    /// while the destination still gives the key this URL. None in an entry
+    /// kept before this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_url: Option<String>,
 }
 
 /// A short link made at the provider for an early link.
@@ -341,6 +347,7 @@ mod tests {
                 }),
                 short_link_error: None,
                 copied_text: "https://s.example.com/x".into(),
+                file_url: None,
             },
             first_attempt_at,
             failure: None,

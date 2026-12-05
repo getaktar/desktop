@@ -1,10 +1,10 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody, Text } from "@fluentui/react-components";
 import { ArrowDownloadRegular, DeleteRegular, DismissRegular, HistoryRegular, MailInboxArrowDownRegular } from "@fluentui/react-icons";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProviderIcon } from "../components/FileVisuals";
-import { api, usesTrash, type DestinationConfig } from "../lib/api";
+import { api, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
 import { storageLocation } from "../lib/format";
 import { useDestinations } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
@@ -30,7 +30,10 @@ function browserKey(destination: DestinationConfig) {
  * destination's bucket. */
 export default function Library() {
   const { t } = useI18n();
-  const [destinations] = useDestinations();
+  const [allDestinations] = useDestinations();
+  /** Only storage with keys can be browsed: a custom uploader's server
+   * names its files and lists none. */
+  const destinations = useMemo(() => allDestinations.filter(hasKeys), [allDestinations]);
   const [source, setSource] = useState<Source>({ kind: "history" });
   // Buckets opened so far stay mounted (hidden), so switching back returns
   // to the folder you were in.
@@ -52,7 +55,7 @@ export default function Library() {
     if (source.kind === "bucket" && !destinations.some((destination) => destination.id === source.id)) {
       setSource({ kind: "history" });
     }
-    if (source.kind === "trash" && !destinations.some(usesTrash)) {
+    if (source.kind === "trash" && !allDestinations.some(usesTrash)) {
       setSource({ kind: "history" });
     }
     setVisited((current) => current.filter((id) => destinations.some((destination) => destination.id === id)));

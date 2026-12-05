@@ -39,6 +39,12 @@ pub enum ProviderPreset {
     /// private key the secret; the host key is `ssh_host_key`.
     #[serde(rename = "sftp")]
     Sftp,
+    /// A custom uploader (the Mac repo's docs/custom-uploaders.md): an
+    /// HTTP endpoint described by `http_uploader`. `endpoint` is the
+    /// Request URL, `bucket`, `region` and `public_base_url` are empty, and
+    /// the token is kept as the secret.
+    #[serde(rename = "customHTTP")]
+    CustomHttp,
 }
 
 /// The kind of storage a destination is, told by its preset rather than a
@@ -52,6 +58,7 @@ pub enum StorageKind {
     S3,
     Webdav,
     Sftp,
+    Http,
 }
 
 /// What a destination's storage can do. Code asks the destination, not the
@@ -60,6 +67,10 @@ pub enum StorageKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
+    /// Files are addressed by key: Aktar picks the name, and can delete,
+    /// replace, move and list by it. A custom uploader's server picks the
+    /// name, so none of that applies there.
+    pub keys: bool,
     pub upload: bool,
     pub delete: bool,
     pub exists: bool,
@@ -105,26 +116,29 @@ impl ProviderPreset {
             | ProviderPreset::CustomS3 => StorageKind::S3,
             ProviderPreset::Webdav => StorageKind::Webdav,
             ProviderPreset::Sftp => StorageKind::Sftp,
+            ProviderPreset::CustomHttp => StorageKind::Http,
         }
     }
 
     /// What a destination with this preset can do (see `Capabilities`).
     pub fn capabilities(self) -> Capabilities {
         let s3 = self.kind() == StorageKind::S3;
+        let keys = self.kind() != StorageKind::Http;
         Capabilities {
+            keys,
             upload: true,
-            delete: true,
-            exists: true,
-            public_url: true,
-            list: true,
-            copy: true,
+            delete: keys,
+            exists: keys,
+            public_url: keys,
+            list: keys,
+            copy: keys,
             conditional_writes: s3 && self.supports_conditional_writes(),
             multipart: s3,
             temporary_links: s3,
             expiry_rules: s3,
             file_requests: s3,
-            bucket_thumbnails: true,
-            share_pages: true,
+            bucket_thumbnails: keys,
+            share_pages: keys,
             cloudflare_setup: self == ProviderPreset::CloudflareR2,
         }
     }
@@ -140,6 +154,7 @@ impl ProviderPreset {
             ProviderPreset::CustomS3 => "customS3",
             ProviderPreset::Webdav => "webdav",
             ProviderPreset::Sftp => "sftp",
+            ProviderPreset::CustomHttp => "customHTTP",
         }
     }
 
@@ -153,12 +168,13 @@ impl ProviderPreset {
             ProviderPreset::CustomS3 => t!("Other S3-Compatible"),
             ProviderPreset::Webdav => "WebDAV".into(),
             ProviderPreset::Sftp => "SFTP".into(),
+            ProviderPreset::CustomHttp => t!("Custom Uploader"),
         }
     }
 }
 
 /// Every preset, in the order the destination form offers them.
-pub const PRESETS: [ProviderPreset; 8] = [
+pub const PRESETS: [ProviderPreset; 9] = [
     ProviderPreset::CloudflareR2,
     ProviderPreset::AmazonS3,
     ProviderPreset::MinIO,
@@ -167,6 +183,7 @@ pub const PRESETS: [ProviderPreset; 8] = [
     ProviderPreset::CustomS3,
     ProviderPreset::Webdav,
     ProviderPreset::Sftp,
+    ProviderPreset::CustomHttp,
 ];
 
 /// A preset as the destination form gets it, so it can show the fields and
@@ -291,6 +308,10 @@ pub struct DestinationConfig {
     /// read) is on.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub trash: Option<bool>,
+    /// Custom uploader: how the file is sent and the link read back
+    /// (`custom_uploader::HttpUploader`). None for other kinds.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub http_uploader: Option<crate::custom_uploader::HttpUploader>,
 }
 
 /// A destination as the windows get it: its settings, plus its kind and
@@ -459,7 +480,7 @@ impl DestinationConfig {
 
     /// Whether deletes here go to the bucket's trash first.
     pub fn uses_trash(&self) -> bool {
-        self.trash != Some(false)
+        self.trash != Some(false) && self.capabilities().keys
     }
 
     /// The hooks that run after an upload or replace here.
@@ -546,6 +567,24 @@ impl DestinationConfig {
         }
         if self.short_links.as_ref().is_some_and(|settings| settings.definition().is_none()) {
             self.short_links = None;
+        }
+        // A kind without keys has no thumbnails in the bucket, pages or
+        // encryption (docs/custom-uploaders.md).
+        if !self.capabilities().bucket_thumbnails && self.thumbnails == Some(crate::thumbnails::ThumbnailMode::Bucket) {
+            self.thumbnails = Some(crate::thumbnails::ThumbnailMode::Local);
+        }
+        if !self.capabilities().share_pages {
+            self.share_page = None;
+            self.encryption = None;
+        }
+        if self.kind() == StorageKind::Http {
+            self.public_base_url.clear();
+            self.endpoint = self.endpoint.trim().to_string();
+            let mut uploader = self.http_uploader.take().unwrap_or_default();
+            uploader.sanitize();
+            self.http_uploader = Some(uploader);
+        } else {
+            self.http_uploader = None;
         }
     }
 }
@@ -783,7 +822,10 @@ mod tests {
         assert_eq!(ProviderPreset::Sftp.display_name(), "SFTP");
         assert_eq!(serde_json::from_str::<ProviderPreset>(r#""sftp""#).unwrap(), ProviderPreset::Sftp);
         // Every preset is offered once, and its raw value is its JSON name.
-        assert_eq!(PRESETS.len(), S3_PRESETS.len() + 2);
+        assert_eq!(ProviderPreset::CustomHttp.kind(), StorageKind::Http);
+        assert_eq!(serde_json::from_str::<ProviderPreset>(r#""customHTTP""#).unwrap(), ProviderPreset::CustomHttp);
+        assert_eq!(serde_json::to_value(StorageKind::Http).unwrap(), "http");
+        assert_eq!(PRESETS.len(), S3_PRESETS.len() + 3);
         for preset in PRESETS {
             assert_eq!(serde_json::to_value(preset).unwrap(), preset.raw_value());
         }
@@ -812,6 +854,39 @@ mod tests {
         assert!(!webdav.expiry_rules && !webdav.file_requests && !webdav.cloudflare_setup);
         // SFTP: the same as WebDAV.
         assert_eq!(ProviderPreset::Sftp.capabilities(), webdav);
+        assert!(webdav.keys && S3_PRESETS.iter().all(|preset| preset.capabilities().keys));
+        // A custom uploader only uploads (docs/custom-uploaders.md).
+        let http = ProviderPreset::CustomHttp.capabilities();
+        assert!(http.upload && !http.keys);
+        assert!(!http.delete && !http.exists && !http.public_url && !http.list && !http.copy && !http.bucket_thumbnails && !http.share_pages);
+        assert!(!http.multipart && !http.temporary_links && !http.expiry_rules && !http.file_requests && !http.cloudflare_setup);
+    }
+
+    #[test]
+    fn custom_uploaders_keep_only_what_they_can_use() {
+        let json = r#"{"id":"H","name":"Up","preset":"customHTTP","endpoint":" https://up.example.com/api ","region":"auto","bucket":"b","publicBaseURL":"https://x.example.com","objectPathTemplate":"{filename}.{ext}","forcePathStyle":true,"sharePage":true,"encryption":"link","thumbnails":"bucket","httpUploader":{"method":"post","url":"{json:url}","deletionURL":" ","headers":[{"name":" ","value":"x"},{"name":"A","value":"b"}]},"futureField":1}"#;
+        let mut config: DestinationConfig = serde_json::from_str(json).unwrap();
+        config.sanitize();
+        assert_eq!((config.bucket.as_str(), config.region.as_str(), config.public_base_url.as_str(), config.force_path_style), ("", "", "", false));
+        assert_eq!(config.endpoint, "https://up.example.com/api");
+        assert_eq!((config.share_page, config.encryption), (None, None));
+        assert_eq!(config.thumbnails, Some(crate::thumbnails::ThumbnailMode::Local));
+        assert!(!config.uses_trash());
+        let uploader = config.http_uploader.as_ref().unwrap();
+        assert_eq!(uploader.method, "POST");
+        assert_eq!(uploader.deletion_url, None);
+        assert_eq!(uploader.headers.len(), 1);
+        // Written back with the Mac's names.
+        let written = serde_json::to_value(&config).unwrap();
+        assert_eq!(written["preset"], "customHTTP");
+        assert_eq!(written["httpUploader"]["url"], "{json:url}");
+        // Another kind keeps no definition.
+        let mut s3: DestinationConfig = serde_json::from_str(&json.replace("customHTTP", "customS3")).unwrap();
+        s3.sanitize();
+        assert!(s3.http_uploader.is_none());
+        // A definition this version can't read leaves the destination readable.
+        let odd: DestinationConfig = serde_json::from_str(&json.replace(r#""httpUploader":{"#, r#""httpUploader":5,"x":{"#)).unwrap();
+        assert!(odd.http_uploader.is_none());
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod commands;
 mod copied_link;
 mod core;
 mod credentials;
+mod custom_uploader;
 mod deeplink;
 mod destination_hooks;
 mod destinations;
@@ -161,6 +162,11 @@ pub fn run() {
             sharex::commands::sharex_scan,
             sharex::commands::sharex_pick_file,
             sharex::commands::sharex_import,
+            custom_uploader::commands::custom_uploader_pick_file,
+            custom_uploader::commands::custom_uploader_has_picgo,
+            custom_uploader::commands::custom_uploader_scan_picgo,
+            custom_uploader::commands::custom_uploader_problem,
+            custom_uploader::commands::custom_uploader_prefill,
             commands::short_link_info,
             commands::create_short_link,
             commands::retry_short_link,

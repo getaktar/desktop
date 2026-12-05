@@ -371,7 +371,7 @@ function TestOutcome({ test }: { test: TestState }) {
 }
 
 /** "Header X-Api-Key", "Query parameter signature", "Body field api_key". */
-function describe(location: ShareXSecretLocation, t: Translate) {
+export function secretLocationText(location: ShareXSecretLocation, t: Translate) {
   switch (location.kind) {
     case "header":
       return t("Header {0}", location.name);
@@ -418,7 +418,7 @@ function ShareXConsentDialog({ imported, onConfirm, onCancel }: { imported: Shar
                     <span>
                       {imported.secretLocations.map((location) => (
                         <Text key={`${location.kind}:${location.name}`} block>
-                          {describe(location, t)}
+                          {secretLocationText(location, t)}
                         </Text>
                       ))}
                     </span>

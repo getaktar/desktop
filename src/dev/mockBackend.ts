@@ -377,19 +377,28 @@ export function installMockBackend(route: string) {
         case "list_destinations":
           return [...destinations];
         case "storage_presets":
-          return (["cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "sftp"] as const).map((preset) => {
-            const s3 = preset !== "webdav" && preset !== "sftp";
+          return (["cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "sftp", "customHTTP"] as const).map((preset) => {
+            const s3 = preset !== "webdav" && preset !== "sftp" && preset !== "customHTTP";
+            // A custom uploader only uploads.
+            const keys = preset !== "customHTTP";
             return {
               preset,
-              kind: s3 ? "s3" : preset,
+              kind: s3 ? "s3" : preset === "customHTTP" ? "http" : preset,
               capabilities: {
-                upload: true, delete: true, exists: true, publicURL: true, list: true, copy: true,
+                keys, upload: true, delete: keys, exists: keys, publicURL: keys, list: keys, copy: keys,
                 conditionalWrites: preset === "amazonS3" || preset === "cloudflareR2",
                 multipart: s3, temporaryLinks: s3, expiryRules: s3, fileRequests: s3,
-                bucketThumbnails: true, sharePages: true, cloudflareSetup: preset === "cloudflareR2",
+                bucketThumbnails: keys, sharePages: keys, cloudflareSetup: preset === "cloudflareR2",
               },
             };
           });
+        case "custom_uploader_problem":
+          return null;
+        case "custom_uploader_has_picgo":
+          return false;
+        case "custom_uploader_pick_file":
+        case "custom_uploader_scan_picgo":
+          return null;
         case "list_jobs":
           return jobs;
         case "list_history":

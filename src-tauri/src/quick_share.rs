@@ -291,7 +291,8 @@ pub async fn copy_early_link(
     let now = crate::util::now_millis();
     // Signing happens on this PC, so it works offline too.
     let mut link = public_url.clone();
-    let mut file_link = provider.public_url(object_key);
+    let file_url = provider.public_url(object_key);
+    let mut file_link = file_url.clone();
     let mut temporary_expires_at = None;
     if let (Some(seconds), Some(s3)) = (destination.temporary_link_seconds(), provider.as_s3()) {
         if let Ok(signed) = s3.temporary_url(&linked_key, seconds).await {
@@ -313,7 +314,7 @@ pub async fn copy_early_link(
         };
         crate::short_links::shorten(destination, &link, shortening).await
     };
-    let mut early = EarlyLink { object_key: object_key.to_string(), link: link.clone(), temporary_expires_at, short_link: None, short_link_error: None, copied_text: String::new() };
+    let mut early = EarlyLink { object_key: object_key.to_string(), link: link.clone(), temporary_expires_at, short_link: None, short_link_error: None, copied_text: String::new(), file_url: Some(file_url) };
     let mut short_url = None;
     match shortening {
         Attempt::Created(pending) => {

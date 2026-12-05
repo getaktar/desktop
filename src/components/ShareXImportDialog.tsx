@@ -15,12 +15,13 @@ import {
 } from "@fluentui/react-components";
 import { useEffect, useRef, useState } from "react";
 
-import { api, errorMessage, type ConnectionResult, type DestinationConfig } from "../lib/api";
+import { api, errorMessage, kindOfPreset, type ConnectionResult, type DestinationConfig } from "../lib/api";
 import { providerName } from "../lib/format";
 import { useDestinations } from "../lib/hooks";
-import { useI18n } from "../lib/i18n";
-import { sharex, type ShareXImported, type ShareXReview } from "../lib/sharex";
+import { useI18n, type Translate } from "../lib/i18n";
+import { sharex, type PrefilledUploader, type ShareXImported, type ShareXReview, type ShareXReviewUploader } from "../lib/sharex";
 import { ConnectionTestResult } from "./ConnectionTestResult";
+import { secretLocationText } from "./ShortLinksFormSection";
 
 function withBold(text: string) {
   return text.split("**").map((part, index) => (index % 2 === 1 ? <strong key={index}>{part}</strong> : part));
@@ -28,6 +29,64 @@ function withBold(text: string) {
 
 /** Where a shortener goes: "" is not imported. */
 type ShortenerTarget = string;
+
+/** What the dialog reads: ShareX's folder or a picked ShareX settings
+ * file, a picked uploader file (.sxcu, .iscu, data.json), or PicGo's and
+ * PicList's settings on this PC. */
+export type ImportSource = "sharex" | "sharexFile" | "uploaderFile" | "picgo";
+
+const readers: Record<ImportSource, () => Promise<ShareXReview | null>> = {
+  sharex: sharex.scan,
+  sharexFile: sharex.pickFile,
+  uploaderFile: sharex.pickUploaderFile,
+  picgo: sharex.scanPicGo,
+};
+
+/** What a custom uploader will do, before anything is saved (the Mac
+ * repo's docs/custom-uploaders.md, "Security"): the host that gets the
+ * files and the token, the request, where the token goes and what the
+ * answer is read with. */
+function UploaderConsent({ uploader, t }: { uploader: ShareXReviewUploader; t: Translate }) {
+  return (
+    <>
+      <Text size={200}>
+        {withBold(
+          uploader.hasToken
+            ? t("This uploader will send your files and your token to **{0}**.", uploader.host)
+            : t("This uploader will send your files to **{0}**.", uploader.host),
+        )}
+      </Text>
+      <div className="consent-grid">
+        <Text className="secondary">{t("Method")}</Text>
+        <Text className="mono">{uploader.method}</Text>
+        <Text className="secondary">{t("Endpoint")}</Text>
+        <Text className="mono selectable break">{uploader.endpoint}</Text>
+        <Text className="secondary">{t("Body")}</Text>
+        <Text>{uploader.body === "binary" ? t("File Only (Binary)") : t("Multipart Form")}</Text>
+        {uploader.secretLocations.length > 0 && (
+          <>
+            <Text className="secondary">{t("Token sent in")}</Text>
+            <Text>{uploader.secretLocations.map((location) => secretLocationText(location, t)).join(", ")}</Text>
+          </>
+        )}
+        <Text className="secondary">{t("Answer read with")}</Text>
+        <Text className="mono break">
+          {uploader.answerFunctions.length === 0 ? t("The whole answer") : uploader.answerFunctions.map((name) => `{${name}}`).join(", ")}
+        </Text>
+      </div>
+      {uploader.usesHTTP && (
+        <Text size={200} className="text-warning">
+          {t("Files and the token go over the network unencrypted.")}
+        </Text>
+      )}
+      {!uploader.deletable && (
+        <Text size={200} className="secondary">
+          {t("It has no deletion link, so files sent with it can’t be deleted from Aktar.")}
+        </Text>
+      )}
+    </>
+  );
+}
 
 interface DestinationDraft {
   selected: boolean;
@@ -44,8 +103,24 @@ interface TestState {
 /** "Import from ShareX": reads ShareX's settings (found in its folder, or
  * a picked UploadersConfig.json or .sxb backup), shows what was found, and
  * imports what's ticked. Each new destination's connection is tested right
- * after, as after Import from Another Device. */
-export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pick: boolean; onClose: () => void }) {
+ * after, as after Import from Another Device. The same review takes other
+ * apps' uploaders (`source`): each custom uploader shows what it will send
+ * where before anything is saved. */
+export function ShareXImportDialog({
+  open,
+  source,
+  onClose,
+  onPrefill,
+}: {
+  open: boolean;
+  source: ImportSource;
+  onClose: () => void;
+  /** A picked file with one uploader and nothing else: after its consent
+   * screen, the destination form opens filled in with it (nothing saved). */
+  onPrefill?: (prefilled: PrefilledUploader) => void;
+}) {
+  const pick = source === "sharexFile" || source === "uploaderFile";
+  const fromShareX = source === "sharex" || source === "sharexFile";
   const { t } = useI18n();
   const [destinations] = useDestinations();
   const [review, setReview] = useState<ShareXReview | null>(null);
@@ -57,6 +132,8 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState<ShareXImported | null>(null);
   const [tests, setTests] = useState<Record<string, TestState>>({});
+  const [uploaders, setUploaders] = useState<Record<string, boolean>>({});
+  const [continuing, setContinuing] = useState(false);
   const session = useRef(0);
 
   /** `picking`: from a file dialog, where nothing found is a cancel. */
@@ -72,7 +149,8 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
         if (current !== session.current) return;
         if (!found) {
           if (pick) onClose();
-          else if (!picking) setError(t("ShareX’s settings weren’t found on this PC."));
+          else if (!picking)
+            setError(source === "picgo" ? t("PicGo’s or PicList’s settings weren’t found on this PC.") : t("ShareX’s settings weren’t found on this PC."));
           return;
         }
         setReview(found);
@@ -86,6 +164,7 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
         const nextTargets: Record<string, ShortenerTarget> = {};
         for (const shortener of found.shorteners) nextTargets[shortener.id] = shortener.usesHTTP ? "" : fallback;
         setTargets(nextTargets);
+        setUploaders(Object.fromEntries(found.uploaders.map((uploader) => [uploader.id, true])));
         setHistory(found.historyCount > 0);
       })
       .catch((failure) => current === session.current && setError(errorMessage(failure)))
@@ -97,8 +176,8 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
       session.current++;
       return;
     }
-    start(pick ? sharex.pickFile : sharex.scan, pick);
-  }, [open, pick]);
+    start(readers[source], pick);
+  }, [open, source]);
 
   const draft = (id: string) => drafts[id] ?? { selected: false, secret: "", endpoint: "" };
   const setDraft = (id: string, change: Partial<DestinationDraft>) => setDrafts((current) => ({ ...current, [id]: { ...draft(id), ...change } }));
@@ -108,12 +187,14 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
     (destination) => (destination.needsSecret && !draft(destination.id).secret.trim()) || (destination.needsEndpoint && !draft(destination.id).endpoint.trim()),
   );
   const shortenerCount = Object.values(targets).filter(Boolean).length;
-  const somethingToImport = selected.length > 0 || shortenerCount > 0 || (history && (review?.historyCount ?? 0) > 0);
+  const chosenUploaders = review?.uploaders.filter((uploader) => uploaders[uploader.id]) ?? [];
+  const somethingToImport = selected.length > 0 || shortenerCount > 0 || chosenUploaders.length > 0 || (history && (review?.historyCount ?? 0) > 0);
 
   /** Where a shortener can go: the destinations ticked for import, then
    * the ones already in Aktar. */
   const targetOptions = [
     ...selected.map((destination) => ({ value: destination.id, label: destination.name })),
+    ...chosenUploaders.map((uploader) => ({ value: uploader.id, label: uploader.name })),
     ...destinations.map((destination) => ({ value: destination.id, label: destination.name })),
   ];
 
@@ -141,6 +222,7 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
         shorteners: Object.entries(targets)
           .filter(([, destination]) => destination)
           .map(([id, destination]) => ({ id, destination })),
+        uploaders: chosenUploaders.map((uploader) => uploader.id),
         history: history && review.historyCount > 0,
       });
       setImported(result);
@@ -152,7 +234,35 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
     }
   };
 
-  const nothingFound = review && review.destinations.length === 0 && review.shorteners.length === 0 && review.historyCount === 0;
+  /** A picked uploader file holding one custom uploader and nothing else
+   * gets a consent screen, then the form, as on the Mac. */
+  const single =
+    source === "uploaderFile" &&
+    onPrefill &&
+    review &&
+    review.uploaders.length === 1 &&
+    review.destinations.length === 0 &&
+    review.shorteners.length === 0 &&
+    review.skipped.length === 0 &&
+    review.historyCount === 0
+      ? review.uploaders[0]
+      : null;
+  const continueToForm = async () => {
+    if (!single || !onPrefill || continuing) return;
+    setContinuing(true);
+    setError(null);
+    try {
+      onPrefill(await sharex.prefillUploader(single.id));
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setContinuing(false);
+    }
+  };
+
+  const nothingFound =
+    review && review.destinations.length === 0 && review.shorteners.length === 0 && review.uploaders.length === 0 && review.historyCount === 0;
+  const title = source === "uploaderFile" ? t("Import Uploaders") : source === "picgo" ? t("Import from PicGo or PicList") : t("Import from ShareX");
 
   return (
     <Dialog open={open && !(pick && !review && !error && !loading)} onOpenChange={(_, data) => !data.open && onClose()}>
@@ -161,24 +271,46 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
           onSubmit={(event) => {
             event.preventDefault();
             if (imported) onClose();
+            else if (single) void continueToForm();
             else submit();
           }}
         >
           <DialogBody>
-            <DialogTitle>{t("Import from ShareX")}</DialogTitle>
+            <DialogTitle>{single ? t("Import Uploader") : title}</DialogTitle>
             <DialogContent className="dialog-stack">
-              {loading && <Spinner size="small" label={t("Reading ShareX’s settings…")} />}
+              {loading && <Spinner size="small" label={fromShareX ? t("Reading ShareX’s settings…") : t("Reading…")} />}
               {error && (
                 <Text size={200} className="text-error">
                   {error}
                 </Text>
               )}
-              {review && !imported && (
+              {single && !imported && (
+                <>
+                  <Text className="secondary">{single.name}</Text>
+                  <UploaderConsent uploader={single} t={t} />
+                  {single.notes.map((note) => (
+                    <Text key={note} size={200} className="text-warning">
+                      {note}
+                    </Text>
+                  ))}
+                  {single.hasToken && (
+                    <Text size={200} className="secondary">
+                      {t("The token is kept in Credential Manager with this destination’s keys, not in its settings.")}
+                    </Text>
+                  )}
+                </>
+              )}
+              {review && !single && !imported && (
                 <>
                   <Text size={200} className="secondary break">
                     {t("Read from {0}", review.source)}
                   </Text>
-                  {nothingFound && <Text>{t("ShareX has no S3, Backblaze B2, SFTP or ownCloud uploaders set up.")}</Text>}
+                  {nothingFound &&
+                    (fromShareX ? (
+                      <Text>{t("ShareX has no S3, Backblaze B2, SFTP or ownCloud uploaders set up.")}</Text>
+                    ) : (
+                      <Text>{t("Nothing found here can be imported.")}</Text>
+                    ))}
 
                   {review.destinations.map((destination) => {
                     const current = draft(destination.id);
@@ -200,7 +332,7 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
                               <Text className="secondary">{t("Folder")}</Text>
                               <Text className="mono">{destination.bucket || "~"}</Text>
                             </>
-                          ) : destination.kind === "ownCloud" ? (
+                          ) : destination.kind === "ownCloud" || destination.kind === "webdav" ? (
                             <>
                               <Text className="secondary">{t("Server URL")}</Text>
                               <Text className="mono selectable break">{destination.endpoint}</Text>
@@ -264,6 +396,27 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
                       </div>
                     );
                   })}
+
+                  {review.uploaders.length > 0 && (
+                    <Text weight="semibold" className="form-heading">
+                      {t("Custom Uploaders")}
+                    </Text>
+                  )}
+                  {review.uploaders.map((uploader) => (
+                    <div key={uploader.id} className="form-group">
+                      <Checkbox
+                        label={<Text weight="semibold">{uploader.name}</Text>}
+                        checked={uploaders[uploader.id] ?? false}
+                        onChange={(_, data) => setUploaders((current) => ({ ...current, [uploader.id]: data.checked === true }))}
+                      />
+                      <UploaderConsent uploader={uploader} t={t} />
+                      {uploader.notes.map((note) => (
+                        <Text key={note} size={200} className="text-warning">
+                          {note}
+                        </Text>
+                      ))}
+                    </div>
+                  ))}
 
                   {review.shorteners.length > 0 && (
                     <Text weight="semibold" className="form-heading">
@@ -340,7 +493,7 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
                       {tests[destination.id]?.testing ? (
                         <Spinner size="tiny" label={t("Testing…")} />
                       ) : (
-                        <ConnectionTestResult result={tests[destination.id]?.result ?? null} error={tests[destination.id]?.error ?? null} />
+                        <ConnectionTestResult result={tests[destination.id]?.result ?? null} error={tests[destination.id]?.error ?? null} kind={kindOfPreset(destination.preset)} />
                       )}
                     </div>
                   ))}
@@ -367,10 +520,23 @@ export function ShareXImportDialog({ open, pick, onClose }: { open: boolean; pic
                 <Button appearance="primary" type="submit">
                   {t("Done")}
                 </Button>
+              ) : single ? (
+                <>
+                  <Button appearance="secondary" onClick={onClose}>
+                    {t("Cancel")}
+                  </Button>
+                  <Button appearance="primary" type="submit" disabled={continuing}>
+                    {t("Continue")}
+                  </Button>
+                </>
               ) : (
                 <>
                   {!pick && (
-                    <Button appearance="subtle" onClick={() => start(sharex.pickFile, true)} disabled={loading || importing}>
+                    <Button
+                      appearance="subtle"
+                      onClick={() => start(source === "picgo" ? sharex.pickUploaderFile : sharex.pickFile, true)}
+                      disabled={loading || importing}
+                    >
                       {t("Choose File…")}
                     </Button>
                   )}

@@ -153,6 +153,7 @@ impl SftpProvider {
                 host_key_fingerprint: seen.as_deref().and_then(fingerprint_of),
                 host_key: seen,
                 previous_host_key_fingerprint: Some(stored.as_deref().and_then(fingerprint_of).unwrap_or_else(|| "?".to_string())),
+                ..Default::default()
             }),
             TestOutcome::Connected(session) => {
                 let mut public_link = None;
@@ -193,6 +194,8 @@ impl SftpProvider {
             object_key: object_key.to_string(),
             public_url: resolve_public_url(&self.config.public_base_url, object_key),
             byte_size: byte_size as i64,
+            deletion_url: None,
+            thumbnail_url: None,
         })
     }
 

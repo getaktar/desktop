@@ -35,6 +35,7 @@ import {
   api,
   errorMessage,
   kindOfPreset,
+  newHttpUploader,
   activeExpiryDurations,
   copiedLinkLabels,
   copiedLinks,
@@ -66,6 +67,7 @@ import {
   type ProviderPreset,
   type StorageCapabilities,
   type StorageKind,
+  type HttpUploader,
   type ThumbnailMode,
   type WatchHook,
   type Watermark,
@@ -90,6 +92,7 @@ import { formProblem, formSettings, shortLinkFormState, type ShortLinkFormState 
 import { useI18n, type Translate } from "../lib/i18n";
 import { defaultThumbnailPrefix, normalizedThumbnailPrefix, thumbnailPrefixProblem } from "../lib/thumbnails";
 import { ConnectionTestResult } from "./ConnectionTestResult";
+import { CustomUploaderFormSection } from "./CustomUploaderFormSection";
 import { ConfirmDialog } from "./Dialogs";
 import { HookEditor } from "./HookEditor";
 import { ShortcutRecorder } from "./ShortcutRecorder";
@@ -97,7 +100,7 @@ import { ShortLinksFormSection } from "./ShortLinksFormSection";
 import { isLinux } from "../lib/platform";
 
 /** Offered until `storage_presets` answers, in the same order. */
-const fallbackPresets: ProviderPreset[] = ["cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "sftp"];
+const fallbackPresets: ProviderPreset[] = ["cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "sftp", "customHTTP"];
 
 const defaultRegion = (preset: ProviderPreset) => (preset === "amazonS3" ? "us-east-1" : kindOfPreset(preset) === "s3" ? "auto" : "");
 
@@ -105,20 +108,23 @@ const defaultRegion = (preset: ProviderPreset) => (preset === "amazonS3" ? "us-e
  * answers; WebDAV's are then the same minus S3's own. */
 function fallbackCapabilities(preset: ProviderPreset): StorageCapabilities {
   const s3 = kindOfPreset(preset) === "s3";
+  // A custom uploader only uploads.
+  const keys = kindOfPreset(preset) !== "http";
   return {
+    keys,
     upload: true,
-    delete: true,
-    exists: true,
-    publicURL: true,
-    list: true,
-    copy: true,
+    delete: keys,
+    exists: keys,
+    publicURL: keys,
+    list: keys,
+    copy: keys,
     conditionalWrites: preset === "amazonS3" || preset === "cloudflareR2",
     multipart: s3,
     temporaryLinks: s3,
     expiryRules: s3,
     fileRequests: s3,
-    bucketThumbnails: true,
-    sharePages: true,
+    bucketThumbnails: keys,
+    sharePages: keys,
     cloudflareSetup: preset === "cloudflareR2",
   };
 }
@@ -189,11 +195,14 @@ interface Props {
   open: boolean;
   /** The destination being edited, or null to add one. */
   existing: DestinationConfig | null;
+  /** Adding one filled in from an uploader file (its consent screen was
+   * confirmed); nothing is saved until Save. */
+  prefilled?: { config: DestinationConfig; token: string } | null;
   onSaved: (destination: DestinationConfig) => void;
   onCancel: () => void;
 }
 
-export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
+export function DestinationForm({ open, existing, prefilled = null, onSaved, onCancel }: Props) {
   const { t, locale } = useI18n();
   const presetInfos = usePresetInfos();
   const [preset, setPreset] = useState<ProviderPreset>("cloudflareR2");
@@ -204,6 +213,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const capabilities = presetInfo?.capabilities ?? fallbackCapabilities(preset);
   const isS3 = kind === "s3";
   const isSftp = kind === "sftp";
+  /** A custom uploader: its server names files and gives the links. */
+  const isHttp = kind === "http";
   const presets = presetInfos.length > 0 ? presetInfos.map((info) => info.preset) : fallbackPresets;
   const [name, setName] = useState("");
   const [accountID, setAccountID] = useState("");
@@ -218,6 +229,11 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   const [keyFileError, setKeyFileError] = useState<string | null>(null);
   /** SFTP: the server key saving keeps; Test Connection fills it in. */
   const [sshHostKey, setSshHostKey] = useState<string | null>(null);
+  /** Custom uploader: the request and answer, and the token typed here
+   * (empty keeps the saved one). */
+  const [httpUploader, setHttpUploader] = useState<HttpUploader>(newHttpUploader);
+  const [httpToken, setHttpToken] = useState("");
+  const [httpProblem, setHttpProblem] = useState<string | null>(null);
   const [bucket, setBucket] = useState("");
   const [publicBaseURL, setPublicBaseURL] = useState("");
   const [objectPathTemplate, setObjectPathTemplate] = useState(defaultObjectPathTemplate);
@@ -310,40 +326,44 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     setFormRules({ kind: "notChecked" });
     setIsConfirmingTurnOff(false);
     setPrefixesInUse(null);
+    // A new one may start from an uploader file's settings.
+    const initial = existing ?? prefilled?.config ?? null;
     if (existing) api.expiryRulesStatus(existing.id).then(setRulesCheck).catch(() => {});
-    const initialPreset = existing?.preset ?? "cloudflareR2";
+    const initialPreset = initial?.preset ?? "cloudflareR2";
     setPreset(initialPreset);
-    setName(existing?.name ?? "");
-    setAccountID(existing?.accountID ?? "");
-    setEndpoint(existing?.endpoint ?? "");
-    setRegion(existing?.region ?? defaultRegion(initialPreset));
+    setName(initial?.name ?? "");
+    setAccountID(initial?.accountID ?? "");
+    setEndpoint(initial?.endpoint ?? "");
+    setRegion(initial?.region ?? defaultRegion(initialPreset));
     setAccessKeyId("");
     setSecretAccessKey("");
     setSftpAuth("password");
     setKeyPassphrase("");
     setKeyFileError(null);
-    setSshHostKey(existing?.sshHostKey ?? null);
-    setBucket(existing?.bucket ?? "");
-    setPublicBaseURL(existing?.publicBaseURL ?? "");
-    setObjectPathTemplate(existing?.objectPathTemplate ?? defaultObjectPathTemplate);
-    setForcePathStyle(existing?.forcePathStyle ?? defaultForcePathStyle(initialPreset));
-    setS3Provider(existing?.preset === "customS3" ? (existing.s3Provider ?? null) : null);
+    setSshHostKey(initial?.sshHostKey ?? null);
+    setHttpUploader(initial?.httpUploader ?? newHttpUploader());
+    setHttpToken(existing ? "" : (prefilled?.token ?? ""));
+    setBucket(initial?.bucket ?? "");
+    setPublicBaseURL(initial?.publicBaseURL ?? "");
+    setObjectPathTemplate(initial?.objectPathTemplate ?? defaultObjectPathTemplate);
+    setForcePathStyle(initial?.forcePathStyle ?? defaultForcePathStyle(initialPreset));
+    setS3Provider(initial?.preset === "customS3" ? (initial.s3Provider ?? null) : null);
     setAutoPublicURL(null);
     setCleanURLSuggestionDismissed(existing ? isCleanURLSuggestionDismissed(existing.id) : false);
-    setOutputMode(existing?.outputMode ?? null);
-    setTemporaryLink(existing?.temporaryLink ?? null);
-    setCopiedLink(existing?.copiedLink ?? "best");
-    setBeforeUploadScript(existing?.beforeUploadScript ?? null);
-    setSharePage(existing?.sharePage ?? false);
-    setTrash(usesTrash(existing ?? undefined));
-    setEncryption(existing?.encryption ?? null);
-    setExpiryDays(existing?.expiryDays ?? settings?.deleteAfterDays ?? 0);
-    setImageMetadata(existing?.imageMetadata ?? "removeLocation");
-    setFolderUpload(existing?.folderUpload ?? "zip");
-    setImageFormat(existing?.imageProcessing?.format ?? "original");
-    setImageQuality(existing?.imageProcessing?.quality ?? null);
-    setImageMaxLongEdge(existing?.imageProcessing?.maxLongEdge ?? null);
-    const watermark = existing?.imageProcessing?.watermark;
+    setOutputMode(initial?.outputMode ?? null);
+    setTemporaryLink(initial?.temporaryLink ?? null);
+    setCopiedLink(initial?.copiedLink ?? "best");
+    setBeforeUploadScript(initial?.beforeUploadScript ?? null);
+    setSharePage(initial?.sharePage ?? false);
+    setTrash(usesTrash(initial ?? undefined));
+    setEncryption(initial?.encryption ?? null);
+    setExpiryDays(initial?.expiryDays ?? settings?.deleteAfterDays ?? 0);
+    setImageMetadata(initial?.imageMetadata ?? "removeLocation");
+    setFolderUpload(initial?.folderUpload ?? "zip");
+    setImageFormat(initial?.imageProcessing?.format ?? "original");
+    setImageQuality(initial?.imageProcessing?.quality ?? null);
+    setImageMaxLongEdge(initial?.imageProcessing?.maxLongEdge ?? null);
+    const watermark = initial?.imageProcessing?.watermark;
     setWatermarkKind(watermark?.logo ? "logo" : watermark?.text?.trim() ? "text" : "off");
     setWatermarkText(watermark?.text ?? "");
     setWatermarkPosition(watermark?.position ?? "bottomRight");
@@ -353,30 +373,47 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     setWatermarkLogoChange(null);
     setWatermarkError(null);
     if (existing) api.watermarkLogo(existing.id).then(setWatermarkLogo).catch(() => {});
-    setThumbnailMode(existing?.thumbnails ?? "local");
-    setThumbnailPrefix(normalizedThumbnailPrefix(existing?.thumbnailPrefix ?? "") ?? defaultThumbnailPrefix);
+    setThumbnailMode(initial?.thumbnails ?? "local");
+    setThumbnailPrefix(normalizedThumbnailPrefix(initial?.thumbnailPrefix ?? "") ?? defaultThumbnailPrefix);
     setOldThumbnailPrefix(null);
-    setUseForKinds(existing?.useFor?.kinds ?? []);
-    setUseForExtensions((existing?.useFor?.extensions ?? []).join(", "));
+    setUseForKinds(initial?.useFor?.kinds ?? []);
+    setUseForExtensions((initial?.useFor?.extensions ?? []).join(", "));
     setShortcut(existing ? (settings?.destinationShortcuts?.[existing.id] ?? null) : null);
     setShortcutError(null);
-    setShortCache(existing?.shortCache ?? false);
-    setCloudflareZoneId(existing?.cloudflareZoneId ?? "");
+    setShortCache(initial?.shortCache ?? false);
+    setCloudflareZoneId(initial?.cloudflareZoneId ?? "");
     setCloudflareToken("");
     setRemoveToken(false);
     setTokenCheck(null);
     setHasSavedToken(false);
     if (existing) api.hasCloudflareToken(existing.id).then(setHasSavedToken).catch(() => {});
-    setHooks(existing?.hooks ?? []);
+    setHooks(initial?.hooks ?? []);
     setHookError(null);
-    setShortLinks(shortLinkFormState(existing?.shortLinks, t));
+    setShortLinks(shortLinkFormState(initial?.shortLinks, t));
     setSavedShortLinkProvider(null);
     if (existing) api.savedShortLinkProvider(existing.id).then(setSavedShortLinkProvider).catch(() => {});
     setTestResult(null);
     setTestError(null);
     setSaveError(null);
     // Settings only supply the starting "Delete after" of a new form.
-  }, [open, existing]);
+  }, [open, existing, prefilled]);
+
+  // The custom uploader's problem, as the Rust side sees it (the https
+  // rule, the templates' syntax).
+  useEffect(() => {
+    if (!isHttp) {
+      setHttpProblem(null);
+      return;
+    }
+    let current = true;
+    api
+      .customUploaderProblem(endpoint, httpUploader)
+      .then((problem) => current && setHttpProblem(endpoint.trim() === "" ? null : problem))
+      .catch(() => current && setHttpProblem(null));
+    return () => {
+      current = false;
+    };
+  }, [isHttp, endpoint, httpUploader]);
 
   /** The public links' host when it's a domain of the user's own and the
    * path has no {short} yet, so a note can suggest it; null otherwise. */
@@ -390,7 +427,9 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
       : null;
   /** Only S3 needs a bucket; SFTP's folder may be empty (the login folder). */
   const hasBucket = !isS3 || bucket.trim() !== "";
-  const canTest = endpoint.trim() !== "" && endpointProblem === null && keyProblem === null && hasBucket && (hasNewCredentials || existing !== null);
+  const canTest = isHttp
+    ? endpoint.trim() !== "" && httpProblem === null
+    : endpoint.trim() !== "" && endpointProblem === null && keyProblem === null && hasBucket && (hasNewCredentials || existing !== null);
   const prefixProblem = thumbnailMode === "bucket" ? thumbnailPrefixProblem(thumbnailPrefix, t) : null;
   const invalidExtensions = parseExtensions(useForExtensions).invalid;
   const extensionsProblem =
@@ -411,9 +450,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     endpoint.trim() !== "" &&
     endpointProblem === null &&
     keyProblem === null &&
-    publicBaseURL.trim() !== "" &&
     prefixProblem === null &&
-    (existing !== null || hasNewCredentials);
+    (isHttp ? httpProblem === null : publicBaseURL.trim() !== "" && (existing !== null || hasNewCredentials));
 
   const currentConfig = (): DestinationConfig => ({
     id: existing?.id ?? "",
@@ -424,7 +462,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     // WebDAV keeps these fields, empty; SFTP's folder is in `bucket`.
     region: isS3 ? region.trim() : "",
     bucket: isS3 || isSftp ? bucket.trim() : "",
-    publicBaseURL: publicBaseURL.trim(),
+    publicBaseURL: isHttp ? "" : publicBaseURL.trim(),
     objectPathTemplate: objectPathTemplate.trim() || defaultObjectPathTemplate,
     forcePathStyle: isS3 && forcePathStyle,
     s3Provider: preset === "customS3" ? (pickedProvider?.id ?? null) : null,
@@ -450,6 +488,7 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
     requestCorsOrigin: existing?.requestCorsOrigin ?? null,
     sshHostKey: isSftp ? sshHostKey : null,
     trash: trash ? null : false,
+    httpUploader: isHttp ? httpUploader : null,
   });
 
   /** Null when it claims nothing, so uploads only come here when picked. */
@@ -540,7 +579,11 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
   };
 
   const credentials = () =>
-    hasNewCredentials
+    isHttp
+      ? httpToken !== "" || existing === null
+        ? { accessKeyId: "", secretAccessKey: httpToken.trim(), sessionToken: null, keyPassphrase: null }
+        : null
+      : hasNewCredentials
       ? {
           accessKeyId,
           secretAccessKey,
@@ -753,6 +796,28 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 </Field>
               </div>
 
+              {isHttp ? (
+                <CustomUploaderFormSection
+                  uploader={httpUploader}
+                  onChange={(next) => {
+                    setHttpUploader(next);
+                    connectionEdited();
+                  }}
+                  endpoint={endpoint}
+                  onEndpointChange={(next) => {
+                    setEndpoint(next);
+                    connectionEdited();
+                  }}
+                  token={httpToken}
+                  onTokenChange={(next) => {
+                    setHttpToken(next);
+                    connectionEdited();
+                  }}
+                  hasSavedToken={existing?.preset === "customHTTP"}
+                  problem={httpProblem}
+                />
+              ) : (
+              <>
               <Text weight="semibold" className="form-heading">
                 {t("Connection")}
               </Text>
@@ -1038,12 +1103,15 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 </Field>
               </div>
 
+              </>
+              )}
+
               <Text weight="semibold" className="form-heading">
-                {t("Object Path")}
+                {isHttp ? t("File Name") : t("Object Path")}
               </Text>
               <div className="form-group">
                 <Field
-                  label={t("Object Path")}
+                  label={isHttp ? t("File Name") : t("Object Path")}
                   hint={
                     <>
                       {t("Variables: {year} {month} {day} {date} {time} {filename} {uuid} {random} {short} {ext} {md5} {sha256} {folder} {subpath}")}
@@ -1235,6 +1303,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 </Text>
               </div>
 
+              {capabilities.sharePages && (
+              <>
               <Text weight="semibold" className="form-heading">
                 {t("Share Page")}
               </Text>
@@ -1272,6 +1342,10 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 {encryption && <SharePageWarnings publicBaseURL={publicBaseURL} bucket={bucket} encrypted />}
               </div>
 
+              </>
+              )}
+              {capabilities.keys && (
+              <>
               <Text weight="semibold" className="form-heading">
                 {t("Trash")}
               </Text>
@@ -1287,6 +1361,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 )}
               </div>
 
+              </>
+              )}
               <Text weight="semibold" className="form-heading">
                 {t("Use For")}
               </Text>
@@ -1461,7 +1537,9 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
               <div className="form-group">
                 <Field label={t("Thumbnails")}>
                   <Select value={thumbnailMode} onChange={(_, data) => setThumbnailMode(data.value as ThumbnailMode)}>
-                    {thumbnailModes.map((mode) => (
+                    {thumbnailModes
+                      .filter((mode) => mode !== "bucket" || capabilities.bucketThumbnails || thumbnailMode === "bucket")
+                      .map((mode) => (
                       <option key={mode} value={mode}>
                         {thumbnailModeLabel(mode, t)}
                       </option>
@@ -1490,6 +1568,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 </Text>
               </div>
 
+              {capabilities.keys && (
+              <>
               <Text weight="semibold" className="form-heading">
                 {t("Replacing Files")}
               </Text>
@@ -1559,6 +1639,8 @@ export function DestinationForm({ open, existing, onSaved, onCancel }: Props) {
                 savedTokenProvider={savedShortLinkProvider}
               />
 
+              </>
+              )}
               <Text weight="semibold" className="form-heading">
                 {t("Before Upload")}
               </Text>

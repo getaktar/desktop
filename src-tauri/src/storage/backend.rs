@@ -9,6 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::http::HttpUploaderProvider;
 use super::{BucketListing, BucketObject, ConnectionResult, Progress, S3Provider, SftpProvider, StorageError, UploadResult, WebdavProvider};
 use crate::credentials::StorageCredentials;
 use crate::destinations::{DestinationConfig, StorageKind};
@@ -18,6 +19,9 @@ pub enum Backend {
     S3(S3Provider),
     Webdav(WebdavProvider),
     Sftp(SftpProvider),
+    /// A custom uploader: uploads only; everything by key is
+    /// `StorageError::Unsupported` (`Capabilities::keys`).
+    Http(HttpUploaderProvider),
 }
 
 /// The backend for `config`'s kind of storage. It can't fail for S3 (the
@@ -29,6 +33,7 @@ pub fn backend(config: &DestinationConfig, credentials: &StorageCredentials) -> 
         StorageKind::S3 => Ok(Backend::S3(S3Provider::new(config.clone(), credentials.clone()))),
         StorageKind::Webdav => Ok(Backend::Webdav(WebdavProvider::new(config.clone(), credentials.clone())?)),
         StorageKind::Sftp => Ok(Backend::Sftp(SftpProvider::new(config.clone(), credentials.clone())?)),
+        StorageKind::Http => Ok(Backend::Http(HttpUploaderProvider::new(config.clone(), credentials.clone()))),
     }
 }
 
@@ -38,6 +43,7 @@ impl Backend {
             Backend::S3(provider) => provider.config(),
             Backend::Webdav(provider) => provider.config(),
             Backend::Sftp(provider) => provider.config(),
+            Backend::Http(provider) => provider.config(),
         }
     }
 
@@ -48,7 +54,7 @@ impl Backend {
     pub fn as_s3(&self) -> Option<&S3Provider> {
         match self {
             Backend::S3(provider) => Some(provider),
-            Backend::Webdav(_) | Backend::Sftp(_) => None,
+            Backend::Webdav(_) | Backend::Sftp(_) | Backend::Http(_) => None,
         }
     }
 
@@ -68,6 +74,7 @@ impl Backend {
             Backend::S3(provider) => provider.test_connection().await,
             Backend::Webdav(provider) => provider.test_connection().await,
             Backend::Sftp(provider) => provider.test_connection().await,
+            Backend::Http(provider) => provider.test_connection().await,
         }
     }
 
@@ -86,6 +93,7 @@ impl Backend {
             Backend::S3(provider) => provider.upload(path, object_key, content_type, progress, only_if_new).await,
             Backend::Webdav(provider) => provider.upload(path, object_key, content_type, progress, only_if_new).await,
             Backend::Sftp(provider) => provider.upload(path, object_key, content_type, progress, only_if_new).await,
+            Backend::Http(provider) => provider.upload(path, object_key, content_type, progress, only_if_new).await,
         }
     }
 
@@ -95,6 +103,7 @@ impl Backend {
             Backend::S3(provider) => provider.put_bytes(object_key, data, content_type).await,
             Backend::Webdav(provider) => provider.put_bytes(object_key, data, content_type).await,
             Backend::Sftp(provider) => provider.put_bytes(object_key, data, content_type).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -104,6 +113,7 @@ impl Backend {
             Backend::S3(provider) => provider.put_page(object_key, html).await,
             Backend::Webdav(provider) => provider.put_page(object_key, html).await,
             Backend::Sftp(provider) => provider.put_page(object_key, html).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -113,6 +123,7 @@ impl Backend {
             Backend::S3(provider) => provider.get_small(key, max_bytes).await,
             Backend::Webdav(provider) => provider.get_small(key, max_bytes).await,
             Backend::Sftp(provider) => provider.get_small(key, max_bytes).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -122,6 +133,7 @@ impl Backend {
             Backend::S3(provider) => provider.download(key, destination, max_bytes).await,
             Backend::Webdav(provider) => provider.download(key, destination, max_bytes).await,
             Backend::Sftp(provider) => provider.download(key, destination, max_bytes).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -130,6 +142,7 @@ impl Backend {
             Backend::S3(provider) => provider.delete(object_key).await,
             Backend::Webdav(provider) => provider.delete(object_key).await,
             Backend::Sftp(provider) => provider.delete(object_key).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -138,6 +151,7 @@ impl Backend {
             Backend::S3(provider) => provider.delete_many(keys).await,
             Backend::Webdav(provider) => provider.delete_many(keys).await,
             Backend::Sftp(provider) => provider.delete_many(keys).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -146,6 +160,7 @@ impl Backend {
             Backend::S3(provider) => provider.object_exists(key).await,
             Backend::Webdav(provider) => provider.object_exists(key).await,
             Backend::Sftp(provider) => provider.object_exists(key).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -155,6 +170,7 @@ impl Backend {
             Backend::S3(provider) => provider.object_info(key).await,
             Backend::Webdav(provider) => provider.object_info(key).await,
             Backend::Sftp(provider) => provider.object_info(key).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -176,6 +192,7 @@ impl Backend {
             Backend::S3(provider) => provider.list(prefix, continuation_token).await,
             Backend::Webdav(provider) => provider.list(prefix, continuation_token).await,
             Backend::Sftp(provider) => provider.list(prefix, continuation_token).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -185,6 +202,7 @@ impl Backend {
             Backend::S3(provider) => provider.list_recursively(prefix, continuation_token).await,
             Backend::Webdav(provider) => provider.list_recursively(prefix, continuation_token).await,
             Backend::Sftp(provider) => provider.list_recursively(prefix, continuation_token).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -193,6 +211,7 @@ impl Backend {
             Backend::S3(provider) => provider.copy(source_key, destination_key).await,
             Backend::Webdav(provider) => provider.copy(source_key, destination_key).await,
             Backend::Sftp(provider) => provider.copy(source_key, destination_key).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -203,6 +222,7 @@ impl Backend {
         match self {
             Backend::Sftp(provider) => provider.rename(source_key, destination_key).await.map(|()| true),
             Backend::S3(_) | Backend::Webdav(_) => Ok(false),
+            Backend::Http(_) => Err(StorageError::Unsupported),
         }
     }
 
@@ -211,6 +231,15 @@ impl Backend {
             Backend::S3(provider) => provider.create_folder(prefix).await,
             Backend::Webdav(provider) => provider.create_folder(prefix).await,
             Backend::Sftp(provider) => provider.create_folder(prefix).await,
+            Backend::Http(_) => Err(StorageError::Unsupported),
+        }
+    }
+
+    /// A custom uploader's provider, for its deletion links.
+    pub fn as_http(&self) -> Option<&HttpUploaderProvider> {
+        match self {
+            Backend::Http(provider) => Some(provider),
+            _ => None,
         }
     }
 

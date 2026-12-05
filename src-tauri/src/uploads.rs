@@ -250,6 +250,9 @@ pub(crate) struct Job {
     pub(crate) next_retry_at: Option<i64>,
     /// The key and size being written, to take it back after a cancel.
     pub(crate) sending: Option<(String, u64)>,
+    /// Retry dropped the copied link because the destination changed: the
+    /// new link is copied with a word about it.
+    pub(crate) link_changed: bool,
 }
 
 impl Job {
@@ -270,6 +273,7 @@ impl Job {
             offline_retries: 0,
             next_retry_at: None,
             sending: None,
+            link_changed: false,
         }
     }
 
@@ -909,17 +913,36 @@ pub fn has_job(core: &SharedCore, job_id: &str) -> bool {
     core.uploads.jobs.lock().unwrap().iter().any(|job| job.id == job_id)
 }
 
-/// Tries a failed upload, or one waiting for the network, again.
+/// Tries a failed upload, or one waiting for the network, again, with the
+/// destination as it is now (fixed since, perhaps). A copied link the
+/// destination no longer gives the file is dropped, as Cancel drops it,
+/// and the upload gets a new one.
 pub fn retry(core: &SharedCore, job_id: &str) {
+    let destinations = core.destinations.all();
     let mut was_failed = false;
+    let mut dropped = None;
     {
         let mut jobs = core.uploads.jobs.lock().unwrap();
         if let Some(job) = jobs.iter_mut().find(|job| job.id == job_id) {
             if matches!(job.state, JobState::Failed { .. } | JobState::Offline { .. }) {
                 was_failed = matches!(job.state, JobState::Failed { .. });
+                let current = current_destination(&job.destination, &destinations);
+                if job.early_link.as_ref().is_some_and(|early| !early_link_still_points(early, &job.destination, &current)) {
+                    dropped = Some((job.early_link.take(), job.in_outbox, job.destination.clone()));
+                    job.in_outbox = false;
+                    job.link_changed = true;
+                }
+                job.destination = current;
                 job.state = JobState::Waiting;
                 job.sender.send_replace(JobState::Waiting);
             }
+        }
+    }
+    if let Some((Some(early), in_outbox, copied_from)) = dropped {
+        quick_share::delete_unstored_short_link(&early, &copied_from);
+        quick_share::remove_notification(core, job_id);
+        if in_outbox {
+            core.outbox.remove(job_id);
         }
     }
     // A kept upload that had failed for good goes on after a restart again.
@@ -927,6 +950,30 @@ pub fn retry(core: &SharedCore, job_id: &str) {
         quick_share::note_outbox_failure(core, job_id, None);
     }
     drain(core);
+}
+
+/// The destination a job starts again with: the one with its id as it is
+/// now, or the job's own copy when it was removed.
+fn current_destination(snapshot: &DestinationConfig, destinations: &[DestinationConfig]) -> DestinationConfig {
+    destinations.iter().find(|destination| destination.id == snapshot.id).cloned().unwrap_or_else(|| snapshot.clone())
+}
+
+/// Whether a link copied before the bytes went still points at the file
+/// when the upload goes to `current`: the file's public URL at its key is
+/// the same (the URL under a share page, short or temporary link), and the
+/// destination still writes it there as it is (not encrypted, a key of
+/// Aktar's). A temporary link is also signed for one bucket on one server,
+/// so it goes when the storage (kind, endpoint, bucket, region) changed.
+/// `copied_from` stands in for the URL an older outbox entry didn't keep.
+fn early_link_still_points(early: &EarlyLink, copied_from: &DestinationConfig, current: &DestinationConfig) -> bool {
+    let copied = early.file_url.clone().unwrap_or_else(|| output::resolve_public_url(&copied_from.public_base_url, &early.object_key));
+    let encrypts = current.encryption.is_some() && current.capabilities().share_pages;
+    let same_storage = copied_from.preset == current.preset
+        && copied_from.endpoint == current.endpoint
+        && copied_from.bucket == current.bucket
+        && copied_from.region == current.region;
+    let signed_elsewhere = early.temporary_expires_at.is_some() && !same_storage;
+    current.capabilities().keys && !encrypts && !signed_elsewhere && copied == output::resolve_public_url(&current.public_base_url, &early.object_key)
 }
 
 /// Stops the job: in-flight parts stop and its multipart upload is aborted.
@@ -1206,6 +1253,12 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // Multipart sessions are S3's: another kind sends a big file in one
     // request and never has one to continue or abort.
     let parts = provider.s3_if(destination.capabilities().multipart);
+    // A custom uploader's server names the file (docs/custom-uploaders.md):
+    // nothing here can go to, or be found at, a key of Aktar's.
+    let has_keys = destination.capabilities().keys;
+    if !has_keys && input.replacing.is_some() {
+        return Err(t!("This destination’s server names its files, so they can’t be replaced.").into());
+    }
     let context = job_context(core, job_id);
 
     // A copied link: its file is downloaded first (once, kept for retries),
@@ -1227,7 +1280,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         Some(_) => replaced_record
             .as_ref()
             .and_then(|record| FileKey::from_stored(record.encryption_key.as_deref()?, record.encryption_salt.as_deref())),
-        None if destination.encryption.is_some() && input.object_key.is_none() => Some(new_file_key(destination, input).await?),
+        None if destination.encryption.is_some() && destination.capabilities().share_pages && input.object_key.is_none() => Some(new_file_key(destination, input).await?),
         None => None,
     };
     let page_key = match &input.replacing {
@@ -1238,7 +1291,8 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
             .filter(|key| encryption.is_some() || !key.ends_with(".gallery.html")),
         None => None,
     };
-    let wants_page = page_key.is_some() || encryption.is_some() || (input.replacing.is_none() && destination.share_page() && gets_own_page(input));
+    let wants_page = destination.capabilities().share_pages
+        && (page_key.is_some() || encryption.is_some() || (input.replacing.is_none() && destination.share_page() && gets_own_page(input)));
     // A link already handed out names its key: that's where this upload
     // goes, whatever else is in the bucket. An encrypted file's key is
     // random, never from the template (names and extensions would leak).
@@ -1397,6 +1451,8 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                     object_key: record.object_key.clone(),
                     public_url: record.public_url.clone(),
                     byte_size: record.byte_size,
+                    deletion_url: None,
+                    thumbnail_url: None,
                 },
                 link: page.as_ref().map_or(link, |page| page.link.clone()),
                 filename,
@@ -1482,7 +1538,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     };
     // A converted photo going to a name picked in the bucket browser must
     // not land on another file that has its new name.
-    if let (Some(original), true, None) = (&input.object_key, new_extension.is_some(), &resumed) {
+    if let (Some(original), true, None, true) = (&input.object_key, new_extension.is_some(), &resumed, has_keys) {
         if *original != object_key && provider.object_exists(&object_key).await.unwrap_or(false) {
             let (folder, name) = object_key.rsplit_once('/').map_or(("", object_key.as_str()), |(folder, name)| (folder, name));
             let folder = if folder.is_empty() { String::new() } else { format!("{folder}/") };
@@ -1512,7 +1568,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // Instant link: the link is copied now, before the bytes go, and the
     // upload is kept until they're there (docs/capture-and-instant-links.md).
     let mut early = context.early_link.clone();
-    if early.is_none() && encryption.is_none() && core.settings.get().copy_link_right_away && quick_share::can_copy_early(input, context.action_id.is_some()) {
+    if early.is_none() && has_keys && encryption.is_none() && core.settings.get().copy_link_right_away && quick_share::can_copy_early(input, context.action_id.is_some()) {
         early = Some(quick_share::copy_early_link(core, job_id, input, destination, &provider, &object_key, &filename, wants_page).await);
     }
     // Offline, the upload waits for the network right away rather than
@@ -1524,14 +1580,14 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
 
     // A key with {short} never replaces a file that has it already: a
     // taken one is made again with a new code (see `short_keys`).
-    let short_key = generated_key && output::uses_short_code(&destination.object_path_template);
+    let short_key = generated_key && has_keys && output::uses_short_code(&destination.object_path_template);
     let key_filename = filename.clone();
     let short_pinned = early.as_ref().map(|early| early.object_key.clone());
     let upload = async {
         if short_key {
             let mut target = ShortUpload { sending: &sending, resumed, pinned: short_pinned, first_attempt_at: context.first_attempt_at };
             let new_key = || object_key_for(input, destination, &key_filename, hashes.as_ref(), new_extension);
-            return short_keys::write_short_key(&mut target, object_key.clone(), destination.capabilities().conditional_writes, new_key).await;
+            return short_keys::write_short_key(&mut target, object_key.clone(), destination.capabilities().conditional_writes, new_key).await.map(|key| (key, None));
         }
         if !sending.in_parts() {
             let mut key = object_key.clone();
@@ -1544,12 +1600,13 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                         let name = crate::bucket::split_key(&object_key).1;
                         key = crate::bucket::available_key(&provider, name, folder, &taken).await?;
                     }
-                    result => return result.map(|_| key),
+                    // A custom uploader's link comes from its answer.
+                    result => return result.map(|result| (key, (!has_keys).then_some(result))),
                 }
             }
         }
         sending.multipart(&object_key, resumed, false).await?;
-        Ok(object_key.clone())
+        Ok((object_key.clone(), None))
     };
     tokio::pin!(upload);
     let mut ticker = tokio::time::interval(Duration::from_millis(250));
@@ -1558,8 +1615,12 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     loop {
         tokio::select! {
             result = &mut upload => {
-                let object_key: String = result?;
-                let public_url = output::resolve_public_url(&destination.public_base_url, &object_key);
+                let (object_key, answered): (String, Option<UploadResult>) = result?;
+                let object_key = answered.as_ref().map_or(object_key, |answered| answered.object_key.clone());
+                let public_url = match &answered {
+                    Some(answered) => answered.public_url.clone(),
+                    None => output::resolve_public_url(&destination.public_base_url, &object_key),
+                };
                 let (link, early_attempt) = match &early {
                     // Made when the link was copied.
                     Some(early) if early.object_key == object_key => (early.link.clone(), Some(quick_share::early_attempt(early))),
@@ -1617,7 +1678,13 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                 };
                 return Ok(Outcome {
                     input: input.clone(),
-                    result: UploadResult { object_key: object_key.clone(), public_url, byte_size: file_size as i64 },
+                    result: UploadResult {
+                        object_key: object_key.clone(),
+                        public_url,
+                        byte_size: file_size as i64,
+                        deletion_url: answered.as_ref().and_then(|answered| answered.deletion_url.clone()),
+                        thumbnail_url: answered.and_then(|answered| answered.thumbnail_url),
+                    },
                     link,
                     filename,
                     content_hash,
@@ -2029,6 +2096,11 @@ async fn earlier_upload(
         if record.share_page_closed || !expires_alike(&record, input.expire_after_days(), now) {
             continue;
         }
+        // A custom uploader's server can't be asked: history is trusted
+        // (a file deleted from Aktar has no record any more).
+        if !destination.capabilities().keys {
+            return Some(record);
+        }
         // Something else went to its key since ({filename} paths): the
         // link serves that now.
         if overwritten_later(&record, &core.history.with_object(&destination.id, &record.object_key)) {
@@ -2165,6 +2237,8 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
                 share_page_key: page.as_ref().map(|page| page.key.as_str()),
                 encryption: encryption_ref,
             });
+            let mut record = record;
+            core.history.set_http_links(&mut record, result.deletion_url.as_deref(), result.thumbnail_url.as_deref());
             match &thumbnail {
                 Some(data) => core.history.thumbnails.store(&record.id, data),
                 // Nothing could be made from the file itself; downloading
@@ -2179,22 +2253,25 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             Some(record)
         }
     };
+    // A custom uploader's upload can only be taken back through its
+    // deletion link (docs/custom-uploaders.md).
+    let can_take_back = destination.capabilities().keys || record.as_ref().is_some_and(|record| record.deletion_url.is_some());
     let record_id = record.map(|record| record.id).unwrap_or_default();
     // For Undo: the history entry this upload made (not a reused or
     // replaced one). It's done, so it leaves the outbox.
-    let (action_id, in_outbox) = core
+    let (action_id, in_outbox, link_changed) = core
         .uploads
         .jobs
         .lock()
         .unwrap()
         .iter()
         .find(|job| job.id == job_id)
-        .map(|job| (job.action_id.clone(), job.in_outbox))
+        .map(|job| (job.action_id.clone(), job.in_outbox, job.link_changed))
         .unwrap_or_default();
     if let Some(action_id) = &action_id {
         if was_reused {
             quick_share::note_reused(core, action_id, &filename);
-        } else if !replaced && !record_id.is_empty() {
+        } else if !replaced && !record_id.is_empty() && can_take_back {
             quick_share::note_record(core, action_id, &record_id);
         }
     }
@@ -2321,6 +2398,11 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             Some(_) => {}
             None => quick_share::copy_link(core, action_id.as_deref(), &text),
         }
+        // Retry dropped the link copied before: the new one is copied now
+        // (or was, right away).
+        if link_changed && early.as_ref().is_none_or(|early| early.object_key == result.object_key) {
+            show_notification(core, &filename, &t!("The destination changed, so the link changed too. The new link is copied."));
+        }
         if settings.show_notification && short_failure.is_none() {
             if replaced {
                 show_notification(core, &t!("Replaced"), &t!("{0} keeps its link.", filename));
@@ -2392,6 +2474,9 @@ fn replaced_record(
 /// folder on this bucket, or one that couldn't be replaced) belongs to a
 /// file that was there before, so it goes.
 async fn update_bucket_thumbnails(core: SharedCore, destination: DestinationConfig, object_key: String, thumbnail: Option<Vec<u8>>) {
+    if !destination.capabilities().bucket_thumbnails {
+        return;
+    }
     let mut stale = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     if stale.is_empty() {
         return;
@@ -2787,6 +2872,22 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
             Ok(credentials) => {
                 let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
                 let storage = crate::storage::backend(&destination, &credentials)?;
+                // A custom uploader's file goes through its deletion link
+                // (docs/custom-uploaders.md, "Deleting"); without one it
+                // can't be deleted from here.
+                if let Some(http) = storage.as_http() {
+                    let Some(deletion_url) = record.deletion_url.as_deref() else {
+                        return Err(t!("The server gave no deletion link for this file, so Aktar can’t delete it.").into());
+                    };
+                    http.delete_link(deletion_url).await?;
+                    if clean_up_short_links {
+                        crate::short_links::clean_up_after_file_deleted(core, &record.id, Some(&destination), &record.local_filename);
+                    }
+                    core.history.thumbnails.remove(&record.id);
+                    core.history.delete(&record.id);
+                    core.notify(events::HISTORY_CHANGED);
+                    return Ok(());
+                }
                 if to_trash && destination.uses_trash() && !crate::trash::is_trash_key(&record.object_key) {
                     crate::trash::move_to_trash(core, &record, &destination, &storage, crate::util::now_millis()).await?;
                     return Ok(());
@@ -2868,6 +2969,74 @@ fn page_context(core: &SharedCore, record_id: &str) -> Result<(UploadRecord, Des
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn destination(id: &str, public_base_url: &str, endpoint: &str) -> DestinationConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": "Files", "preset": "customS3", "endpoint": endpoint, "region": "auto", "bucket": "b",
+            "publicBaseURL": public_base_url, "objectPathTemplate": "{uuid}.{ext}", "forcePathStyle": true,
+        }))
+        .unwrap()
+    }
+
+    fn early(file_url: Option<&str>) -> EarlyLink {
+        EarlyLink {
+            object_key: "2026/a b.png".into(),
+            link: "https://s.example.com/x".into(),
+            temporary_expires_at: None,
+            short_link: None,
+            short_link_error: None,
+            copied_text: "https://s.example.com/x".into(),
+            file_url: file_url.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn retry_goes_to_the_destination_as_it_is_now() {
+        let snapshot = destination("D", "https://old.example.com", "https://broken.example.com");
+        let fixed = destination("D", "https://old.example.com", "https://s3.example.com");
+        let other = destination("E", "https://e.example.com", "https://e.example.com");
+        let current = current_destination(&snapshot, &[other.clone(), fixed.clone()]);
+        assert_eq!(current.endpoint, "https://s3.example.com");
+        // Removed since: the job keeps its own copy.
+        assert_eq!(current_destination(&snapshot, &[other]).endpoint, "https://broken.example.com");
+    }
+
+    #[test]
+    fn keeps_a_copied_link_only_while_it_still_points_at_the_file() {
+        let copied_from = destination("D", "https://cdn.example.com", "https://s3.example.com");
+        let url = output::resolve_public_url("https://cdn.example.com", "2026/a b.png");
+        // A new endpoint or credentials leave the link as it is.
+        let fixed = destination("D", "https://cdn.example.com", "https://other-s3.example.com");
+        assert!(early_link_still_points(&early(Some(&url)), &copied_from, &fixed));
+        // A new public base URL makes another link.
+        let moved = destination("D", "https://files.example.com", "https://s3.example.com");
+        assert!(!early_link_still_points(&early(Some(&url)), &copied_from, &moved));
+        // An entry kept without the URL goes by the destination it was copied for.
+        assert!(early_link_still_points(&early(None), &copied_from, &fixed));
+        assert!(!early_link_still_points(&early(None), &copied_from, &moved));
+        // The URL copied counts, not the job's copy of the destination.
+        assert!(!early_link_still_points(&early(Some("https://cdn.example.com/elsewhere.png")), &copied_from, &fixed));
+        // Encrypted now: the file would go up encrypted under a plain link.
+        let mut encrypted = fixed.clone();
+        encrypted.encryption = Some(crate::destinations::EncryptionMode::Link);
+        assert!(!early_link_still_points(&early(Some(&url)), &copied_from, &encrypted));
+        // A temporary link is signed for one bucket on one server: it goes
+        // when the storage changed, and stays while it didn't.
+        let mut temporary = early(Some(&url));
+        temporary.temporary_expires_at = Some(1_800_000_000_000);
+        assert!(early_link_still_points(&temporary, &copied_from, &copied_from.clone()));
+        assert!(!early_link_still_points(&temporary, &copied_from, &fixed));
+        let mut other_bucket = copied_from.clone();
+        other_bucket.bucket = "c".into();
+        assert!(!early_link_still_points(&temporary, &copied_from, &other_bucket));
+        assert!(early_link_still_points(&early(Some(&url)), &copied_from, &other_bucket));
+        let mut other_region = copied_from.clone();
+        other_region.region = "eu-west-1".into();
+        assert!(!early_link_still_points(&temporary, &copied_from, &other_region));
+        let mut other_preset = copied_from.clone();
+        other_preset.preset = crate::destinations::ProviderPreset::AmazonS3;
+        assert!(!early_link_still_points(&temporary, &copied_from, &other_preset));
+    }
 
     #[test]
     fn copies_share_page_links_as_the_output_says() {
@@ -2968,6 +3137,9 @@ mod tests {
             encrypted: false,
             trashed_at: None,
             trash_key: None,
+            deletion_url: None,
+            has_deletion_url: false,
+            remote_thumbnail_url: None,
         }
     }
 

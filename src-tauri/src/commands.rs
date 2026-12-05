@@ -97,7 +97,19 @@ fn missing_credentials(config: &DestinationConfig) -> String {
         crate::destinations::StorageKind::S3 => t!("Enter an Access Key ID and Secret Access Key."),
         crate::destinations::StorageKind::Sftp => t!("Enter a user name and a password or private key."),
         crate::destinations::StorageKind::Webdav => t!("Enter a user name and password."),
+        // Never: a custom uploader may have no token.
+        crate::destinations::StorageKind::Http => t!("Enter the token."),
     }
+}
+
+/// `filled` for the destination's kind: a custom uploader has only a
+/// token (the secret), which may be empty; the windows send none to keep
+/// the saved one.
+fn filled_for(config: &DestinationConfig, credentials: Option<StorageCredentials>) -> Option<StorageCredentials> {
+    if config.kind() != crate::destinations::StorageKind::Http {
+        return filled(credentials);
+    }
+    credentials.map(|c| StorageCredentials { access_key_id: String::new(), secret_access_key: c.secret_access_key.trim().to_string(), ..Default::default() })
 }
 
 fn filled(credentials: Option<StorageCredentials>) -> Option<StorageCredentials> {
@@ -292,7 +304,14 @@ fn store_destination(
     rules: Option<FormRules>,
     is_new: bool,
 ) -> Result<DestinationConfig, String> {
-    let credentials = filled(credentials);
+    if config.kind() == crate::destinations::StorageKind::Http {
+        let mut checked = config.clone();
+        checked.sanitize();
+        if let Some(problem) = crate::custom_uploader::commands::problem_of(&checked.endpoint, checked.http_uploader.as_ref()) {
+            return Err(problem);
+        }
+    }
+    let credentials = filled_for(&config, credentials);
     // A result about another bucket (the connection fields were edited
     // after the check) says nothing about this one.
     let rules = match rules.unwrap_or_default() {
@@ -301,6 +320,8 @@ fn store_destination(
     };
     let reconnected = !is_new && !is_saved_connection(core, &config, credentials.as_ref());
     if is_new {
+        // A new custom uploader without a token has an empty one.
+        let credentials = credentials.or_else(|| (config.kind() == crate::destinations::StorageKind::Http).then(StorageCredentials::default));
         let Some(credentials) = credentials else {
             return Err(missing_credentials(&config));
         };
@@ -713,11 +734,17 @@ pub async fn test_connection(
     config: DestinationConfig,
     credentials: Option<StorageCredentials>,
 ) -> Result<ConnectionResult, String> {
-    let credentials = match filled(credentials) {
+    let credentials = match filled_for(&config, credentials) {
         Some(credentials) => credentials,
         None if !config.id.is_empty() => credentials::load(&config.id).map_err(|error| error.to_string())?,
+        None if config.kind() == crate::destinations::StorageKind::Http => StorageCredentials::default(),
         None => return Err(missing_credentials(&config)),
     };
+    // A custom uploader is checked the way saving it would be.
+    let mut config = config;
+    if config.kind() == crate::destinations::StorageKind::Http {
+        config.sanitize();
+    }
     let storage = crate::storage::backend(&config, &credentials).map_err(|error| error.to_string())?;
     storage.test_connection().await.map_err(|error| error.to_string())
 }
@@ -731,7 +758,7 @@ pub fn expiry_rules_status(core: Core, destination_id: String) -> Option<RulesCh
 
 /// The entered credentials, or the saved destination's.
 fn credentials_for(config: &DestinationConfig, credentials: Option<StorageCredentials>) -> Result<StorageCredentials, String> {
-    match filled(credentials) {
+    match filled_for(config, credentials) {
         Some(credentials) => Ok(credentials),
         None if !config.id.is_empty() => credentials::load(&config.id).map_err(|error| error.to_string()),
         None => Err(missing_credentials(config)),

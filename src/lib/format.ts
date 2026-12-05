@@ -252,6 +252,7 @@ export function expiryLabel(expiresAt: number, now: number, t: Translate) {
 export function storageLocation(destination: Pick<DestinationConfig, "preset" | "bucket" | "endpoint">): string {
   const kind = kindOfPreset(destination.preset);
   if (kind === "s3") return destination.bucket;
+  if (kind === "http") return httpHost(destination.endpoint);
   if (kind === "sftp") {
     const server = sftpServerName(destination.endpoint);
     const folder = destination.bucket.trim();
@@ -264,6 +265,14 @@ export function storageLocation(destination: Pick<DestinationConfig, "preset" | 
   } catch {
     return raw;
   }
+}
+
+/** A custom uploader's host, where its files go: the Request URL's host
+ * (template tokens left as they are). */
+function httpHost(endpoint: string): string {
+  const raw = endpoint.trim();
+  const match = raw.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i);
+  return (match ? match[1] : raw).replace(/^[^@]*@/, "").toLowerCase();
 }
 
 /** An SFTP server as typed (`host`, `host:port`, `[v6]:port`), without an
@@ -286,6 +295,7 @@ function sftpHost(endpoint: string): string {
 export function storageRootName(destination: Pick<DestinationConfig, "preset" | "bucket" | "endpoint">): string {
   const kind = kindOfPreset(destination.preset);
   if (kind === "s3") return destination.bucket;
+  if (kind === "http") return httpHost(destination.endpoint);
   if (kind === "sftp") {
     const last = destination.bucket.split("/").filter((segment) => segment && segment !== "." && segment !== "~").pop();
     return last ?? sftpHost(destination.endpoint);
@@ -324,6 +334,8 @@ export function providerName(preset: ProviderPreset, t: Translate) {
       return "WebDAV";
     case "sftp":
       return "SFTP";
+    case "customHTTP":
+      return t("Custom Uploader");
   }
 }
 

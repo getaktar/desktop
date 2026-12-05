@@ -763,6 +763,12 @@ function ImportReview({
         case "sftp":
           // The server as typed (addressHost wants a URL), and the folder.
           return [[t("Server"), [destination.endpoint.trim()]], [t("Folder"), destination.bucket.trim() ? [destination.bucket] : []]];
+        case "http":
+          // Where the files and the token go, and where links are deleted.
+          return [
+            [t("Request URL"), [addressHost(destination.endpoint)]],
+            [t("Deletion Link"), destination.httpUploader?.deletionURL ? [destination.httpUploader.deletionURL] : []],
+          ];
       }
     })(),
     [t("Public Base URL"), destination.publicBaseURL.trim() ? [addressHost(destination.publicBaseURL)] : []],

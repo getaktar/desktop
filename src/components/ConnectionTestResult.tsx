@@ -48,7 +48,8 @@ export function ConnectionTestResult({
     );
   }
   const link = result.publicLink;
-  const hint = s3 ? publicLinkHint(link, t) : folderLinkHint(link, t);
+  // A custom uploader's link comes from its server, not a Public Base URL.
+  const hint = s3 ? publicLinkHint(link, t) : kind === "http" ? null : folderLinkHint(link, t);
   return (
     <div className="test-result">
       {result.hostKeyFingerprint && (
@@ -65,6 +66,11 @@ export function ConnectionTestResult({
           ✕ {s3 ? t("Upload: failed. This key can read the bucket but can’t write to it.") : t("Upload: failed. This account can read the folder but can’t write to it.")}
         </Text>
       )}
+      {result.uploadedLink && (
+        <Text size={200} className="mono selectable break">
+          {result.uploadedLink}
+        </Text>
+      )}
       {link?.kind === "reachable" && (
         <Text size={200} className="text-success">
           ✓ {t("Public link: works")}
@@ -78,6 +84,11 @@ export function ConnectionTestResult({
       {link?.kind === "noResponse" && (
         <Text size={200} className="text-error">
           ✕ {t("Public link: no response")}
+        </Text>
+      )}
+      {kind === "http" && result.testFileStays && (
+        <Text size={200} className="secondary">
+          {t("The server gave no deletion link, so the test file (aktar-test.png) stays there.")}
         </Text>
       )}
       {hint && (

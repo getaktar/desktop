@@ -34,10 +34,12 @@ export type ProviderPreset =
   | "digitalOceanSpaces"
   | "customS3"
   | "webdav"
-  | "sftp";
+  | "sftp"
+  | "customHTTP";
 
-/** The kind of storage a destination is, told by its preset. */
-export type StorageKind = "s3" | "webdav" | "sftp";
+/** The kind of storage a destination is, told by its preset. "http" is a
+ * custom uploader (the Mac repo's docs/custom-uploaders.md). */
+export type StorageKind = "s3" | "webdav" | "sftp" | "http";
 
 /** A preset with its kind and what it can do (`storage_presets`), so the
  * destination form shows the fields and controls of the one being picked. */
@@ -49,7 +51,31 @@ export interface PresetInfo {
 
 /** The kind a preset is, for a destination that didn't come with its own
  * (`list_destinations` fills it in). */
-export const kindOfPreset = (preset: ProviderPreset): StorageKind => (preset === "webdav" ? "webdav" : preset === "sftp" ? "sftp" : "s3");
+export const kindOfPreset = (preset: ProviderPreset): StorageKind =>
+  preset === "webdav" ? "webdav" : preset === "sftp" ? "sftp" : preset === "customHTTP" ? "http" : "s3";
+
+/** Whether files of a destination have keys Aktar picks: false for a
+ * custom uploader, whose server names them, so nothing can be deleted,
+ * replaced, moved or listed by key. */
+export function hasKeys(destination: Pick<DestinationConfig, "preset" | "capabilities"> | null | undefined): boolean {
+  if (!destination) return true;
+  return destination.capabilities ? destination.capabilities.keys : kindOfPreset(destination.preset) !== "http";
+}
+
+/** The destination an upload went to, when it's still there. */
+export function destinationOf<T extends Pick<DestinationConfig, "id">>(record: Pick<UploadRecord, "destinationId">, destinations: T[]): T | undefined {
+  return destinations.find((destination) => destination.id === record.destinationId);
+}
+
+/** Whether an upload can be deleted from its storage: always where files
+ * have keys, and a custom uploader's only with the deletion link its
+ * server gave. */
+export function canDeleteRemotely(
+  destination: Pick<DestinationConfig, "preset" | "capabilities"> | null | undefined,
+  record: Pick<UploadRecord, "hasDeletionUrl">,
+): boolean {
+  return hasKeys(destination) || record.hasDeletionUrl === true;
+}
 
 /** Whether a destination can do what only some kinds of storage can
  * (temporary links, Delete after, Request Files). Asks its capabilities;
@@ -66,6 +92,8 @@ export function canDo(
 /** What a destination's storage can do (`Capabilities` in destinations.rs):
  * a control its kind can't use is hidden rather than shown and failing. */
 export interface StorageCapabilities {
+  /** Files are addressed by keys Aktar picks; false for a custom uploader. */
+  keys: boolean;
   upload: boolean;
   delete: boolean;
   exists: boolean;
@@ -157,7 +185,48 @@ export interface DestinationConfig {
   trash?: boolean | null;
   /** SFTP: its `SHA256:...` fingerprint (from `list_destinations` only). */
   sshHostKeyFingerprint?: string;
+  /** Custom uploader: how the file is sent and the link read back. */
+  httpUploader?: HttpUploader | null;
 }
+
+/** A name and value of a custom uploader's request, in order. */
+export interface HttpField {
+  name: string;
+  value: string;
+}
+
+export type HttpBody = "multipart" | "binary";
+
+/** A custom uploader (src-tauri/src/custom_uploader, the Mac's
+ * `HTTPUploader`): `endpoint` is the Request URL, the token the secret. */
+export interface HttpUploader {
+  method: string;
+  query: HttpField[];
+  headers: HttpField[];
+  body: HttpBody;
+  fileField: string;
+  formFields: HttpField[];
+  /** The link template; empty uses the whole answer. */
+  url: string;
+  thumbnailURL?: string | null;
+  deletionURL?: string | null;
+  deleteMethod: string;
+  errorMessage?: string | null;
+  source?: "manual" | "sharex" | "ishare" | "picgo" | "upic" | null;
+  insecureHTTP: boolean;
+}
+
+export const newHttpUploader = (): HttpUploader => ({
+  method: "POST",
+  query: [],
+  headers: [],
+  body: "multipart",
+  fileField: "file",
+  formFields: [],
+  url: "",
+  deleteMethod: "GET",
+  insecureHTTP: false,
+});
 
 export type EncryptionMode = "link" | "password";
 
@@ -372,6 +441,10 @@ export interface ConnectionResult {
   /** SFTP: the stored key's fingerprint, when the server showed another
    * one. Nothing else was tried then. */
   previousHostKeyFingerprint?: string;
+  /** Custom uploader: the link the server gave the test file. */
+  uploadedLink?: string;
+  /** Custom uploader: there was no deletion link, so the test file stays. */
+  testFileStays?: boolean;
 }
 
 export type PublicLinkCheck = { kind: "reachable" } | { kind: "status"; code: number } | { kind: "noResponse" };
@@ -445,6 +518,10 @@ export interface UploadRecord {
   shareUrl?: string | null;
   /** Encrypted: its link is never formatted. */
   encrypted?: boolean;
+  /** Custom uploader: its server gave a deletion link (kept in Aktar). */
+  hasDeletionUrl?: boolean;
+  /** Custom uploader: the server's own thumbnail of the file. */
+  remoteThumbnailURL?: string | null;
 }
 
 // MARK: - Watched folders (src-tauri/src/watched/model.rs)
@@ -1056,6 +1133,9 @@ export const api = {
     invoke<DestinationConfig>("cloudflare_save_destination", { token, tokenId, accountId, bucket, publicBaseUrl, name, ownDomain }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
+  /** Why a custom uploader can't be saved (the Request URL, then the
+   * templates), or null. */
+  customUploaderProblem: (endpoint: string, uploader: HttpUploader) => invoke<string | null>("custom_uploader_problem", { endpoint, uploader }),
   testConnection: (config: DestinationConfig, credentials: StorageCredentials | null) =>
     invoke<ConnectionResult>("test_connection", { config, credentials }),
   expiryRulesStatus: (destinationId: string) => invoke<ExpiryRulesCheck | null>("expiry_rules_status", { destinationId }),

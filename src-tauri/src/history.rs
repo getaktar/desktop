@@ -75,6 +75,15 @@ pub struct UploadRecord {
     /// until a restore clears both.
     pub trashed_at: Option<i64>,
     pub trash_key: Option<String>,
+    /// A custom uploader's deletion link (the Mac repo's
+    /// docs/custom-uploaders.md, "Deleting"): a secret, never logged or
+    /// sent to the windows, which get `has_deletion_url`.
+    #[serde(skip_serializing)]
+    pub deletion_url: Option<String>,
+    pub has_deletion_url: bool,
+    /// A custom uploader's own thumbnail of the file.
+    #[serde(rename = "remoteThumbnailURL")]
+    pub remote_thumbnail_url: Option<String>,
 }
 
 impl UploadRecord {
@@ -128,7 +137,7 @@ pub struct History {
 
 macro_rules! columns {
     () => {
-        "id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at, expires_at, content_hash, source, source_name, replaced_at, share_page_key, encryption_key, encryption_salt, request_note, share_page_closed, trashed_at, trash_key"
+        "id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at, expires_at, content_hash, source, source_name, replaced_at, share_page_key, encryption_key, encryption_salt, request_note, share_page_closed, trashed_at, trash_key, deletion_url, thumbnail_url"
     };
 }
 const COLUMNS: &str = columns!();
@@ -179,7 +188,8 @@ impl History {
     fn record_from_row(&self, row: &Row) -> rusqlite::Result<UploadRecord> {
         let id: String = row.get(0)?;
         let thumbnail_path = self.thumbnails.path(&id).map(|path| path.to_string_lossy().into_owned());
-        let short = crate::short_links::store::split_active(row.get(21)?);
+        let short = crate::short_links::store::split_active(row.get(23)?);
+        let deletion_url: Option<String> = row.get(21)?;
         let share_page_key: Option<String> = row.get(14)?;
         let encryption_key: Option<String> = row.get(15)?;
         let encryption_salt: Option<String> = row.get(16)?;
@@ -215,6 +225,9 @@ impl History {
             encryption_salt,
             trashed_at: row.get(19)?,
             trash_key: row.get(20)?,
+            has_deletion_url: deletion_url.is_some(),
+            deletion_url,
+            remote_thumbnail_url: row.get(22)?,
         })
     }
 
@@ -254,10 +267,13 @@ impl History {
             encryption_salt: record.encryption.and_then(|(_, salt)| salt.map(str::to_string)),
             trashed_at: None,
             trash_key: None,
+            deletion_url: None,
+            has_deletion_url: false,
+            remote_thumbnail_url: None,
         };
         let connection = self.connection.lock().unwrap();
         let result = connection.execute(
-            &format!("INSERT INTO uploads ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"),
+            &format!("INSERT INTO uploads ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"),
             params![
                 stored.id,
                 stored.local_filename,
@@ -279,7 +295,9 @@ impl History {
                 stored.request_note,
                 stored.share_page_closed.then_some(true),
                 stored.trashed_at,
-                stored.trash_key
+                stored.trash_key,
+                stored.deletion_url,
+                stored.remote_thumbnail_url
             ],
         );
         if let Err(error) = result {
@@ -372,6 +390,22 @@ impl History {
             .query_map([destination_id], |row| self.record_from_row(row))
             .map(|rows| rows.filter_map(Result::ok).collect())
             .unwrap_or_default()
+    }
+
+    /// A custom uploader's links from the server's answer
+    /// (`UploadRecord::deletion_url`, `remote_thumbnail_url`).
+    pub fn set_http_links(&self, record: &mut UploadRecord, deletion_url: Option<&str>, thumbnail_url: Option<&str>) {
+        if deletion_url.is_none() && thumbnail_url.is_none() {
+            return;
+        }
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET deletion_url = ?2, thumbnail_url = ?3 WHERE id = ?1", params![record.id, deletion_url, thumbnail_url]) {
+            log::error!("Could not save upload history: {error}");
+            return;
+        }
+        record.deletion_url = deletion_url.map(str::to_string);
+        record.has_deletion_url = deletion_url.is_some();
+        record.remote_thumbnail_url = thumbnail_url.map(str::to_string);
     }
 
     /// The upload moved to the trash at `trash_key`.
@@ -622,6 +656,9 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "uploads", "trashed_at")? {
         connection.execute_batch("ALTER TABLE uploads ADD COLUMN trashed_at INTEGER; ALTER TABLE uploads ADD COLUMN trash_key TEXT;")?;
     }
+    if !has_column(connection, "uploads", "deletion_url")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN deletion_url TEXT; ALTER TABLE uploads ADD COLUMN thumbnail_url TEXT;")?;
+    }
     crate::short_links::store::prepare(connection)
 }
 
@@ -675,6 +712,7 @@ mod tests {
             request_cors_origin: None,
             ssh_host_key: None,
             trash: None,
+            http_uploader: None,
         }
     }
 

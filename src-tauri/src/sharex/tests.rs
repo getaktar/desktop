@@ -361,7 +361,17 @@ fn reads_history_db_with_its_wal() {
         .unwrap();
     // Still open (as when ShareX runs): the rows may be only in the -wal.
     let entries = read_history(&path).unwrap();
-    assert_eq!(entries, vec![HistoryEntry { file_name: "a.png".into(), date_time: Some(1_794_214_800_000), url: "https://cdn.example.com/a.png".into() }]);
+    assert_eq!(
+        entries,
+        vec![HistoryEntry {
+            file_name: "a.png".into(),
+            date_time: Some(1_794_214_800_000),
+            url: "https://cdn.example.com/a.png".into(),
+            host: String::new(),
+            thumbnail_url: None,
+            deletion_url: None,
+        }]
+    );
     drop(connection);
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -518,4 +528,41 @@ fn imports_owncloud_as_webdav() {
     // Not set up: nothing.
     let empty = serde_json::json!({ "OwnCloudHost": "", "OwnCloudUsername": "", "OwnCloudPath": "/" });
     assert!(parse_uploaders_config(&empty.to_string(), &no_dpapi).unwrap().destinations.is_empty());
+}
+
+/// The Mac's `testCustomUploaderEntries`: by the uploader's name in Host,
+/// or by the request URL's host; the key is the link's path.
+#[test]
+fn matches_custom_uploader_history() {
+    let entry = |url: &str, host: &str, deletion: Option<&str>| HistoryEntry {
+        file_name: String::new(),
+        date_time: None,
+        url: url.into(),
+        host: host.into(),
+        thumbnail_url: None,
+        deletion_url: deletion.map(str::to_string),
+    };
+    let entries = [
+        entry("https://files.catbox.moe/abc123.png", "Custom image uploader: catbox", None),
+        entry("https://catbox.moe/x.png", "Other", Some("https://catbox.moe/d")),
+        entry("https://elsewhere.com/c.png", "Custom image uploader: zipline", None),
+    ];
+    let matcher = HistoryMatcher::uploader("ShareX: catbox", "https://catbox.moe/user/api.php");
+    let keys: Vec<Option<String>> = entries.iter().map(|entry| matcher.key(entry)).collect();
+    assert_eq!(keys, [Some("abc123.png".to_string()), Some("x.png".to_string()), None]);
+    assert_eq!(entries[1].deletion_url.as_deref(), Some("https://catbox.moe/d"));
+    // Case doesn't matter; the path is decoded and trimmed of slashes.
+    let decoded = entry("https://other.example/a%20b/c.png/", "custom FILE uploader: CATBOX", None);
+    assert_eq!(matcher.key(&decoded).as_deref(), Some("a b/c.png"));
+    // A name that only ends the same way isn't a match.
+    assert_eq!(matcher.key(&entry("https://other.example/y.png", "Custom image uploader: notcatbox", None)), None);
+}
+
+#[test]
+fn reads_custom_uploader_links_from_history_json() {
+    let json = r#"[{"FileName":"a.png","Host":"Custom image uploader: catbox","URL":"https://files.catbox.moe/a.png","DeletionURL":"https://catbox.moe/d/1","ThumbnailURL":" "}]"#;
+    let entries = parse_history_json(json);
+    assert_eq!(entries[0].host, "Custom image uploader: catbox");
+    assert_eq!(entries[0].deletion_url.as_deref(), Some("https://catbox.moe/d/1"));
+    assert_eq!(entries[0].thumbnail_url, None);
 }
