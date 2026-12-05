@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-05
+
+### Added
+
+- Custom Uploader, a new kind of destination for upload servers such as
+  Zipline, XBackBone, chibisafe, Chevereto, Pomf, Uguu, catbox or a script
+  of your own: Aktar sends the file in the HTTP request you describe
+  (method, URL, query, headers, multipart form fields or the raw file) and
+  takes the link, a thumbnail link and a deletion link from the answer,
+  with ShareX's functions ({json:...}, {xml:...}, {regex:...}, {header:...}
+  and the rest). Deleting and Undo go through the deletion link. Test
+  Connection uploads a tiny PNG, checks the link and deletes it again.
+  Redirects are never followed, and plain http is only allowed for this
+  computer unless you allow it (docs/custom-uploaders.md).
+- Import Uploader File: ShareX `.sxcu` and ishare `.iscu` files become a
+  Custom Uploader (ishare's S3, WebDAV and SFTP uploaders become those
+  destinations). A review shows where your files and token would go before
+  anything is saved. Custom uploaders are shared with another device by QR
+  code too (transfer format 3; older versions say they need a newer Aktar).
+- Import from ShareX brings in ShareX's custom file uploaders and takes
+  ShareX's history for the destinations it added.
+- Import from PicGo / PicList (`data.json`, found where they keep it or
+  picked) and uPic (`uPic_hosts.json`): their S3, WebDAV, SFTP and custom
+  HTTP uploaders become destinations.
+- Local API: destinations say `kind: "http"` and `hasShortener`; deleting
+  an upload without a deletion link answers 409.
+
+### Fixed
+
+- WebDAV Test Connection says the account can't write only when the server
+  refuses the write (403 or 405); a redirect, a wrong password, a full disk
+  or a server error is shown as it is.
+- Retry, and the automatic retry when the connection comes back, use the
+  destination as it is now. A link copied before the upload is kept when it
+  still points at the file; otherwise the new link is copied and a
+  notification says so.
+
 ## [0.20.0] - 2026-12-04
 
 ### Added
