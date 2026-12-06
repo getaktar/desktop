@@ -91,25 +91,96 @@ pub fn storage_presets() -> Vec<crate::destinations::PresetInfo> {
     crate::destinations::preset_infos()
 }
 
+/// Why a folder can't be a Folder destination, or None: it has to be an
+/// absolute path, and neither inside a watched folder nor holding one
+/// (Aktar would upload its own uploads again).
+#[tauri::command]
+pub fn local_folder_problem(core: Core, path: String, destination_id: Option<String>) -> Option<String> {
+    let _ = destination_id;
+    let folder = match crate::storage::local::folder_path(&path) {
+        Ok(folder) => folder,
+        Err(error) => return Some(error.to_string()),
+    };
+    let watched: Vec<std::path::PathBuf> = core.watched.engine.store.get().folders.into_iter().map(|folder| folder.path).collect();
+    crate::storage::local::overlaps_watched_folder(&folder, &watched).then(|| t!("Aktar would upload its own uploads again."))
+}
+
+/// "Choose Folder…" for a Folder destination: its path, or None when the
+/// dialog was cancelled.
+#[tauri::command]
+pub async fn choose_local_folder(app: tauri::AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |folder| {
+        let _ = sender.send(folder);
+    });
+    let folder = receiver.await.ok().flatten()?;
+    folder.into_path().ok().map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Whether "Sign in with pCloud" can work in this build (Aktar's pCloud
+/// app id is set).
+#[tauri::command]
+pub fn pcloud_configured() -> bool {
+    crate::storage::pcloud::is_configured()
+}
+
+/// "Sign in with pCloud": opens pCloud's page in the browser. Its answer
+/// comes back as aktar://pcloud (see `deeplink`), which hands the token to
+/// the windows as the "pcloud-signed-in" event.
+#[tauri::command]
+pub fn pcloud_sign_in(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let state = crate::deeplink::start_pcloud_sign_in();
+    let url = crate::storage::pcloud::authorize_url(&state).ok_or_else(|| t!("Not configured in this build"))?;
+    app.opener().open_url(url, None::<&str>).map_err(|error| error.to_string())
+}
+
+/// The link of a file in the bucket view, for kinds whose links aren't
+/// made from the key (a Nextcloud share, a pCloud link, a local file).
+#[tauri::command]
+pub async fn bucket_link(core: Core<'_>, destination_id: String, key: String) -> Result<String, String> {
+    crate::bucket::check_existing_key(&key)?;
+    let destination = core.destinations.find(Some(&destination_id)).filter(|destination| destination.id == destination_id).ok_or_else(|| t!("No destination to upload to. Add one in Settings."))?;
+    let credentials = credentials::load(&destination.id).map_err(|error| error.to_string())?;
+    let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
+    storage.link(&key).await.map(|link| link.url).map_err(|error| error.to_string())
+}
+
 /// What to fill in when a new destination has no credentials yet.
 fn missing_credentials(config: &DestinationConfig) -> String {
+    use crate::destinations::StorageKind;
     match config.kind() {
-        crate::destinations::StorageKind::S3 => t!("Enter an Access Key ID and Secret Access Key."),
-        crate::destinations::StorageKind::Sftp => t!("Enter a user name and a password or private key."),
-        crate::destinations::StorageKind::Webdav => t!("Enter a user name and password."),
-        // Never: a custom uploader may have no token.
-        crate::destinations::StorageKind::Http => t!("Enter the token."),
+        StorageKind::S3 => t!("Enter an Access Key ID and Secret Access Key."),
+        StorageKind::Sftp | StorageKind::Scp => t!("Enter a user name and a password or private key."),
+        StorageKind::Webdav | StorageKind::Ftp => t!("Enter a user name and password."),
+        StorageKind::Pcloud => t!("Sign in with pCloud."),
+        StorageKind::Immich => t!("Enter the API key."),
+        // Never: a custom uploader may have no token, a folder has nothing.
+        StorageKind::Http | StorageKind::Github | StorageKind::Local => t!("Enter the token."),
     }
 }
 
-/// `filled` for the destination's kind: a custom uploader has only a
-/// token (the secret), which may be empty; the windows send none to keep
-/// the saved one.
+/// `filled` for the destination's kind: a custom uploader, GitHub, Immich
+/// and pCloud have only a token (the secret), and a folder nothing; a
+/// required token that's empty is none. The windows send none to keep the
+/// saved one.
 fn filled_for(config: &DestinationConfig, credentials: Option<StorageCredentials>) -> Option<StorageCredentials> {
-    if config.kind() != crate::destinations::StorageKind::Http {
-        return filled(credentials);
+    use crate::destinations::CredentialStyle;
+    match config.kind().credentials() {
+        CredentialStyle::UserAndSecret => filled(credentials),
+        CredentialStyle::Token { required } => credentials
+            .map(|c| StorageCredentials { access_key_id: String::new(), secret_access_key: c.secret_access_key.trim().to_string(), ..Default::default() })
+            .filter(|c| !required || !c.secret_access_key.is_empty()),
+        CredentialStyle::None => Some(StorageCredentials::default()),
     }
-    credentials.map(|c| StorageCredentials { access_key_id: String::new(), secret_access_key: c.secret_access_key.trim().to_string(), ..Default::default() })
+}
+
+/// The empty credentials a kind that may have none starts with: a custom
+/// uploader without a token, a folder.
+fn default_credentials(config: &DestinationConfig) -> Option<StorageCredentials> {
+    use crate::destinations::CredentialStyle;
+    matches!(config.kind().credentials(), CredentialStyle::Token { required: false } | CredentialStyle::None).then(StorageCredentials::default)
 }
 
 fn filled(credentials: Option<StorageCredentials>) -> Option<StorageCredentials> {
@@ -311,6 +382,11 @@ fn store_destination(
             return Err(problem);
         }
     }
+    if config.kind() == crate::destinations::StorageKind::Local {
+        if let Some(problem) = local_folder_problem(core.clone(), config.endpoint.clone(), Some(config.id.clone())) {
+            return Err(problem);
+        }
+    }
     let credentials = filled_for(&config, credentials);
     // A result about another bucket (the connection fields were edited
     // after the check) says nothing about this one.
@@ -321,7 +397,7 @@ fn store_destination(
     let reconnected = !is_new && !is_saved_connection(core, &config, credentials.as_ref());
     if is_new {
         // A new custom uploader without a token has an empty one.
-        let credentials = credentials.or_else(|| (config.kind() == crate::destinations::StorageKind::Http).then(StorageCredentials::default));
+        let credentials = credentials.or_else(|| default_credentials(&config));
         let Some(credentials) = credentials else {
             return Err(missing_credentials(&config));
         };
@@ -509,16 +585,18 @@ pub struct TransferShare {
 /// with its keys from Credential Manager. Nothing is kept: closing the
 /// window forgets the code.
 #[tauri::command]
-pub async fn create_transfer(core: Core<'_>, destination_id: String) -> Result<TransferShare, String> {
+pub async fn create_transfer(core: Core<'_>, destination_id: String, include_sync: Option<bool>) -> Result<TransferShare, String> {
     let destination = core
         .destinations
         .find(Some(&destination_id))
         .filter(|destination| destination.id == destination_id)
         .ok_or_else(|| t!("No destination to upload to. Add one in Settings."))?;
     let custom_template = Some(core.settings.get().custom_template);
+    // Include History Sync: the derived key, never the passphrase.
+    let sync = include_sync.unwrap_or(false).then(|| crate::sync::grant_for(&core, &destination.id)).flatten();
     tauri::async_runtime::spawn_blocking(move || {
         let credentials = credentials::load(&destination.id).map_err(|error| error.to_string())?;
-        let payload = transfer::TransferPayload { destination, credentials, custom_template };
+        let payload = transfer::TransferPayload { destination, credentials, custom_template, sync };
         let code = transfer::generate_code();
         let link = transfer::seal(&payload, &code)?;
         Ok(TransferShare { link, code: transfer::display_code(&code) })
@@ -717,6 +795,13 @@ pub fn remove_destination(core: Core, id: String) {
     thumbnails::remote::forget_destination(&core, &id);
     expiry::record(&core, &id, None);
     crate::trash::record_rule(&core, &id, false);
+    // Its galleries are forgotten (docs/library.md, 3.4), and so are its
+    // Statistics price and count.
+    core.history.library().forget_galleries_of(&id, crate::util::now_millis());
+    core.settings.update(|settings| {
+        settings.stats_price_overrides.remove(&id);
+        settings.stats_bucket_counts.remove(&id);
+    });
     if let Some(folder) = crate::watermark::data_dir(&core.app) {
         let _ = crate::watermark::store_logo(&folder, &id, None);
     }
@@ -737,8 +822,10 @@ pub async fn test_connection(
     let credentials = match filled_for(&config, credentials) {
         Some(credentials) => credentials,
         None if !config.id.is_empty() => credentials::load(&config.id).map_err(|error| error.to_string())?,
-        None if config.kind() == crate::destinations::StorageKind::Http => StorageCredentials::default(),
-        None => return Err(missing_credentials(&config)),
+        None => match default_credentials(&config) {
+            Some(credentials) => credentials,
+            None => return Err(missing_credentials(&config)),
+        },
     };
     // A custom uploader is checked the way saving it would be.
     let mut config = config;
@@ -1328,11 +1415,15 @@ pub async fn list_objects(
     // The trash has a view of its own (`trash`).
     listing.folders.retain(|folder| !crate::trash::is_trash_key(folder));
     listing.objects.retain(|object| !crate::trash::is_trash_key(&object.key));
+    // History sync's files, and `.aktar/` on the way to them.
+    listing.folders.retain(|folder| !crate::sync::format::is_hidden_folder(folder));
+    listing.objects.retain(|object| !crate::sync::format::is_sync_key(&object.key));
     Ok(listing)
 }
 
 #[tauri::command]
 pub async fn bucket_delete(core: Core<'_>, destination_id: String, key: String) -> Result<(), String> {
+    bucket::check_not_sync(&key)?;
     let (destination, storage) = storage_for(&core, &destination_id)?;
     if destination.uses_trash() {
         // To the trash, its history entries with it (`trash`).

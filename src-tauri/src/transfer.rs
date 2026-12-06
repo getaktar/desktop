@@ -48,8 +48,11 @@ const OTHER_KINDS_FORMAT_VERSION: u8 = 2;
 /// What custom uploaders are sent with (the Mac repo's
 /// docs/custom-uploaders.md, "QR transfer"): they carry `httpUploader` and
 /// have no public base URL, so apps that know only 1 and 2 turn them down.
-/// The newest read here.
-const NEWEST_FORMAT_VERSION: u8 = 3;
+const CUSTOM_UPLOADER_FORMAT_VERSION: u8 = 3;
+/// What FTP, FTPS, SCP, Nextcloud, GitHub, Immich and pCloud destinations
+/// are sent with (the Mac repo's docs/more-destinations.md, "QR
+/// transfer"). The newest read here. A folder destination is never sent.
+const NEWEST_FORMAT_VERSION: u8 = 4;
 /// Crockford base32, which leaves out I, L, O and U.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH: usize = 12;
@@ -95,6 +98,12 @@ pub struct TransferPayload {
     pub destination: DestinationConfig,
     pub credentials: StorageCredentials,
     pub custom_template: Option<String>,
+    /// History sync's group, epoch and data key, when the destination is
+    /// the sync destination and the sender chose Include History Sync
+    /// (the Mac repo's docs/history-sync.md, "With a QR transfer"). Never
+    /// the passphrase. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<crate::sync::SyncGrant>,
 }
 
 // MARK: - Transfer code
@@ -136,6 +145,10 @@ pub fn normalize_code(input: &str) -> Option<String> {
 /// The link for `payload`, encrypted with `code` (from `generate_code`). A
 /// fresh salt and nonce every time.
 pub fn seal(payload: &TransferPayload, code: &str) -> Result<String, String> {
+    // Its path means nothing on another computer.
+    if payload.destination.kind() == StorageKind::Local {
+        return Err(crate::t!("A folder destination stays on this computer."));
+    }
     let mut salt = [0u8; SALT_LENGTH];
     let mut nonce = [0u8; NONCE_LENGTH];
     UnwrapErr(SysRng).fill_bytes(&mut salt);
@@ -144,12 +157,20 @@ pub fn seal(payload: &TransferPayload, code: &str) -> Result<String, String> {
 }
 
 /// 1 for S3, which older versions import, 2 for WebDAV and SFTP, 3 for a
-/// custom uploader.
+/// custom uploader (Imgur too), 4 for the kinds after them.
 fn format_version(destination: &DestinationConfig) -> u8 {
-    match destination.kind() {
-        StorageKind::S3 => FORMAT_VERSION,
-        StorageKind::Webdav | StorageKind::Sftp => OTHER_KINDS_FORMAT_VERSION,
-        StorageKind::Http => NEWEST_FORMAT_VERSION,
+    match destination.preset {
+        ProviderPreset::Webdav | ProviderPreset::Sftp => OTHER_KINDS_FORMAT_VERSION,
+        ProviderPreset::CustomHttp => CUSTOM_UPLOADER_FORMAT_VERSION,
+        ProviderPreset::Ftp
+        | ProviderPreset::Ftps
+        | ProviderPreset::Scp
+        | ProviderPreset::Nextcloud
+        | ProviderPreset::Github
+        | ProviderPreset::Immich
+        | ProviderPreset::Pcloud
+        | ProviderPreset::LocalFolder => NEWEST_FORMAT_VERSION,
+        _ => FORMAT_VERSION,
     }
 }
 
@@ -259,7 +280,7 @@ fn encode_payload(payload: &TransferPayload, now: i64) -> Vec<u8> {
         credentials["cloudflareToken"] = token.into();
     }
     if let Some(passphrase) = payload.credentials.key_passphrase.as_deref().filter(|passphrase| !passphrase.is_empty()) {
-        if payload.destination.kind() == StorageKind::Sftp {
+        if matches!(payload.destination.kind(), StorageKind::Sftp | StorageKind::Scp) {
             credentials["keyPassphrase"] = passphrase.into();
         }
     }
@@ -278,6 +299,9 @@ fn encode_payload(payload: &TransferPayload, now: i64) -> Vec<u8> {
         if let Some(template) = &payload.custom_template {
             root["customTemplate"] = template.as_str().into();
         }
+    }
+    if let Some(sync) = &payload.sync {
+        root["sync"] = json!({ "id": sync.id, "epoch": sync.epoch, "key": sync.key });
     }
     serde_json::to_vec(&root).unwrap_or_default()
 }
@@ -313,8 +337,14 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
 
     let id = uuid::Uuid::parse_str(&required(object, "id")?).map_err(|_| TransferError::NotTransfer)?;
     let preset: ProviderPreset = serde_json::from_value(Value::String(required(object, "preset")?)).map_err(|_| TransferError::NotTransfer)?;
-    let s3 = preset.kind() == StorageKind::S3;
-    let http = preset.kind() == StorageKind::Http;
+    let kind = preset.kind();
+    // A folder never travels: its path means nothing here.
+    if kind == StorageKind::Local {
+        return Err(TransferError::NotTransfer);
+    }
+    let s3 = kind == StorageKind::S3;
+    let http = kind == StorageKind::Http;
+    let token_only = matches!(kind.credentials(), crate::destinations::CredentialStyle::Token { .. });
     let endpoint = required(object, "endpoint")?;
     // A custom uploader can't work without a definition this app can run.
     let http_uploader = if http {
@@ -327,6 +357,14 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
     } else {
         None
     };
+    // Nextcloud's endpoint is built from its settings, which it needs.
+    let nextcloud: Option<crate::destinations::NextcloudSettings> = object.get("nextcloud").and_then(|raw| serde_json::from_value(raw.clone()).ok());
+    if preset == ProviderPreset::Nextcloud && nextcloud.as_ref().is_none_or(|settings| settings.server.trim().is_empty()) {
+        return Err(TransferError::NotTransfer);
+    }
+    // Links made from the key need the base they're made from.
+    let needs_base = matches!(kind, StorageKind::S3 | StorageKind::Sftp | StorageKind::Ftp | StorageKind::Scp | StorageKind::Github)
+        || preset == ProviderPreset::Webdav;
     let mut destination = DestinationConfig {
         id: id.hyphenated().to_string().to_uppercase(),
         name: required(object, "name")?,
@@ -335,13 +373,20 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         endpoint,
         region: trimmed(object.get("region")).unwrap_or_else(|| default_region(preset).into()),
         // SFTP's folder may be empty: the login folder.
-        bucket: match preset.kind() {
-            StorageKind::S3 => required(object, "bucket")?,
-            StorageKind::Sftp => trimmed(object.get("bucket")).unwrap_or_default(),
-            StorageKind::Webdav | StorageKind::Http => String::new(),
+        bucket: match kind {
+            StorageKind::S3 | StorageKind::Github => required(object, "bucket")?,
+            StorageKind::Sftp | StorageKind::Scp | StorageKind::Ftp | StorageKind::Pcloud => trimmed(object.get("bucket")).unwrap_or_default(),
+            StorageKind::Webdav | StorageKind::Http | StorageKind::Immich | StorageKind::Local => String::new(),
         },
-        // A custom uploader has no public base URL.
-        public_base_url: if http { String::new() } else { required(object, "publicBaseURL")? },
+        // A custom uploader has no public base URL; Nextcloud's share
+        // links, Immich and pCloud may do without one.
+        public_base_url: if http {
+            String::new()
+        } else if needs_base {
+            required(object, "publicBaseURL")?
+        } else {
+            trimmed(object.get("publicBaseURL")).unwrap_or_default()
+        },
         object_path_template: trimmed(object.get("objectPathTemplate")).unwrap_or_else(|| DEFAULT_OBJECT_PATH.into()),
         force_path_style: s3 && object.get("forcePathStyle").and_then(Value::as_bool).unwrap_or(preset == ProviderPreset::MinIO),
         is_default: false,
@@ -375,29 +420,48 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         // On unless it's false (docs/trash.md).
         trash: (object.get("trash") == Some(&Value::Bool(false))).then_some(false),
         http_uploader,
+        ftps_mode: known(object.get("ftpsMode")),
+        tls_cert_fingerprint: trimmed(object.get("tlsCertFingerprint")),
+        scp_commands: object.get("scpCommands").and_then(Value::as_bool),
+        nextcloud,
+        github_branch: trimmed(object.get("githubBranch")),
+        immich_links: known(object.get("immichLinks")),
+        upload_provider: trimmed(object.get("uploadProvider")),
     };
     // Values this app doesn't offer (a "Delete after" or link duration)
     // are dropped, the same as in destinations.json.
     destination.sanitize();
 
     let credentials = StorageCredentials {
-        // A custom uploader has only its token, which may be empty.
-        access_key_id: if http { String::new() } else { required(keys, "accessKeyId")? },
+        // A custom uploader has only its token, which may be empty; GitHub,
+        // Immich and pCloud only theirs.
+        access_key_id: if token_only { String::new() } else { required(keys, "accessKeyId")? },
         secret_access_key: if http { string(keys.get("secretAccessKey")).unwrap_or_default() } else { required(keys, "secretAccessKey")? },
         session_token: string(keys.get("sessionToken")),
         cloudflare_token: trimmed(keys.get("cloudflareToken")),
         // Only along with the settings it's for.
         short_link_token: destination.short_links.as_ref().and_then(|_| trimmed(keys.get("shortLinkToken"))),
         // SFTP: an encrypted private key's passphrase, as it was typed.
-        key_passphrase: string(keys.get("keyPassphrase")).filter(|_| destination.kind() == StorageKind::Sftp),
+        key_passphrase: string(keys.get("keyPassphrase")).filter(|_| matches!(destination.kind(), StorageKind::Sftp | StorageKind::Scp)),
     };
-    Ok(TransferPayload { destination, credentials, custom_template: string(root.get("customTemplate")) })
+    Ok(TransferPayload { destination, credentials, custom_template: string(root.get("customTemplate")), sync: sync_grant(root.get("sync")) })
 }
 
 /// A destination's "After Upload" hooks: its webhooks. Scripts stay behind:
 /// a program to run is only ever one picked on this PC (the Mac's are names
 /// in its own scripts folder anyway), never one a link names. Anything
 /// unreadable is left out.
+/// The optional `sync` object: a group id, an epoch and a 32-byte key, or
+/// nothing (lenient: anything else is left out).
+fn sync_grant(value: Option<&Value>) -> Option<crate::sync::SyncGrant> {
+    let object = value?.as_object()?;
+    let id = trimmed(object.get("id")).filter(|id| !id.contains('/'))?;
+    let epoch = u32::try_from(object.get("epoch")?.as_u64()?).ok().filter(|epoch| *epoch >= 1)?;
+    let key = trimmed(object.get("key"))?;
+    crate::sync::crypto::key_from_base64url(&key)?;
+    Some(crate::sync::SyncGrant { id, epoch, key })
+}
+
 fn hooks(value: Option<&Value>) -> Option<Vec<Hook>> {
     let hooks: Vec<Hook> = value?
         .as_array()?
@@ -422,8 +486,8 @@ fn hooks(value: Option<&Value>) -> Option<Vec<Hook>> {
 fn default_region(preset: ProviderPreset) -> &'static str {
     match preset {
         ProviderPreset::AmazonS3 => "us-east-1",
-        ProviderPreset::Webdav | ProviderPreset::Sftp | ProviderPreset::CustomHttp => "",
-        _ => "auto",
+        ProviderPreset::CloudflareR2 | ProviderPreset::MinIO | ProviderPreset::BackblazeB2 | ProviderPreset::DigitalOceanSpaces | ProviderPreset::CustomS3 => "auto",
+        _ => "",
     }
 }
 
@@ -533,12 +597,12 @@ mod tests {
         assert_eq!(open(FULL, "K7P2-QX9M").unwrap_err(), TransferError::WrongCode);
         // The shared vector for a newer format has 2 as its first byte,
         // which is format 2 now (other kinds of storage): it opens. 3 is a
-        // custom uploader now; 4 is still newer.
+        // custom uploader now, 4 the kinds after it; 5 is still newer.
         assert!(open(NEWER_VERSION, CODE).is_ok());
-        let mut four = envelope(NEWER_VERSION).unwrap();
-        four[0] = 4;
-        assert_eq!(envelope(&BASE64URL.encode(&four)).unwrap_err(), TransferError::NewerVersion);
-        // Its payload with "v": 2 too; a "v" of 4 is turned down
+        let mut five = envelope(NEWER_VERSION).unwrap();
+        five[0] = 5;
+        assert_eq!(envelope(&BASE64URL.encode(&five)).unwrap_err(), TransferError::NewerVersion);
+        // Its payload with "v": 2 too; a "v" of 5 is turned down
         // (`reads_versions_two_and_three_and_turns_down_four`).
         assert!(open(NEWER_PAYLOAD, CODE).is_ok());
         for input in ["https://example.com", "aktar://import#", "aktar://import#AAAA", "hello", "", "aktar://other#AQAB"] {
@@ -603,6 +667,7 @@ mod tests {
         destination.region = " ".into();
         destination.object_path_template = " {uuid}.{ext} ".into();
         let payload = TransferPayload {
+            sync: None,
             destination,
             credentials: StorageCredentials {
                 access_key_id: " AKID ".into(),
@@ -718,7 +783,7 @@ mod tests {
             short_link_token: Some("short-secret".into()),
             key_passphrase: None,
         };
-        let payload = TransferPayload { destination: destination.clone(), credentials, custom_template: None };
+        let payload = TransferPayload { destination: destination.clone(), credentials, custom_template: None, sync: None };
         let plaintext = encode_payload(&payload, 1_000);
         let root: Value = serde_json::from_slice(&plaintext).unwrap();
         assert_eq!(root["credentials"]["shortLinkToken"], "short-secret");
@@ -774,6 +839,7 @@ mod tests {
         destination.encryption = Some(crate::destinations::EncryptionMode::Password);
         destination.request_cors_origin = Some("https://cdn.example.com".into());
         let payload = TransferPayload {
+            sync: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -802,6 +868,7 @@ mod tests {
         assert!(destination.uses_trash());
         destination.trash = Some(false);
         let payload = TransferPayload {
+            sync: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -843,6 +910,7 @@ mod tests {
             enabled: true,
         }]);
         let payload = TransferPayload {
+            sync: None,
             destination: destination.clone(),
             credentials: StorageCredentials {
                 access_key_id: "AKID".into(),
@@ -901,6 +969,7 @@ mod tests {
         destination.public_base_url = "https://files.example.com".into();
         destination.sanitize();
         TransferPayload {
+            sync: None,
             destination,
             credentials: StorageCredentials {
                 access_key_id: "me".into(),
@@ -952,6 +1021,7 @@ mod tests {
         destination.sanitize();
         let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----";
         let payload = TransferPayload {
+            sync: None,
             destination,
             credentials: StorageCredentials { access_key_id: "deploy".into(), secret_access_key: key.into(), key_passphrase: Some(" two words ".into()), ..Default::default() },
             custom_template: None,
@@ -1034,15 +1104,71 @@ mod tests {
         no_bucket["bucket"] = "".into();
         assert_eq!(decoded(2, no_bucket).unwrap_err(), TransferError::NotTransfer);
         assert!(decoded(3, webdav.clone()).is_ok());
-        assert_eq!(decoded(4, webdav).unwrap_err(), TransferError::NewerVersion);
+        assert!(decoded(4, webdav.clone()).is_ok());
+        assert_eq!(decoded(5, webdav).unwrap_err(), TransferError::NewerVersion);
 
-        // The envelope: 2 and 3 open, 4 needs a newer version.
+        // The envelope: 2 to 4 open, 5 needs a newer version.
         let payload = webdav_payload();
         let sealed = seal_with(&encode_payload(&payload, now_seconds()), 2, CODE, &[1; SALT_LENGTH], &[2; NONCE_LENGTH]).unwrap();
         assert!(open(&sealed, CODE).is_ok());
         let mut four = envelope(&sealed).unwrap();
         four[0] = 4;
+        assert!(envelope(&BASE64URL.encode(&four)).is_ok());
+        four[0] = 5;
         assert_eq!(envelope(&BASE64URL.encode(four)).unwrap_err(), TransferError::NewerVersion);
+    }
+
+    /// The kinds of docs/more-destinations.md travel as format 4 with their
+    /// own fields; a folder never travels.
+    #[test]
+    fn sends_the_newer_kinds_as_version_four() {
+        let cases: [(ProviderPreset, Value); 7] = [
+            (ProviderPreset::Ftps, json!({"endpoint": "ftp.example.com", "bucket": "/www", "ftpsMode": "implicit", "tlsCertFingerprint": "SHA256:abc"})),
+            (ProviderPreset::Ftp, json!({"endpoint": "ftp.example.com", "bucket": ""})),
+            (ProviderPreset::Scp, json!({"endpoint": "box.example.com", "bucket": "files", "scpCommands": true})),
+            (ProviderPreset::Nextcloud, json!({"endpoint": "x", "nextcloud": {"server": "https://cloud.example.com", "userId": "me", "folder": "Aktar", "links": "download"}})),
+            (ProviderPreset::Github, json!({"endpoint": "https://api.github.com", "bucket": "me/pics", "githubBranch": "main"})),
+            (ProviderPreset::Immich, json!({"endpoint": "https://photos.example.com", "immichLinks": "original"})),
+            (ProviderPreset::Pcloud, json!({"endpoint": "eapi.pcloud.com", "bucket": "/Aktar"})),
+        ];
+        for (preset, fields) in cases {
+            let mut payload = webdav_payload();
+            payload.destination.preset = preset;
+            let mut value = serde_json::to_value(&payload.destination).unwrap();
+            for (key, field) in fields.as_object().unwrap() {
+                value[key] = field.clone();
+            }
+            payload.destination = serde_json::from_value(value).unwrap();
+            payload.destination.sanitize();
+            if preset.kind().credentials() != crate::destinations::CredentialStyle::UserAndSecret {
+                payload.credentials.access_key_id = String::new();
+            }
+            assert_eq!(format_version(&payload.destination), 4, "{preset:?}");
+            let sealed = seal(&payload, CODE).unwrap();
+            assert_eq!(envelope(&sealed).unwrap()[0], 4);
+            let opened = open(&sealed, CODE).unwrap();
+            assert_eq!(opened.destination, payload.destination, "{preset:?}");
+            assert_eq!(opened.credentials.secret_access_key, payload.credentials.secret_access_key);
+        }
+        // Imgur is a custom uploader: version 3.
+        let mut imgur = webdav_payload();
+        imgur.destination.preset = ProviderPreset::CustomHttp;
+        imgur.destination.upload_provider = Some("imgur".into());
+        assert_eq!(format_version(&imgur.destination), 3);
+        // A folder stays here, and one in a link is refused.
+        let mut local = webdav_payload();
+        local.destination.preset = ProviderPreset::LocalFolder;
+        local.destination.endpoint = "/srv/files".into();
+        assert!(seal(&local, CODE).unwrap_err().contains("stays on this computer"));
+        let mut root = serde_json::from_slice::<Value>(&encode_payload(&local, now_seconds())).unwrap();
+        root["v"] = 4.into();
+        assert_eq!(decode_payload(&serde_json::to_vec(&root).unwrap(), now_seconds()).unwrap_err(), TransferError::NotTransfer);
+        // Nextcloud without its settings can't work.
+        let mut nextcloud = webdav_payload();
+        nextcloud.destination.preset = ProviderPreset::Nextcloud;
+        let mut root = serde_json::from_slice::<Value>(&encode_payload(&nextcloud, now_seconds())).unwrap();
+        root["v"] = 4.into();
+        assert_eq!(decode_payload(&serde_json::to_vec(&root).unwrap(), now_seconds()).unwrap_err(), TransferError::NotTransfer);
     }
 
     #[test]
@@ -1099,6 +1225,7 @@ mod tests {
             let mut destination = open(FULL, CODE).unwrap().destination;
             destination.image_processing = Some(ImageProcessing { watermark: Some(watermark), ..ImageProcessing::default() });
             let payload = TransferPayload {
+                sync: None,
                 destination,
                 credentials: StorageCredentials {
                     access_key_id: "a".into(),
@@ -1121,5 +1248,26 @@ mod tests {
             Some(Watermark { text: Some("© Me".into()), logo: None, position: WatermarkPosition::TopLeft, opacity: 80, scale: 10 })
         );
         assert_eq!(round_trip(Watermark { logo: Some(true), ..Watermark::default() }), None);
+    }
+
+    #[test]
+    fn carries_history_sync_only_when_asked() {
+        let mut payload = webdav_payload();
+        let json: Value = serde_json::from_slice(&encode_payload(&payload, 1_000)).unwrap();
+        assert!(json.get("sync").is_none());
+        let key = crate::sync::crypto::base64url(&[7u8; 32]);
+        payload.sync = Some(crate::sync::SyncGrant { id: "Q2v8Zr4NkT6pWm1XyB7cHd".into(), epoch: 2, key: key.clone() });
+        let json: Value = serde_json::from_slice(&encode_payload(&payload, 1_000)).unwrap();
+        assert_eq!(json["sync"], serde_json::json!({ "id": "Q2v8Zr4NkT6pWm1XyB7cHd", "epoch": 2, "key": key }));
+        // The format version doesn't change.
+        assert_eq!(json["v"], 2);
+        let opened = open(&seal(&payload, CODE).unwrap(), CODE).unwrap();
+        assert_eq!(opened.sync, payload.sync);
+        // Anything unreadable in it is left out, the rest of the import stays.
+        for bad in [serde_json::json!("x"), serde_json::json!({ "id": "a", "epoch": 0, "key": key }), serde_json::json!({ "id": "a", "epoch": 1, "key": "short" })] {
+            assert_eq!(sync_grant(Some(&bad)), None, "{bad}");
+        }
+        // The shared vectors have none.
+        assert_eq!(open(FULL, CODE).unwrap().sync, None);
     }
 }

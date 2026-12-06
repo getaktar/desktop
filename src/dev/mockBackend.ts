@@ -7,6 +7,7 @@
 import { emit } from "@tauri-apps/api/event";
 
 import shortLinkProviders from "../../docs/short-link-providers.json";
+import { kindOfPreset, presetCapabilities } from "../lib/api";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 import type {
@@ -276,6 +277,92 @@ function setWatched(change: Partial<WatchOverview>) {
 
 let mockRequests: Array<Record<string, unknown>> = [];
 
+// MARK: - Library (docs/library.md): tags, collections, star, note, search
+
+type MockGroup = { id: string; kind: "tag" | "collection"; name: string; color: string | null };
+let mockGroups: MockGroup[] = [
+  { id: "T1", kind: "tag", name: "Bug Report", color: "red" },
+  { id: "T2", kind: "tag", name: "Design", color: "blue" },
+  { id: "T3", kind: "tag", name: "Receipts", color: null },
+  { id: "C1", kind: "collection", name: "Q4 Launch", color: null },
+];
+const mockMembers = new Map<string, Set<string>>([
+  ["T1", new Set(["R0", "R1"])],
+  ["T2", new Set(["R0", "R2"])],
+  ["T3", new Set(["R3"])],
+  ["C1", new Set(["R2", "R5"])],
+]);
+const mockStars = new Map<string, number>([["R2", now - hour]]);
+const mockNotes = new Map<string, string>([["R0", "Crash on save after the 0.21 update. Steps in the ticket."]]);
+/** Text "found in images" for the mock search. */
+const mockImageText: Record<string, string> = { R0: "Error 0x80070005\nAccess is denied", R2: "Çalışma takvimi 2026" };
+let mockGalleries: Array<Record<string, unknown>> = [];
+let mockIndexEnabled = true;
+
+const fold = (text: string) =>
+  text.normalize("NFKD").replace(/\p{Mn}/gu, "").replace(/ı/g, "i").toLowerCase().normalize("NFC").replace(/\s+/g, " ").trim();
+
+function withLibrary(record: UploadRecord): UploadRecord {
+  const ids = (kind: "tag" | "collection") =>
+    mockGroups.filter((group) => group.kind === kind && mockMembers.get(group.id)?.has(record.id)).map((group) => group.id);
+  return { ...record, starredAt: mockStars.get(record.id) ?? null, note: mockNotes.get(record.id) ?? null, tagIds: ids("tag"), collectionIds: ids("collection") };
+}
+
+function mockGroupView(group: MockGroup) {
+  return { ...group, foldedName: fold(group.name), createdAt: 0, updatedAt: 0, count: mockMembers.get(group.id)?.size ?? 0 };
+}
+
+function libraryChanged() {
+  window.setTimeout(() => {
+    emit("library-changed");
+    emit("history-changed");
+  }, 0);
+}
+
+/** A rough stand-in for library::search: words over names, notes, tags and
+ * the image text above; tag:, is:starred and has:note. */
+function mockSearch(query: string) {
+  const words = query.match(/-?\w+:"[^"]*"|-?"[^"]*"|\S+/g) ?? [];
+  const textOnly: string[] = [];
+  const snippets: Record<string, { text: string; start: number; end: number }> = {};
+  let unknownTag: string | null = null;
+  const ids = history.map(withLibrary).filter((record) =>
+    words.every((raw) => {
+      const negated = raw.startsWith("-");
+      const term = (negated ? raw.slice(1) : raw).replace(/"/g, "");
+      let found: boolean;
+      if (term.startsWith("tag:")) {
+        const tag = mockGroups.find((group) => group.kind === "tag" && fold(group.name) === fold(term.slice(4)));
+        if (!tag && !negated) unknownTag = term.slice(4);
+        found = !!tag && (record.tagIds ?? []).includes(tag.id);
+      } else if (term === "is:starred") {
+        found = !!record.starredAt;
+      } else if (term === "has:note") {
+        found = !!record.note;
+      } else {
+        const word = fold(term);
+        const tagNames = mockGroups.filter((group) => mockMembers.get(group.id)?.has(record.id)).map((group) => fold(group.name));
+        const fields = [record.localFilename, record.objectKey, record.note ?? "", ...tagNames].map(fold).join("\u0001");
+        const text = mockImageText[record.id];
+        const inText = !!text && fold(text).includes(word);
+        found = fields.includes(word) || inText;
+        if (!fields.includes(word) && inText && !negated) {
+          textOnly.push(record.id);
+          const line = text.split("\n").find((candidate) => fold(candidate).includes(word)) ?? "";
+          const start = fold(line).indexOf(word);
+          snippets[record.id] = { text: line, start, end: start + word.length };
+        }
+      }
+      return found !== negated;
+    }),
+  );
+  return { ids: unknownTag ? [] : ids.map((record) => record.id), textOnly, unknownTag, unknownCollection: null, snippets };
+}
+
+function mockReport(ids: string[]) {
+  return { operationId: "op", done: ids.slice(1), failed: ids.slice(0, 1).map((id) => ({ id, name: history.find((record) => record.id === id)?.localFilename ?? id, reason: "Access Denied" })), notStarted: [], undo: null, output: null };
+}
+
 /** Files dropped with Alt held (?alt in the URL), waiting for a name;
  * ?rename starts with one, to see the dialog. */
 let pendingNames: NameRequest[] = new URLSearchParams(window.location.search).has("rename")
@@ -377,21 +464,20 @@ export function installMockBackend(route: string) {
         case "list_destinations":
           return [...destinations];
         case "storage_presets":
-          return (["cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "sftp", "customHTTP"] as const).map((preset) => {
-            const s3 = preset !== "webdav" && preset !== "sftp" && preset !== "customHTTP";
-            // A custom uploader only uploads.
-            const keys = preset !== "customHTTP";
-            return {
-              preset,
-              kind: s3 ? "s3" : preset === "customHTTP" ? "http" : preset,
-              capabilities: {
-                keys, upload: true, delete: keys, exists: keys, publicURL: keys, list: keys, copy: keys,
-                conditionalWrites: preset === "amazonS3" || preset === "cloudflareR2",
-                multipart: s3, temporaryLinks: s3, expiryRules: s3, fileRequests: s3,
-                bucketThumbnails: keys, sharePages: keys, cloudflareSetup: preset === "cloudflareR2",
-              },
-            };
-          });
+          return ([
+            "cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "nextcloud", "sftp",
+            "ftp", "ftps", "scp", "github", "immich", "pcloud", "localFolder", "customHTTP",
+          ] as const).map((preset) => ({ preset, kind: kindOfPreset(preset), capabilities: presetCapabilities(preset) }));
+        case "pcloud_configured":
+          return false;
+        case "pcloud_sign_in":
+          throw "Not configured in this build";
+        case "bucket_link":
+          return `https://example.com/s/${encodeURIComponent(String(args.key ?? ""))}`;
+        case "local_folder_problem":
+          return null;
+        case "choose_local_folder":
+          return "C:\\inetpub\\files";
         case "custom_uploader_problem":
           return null;
         case "custom_uploader_has_picgo":
@@ -401,8 +487,210 @@ export function installMockBackend(route: string) {
           return null;
         case "list_jobs":
           return jobs;
+        case "sync_status":
+          return {
+            enabled: false,
+            destinationId: null,
+            destinationName: null,
+            state: "off",
+            lastSyncAt: null,
+            error: null,
+            retryAt: null,
+            pause: null,
+            merging: null,
+            notices: { newer: false, damaged: [], clockDevice: null, clockHours: null, cloned: false },
+            deviceId: null,
+          };
+        case "sync_devices":
+          return [];
+        case "sync_destinations":
+          return destinations.map((destination) => ({ id: destination.id, name: destination.name, eligible: true, reason: null }));
+        case "sync_suggest_passphrase":
+          return "7KQ2-M9XD-4TRB-WHN3-0JCE";
+        case "sync_passphrase_length":
+          return String((args as { passphrase?: string })?.passphrase ?? "").trim().length;
+        case "sync_holds":
+          return false;
+        case "library_overview":
+          return {
+            tags: mockGroups.filter((group) => group.kind === "tag").map(mockGroupView),
+            collections: mockGroups.filter((group) => group.kind === "collection").map(mockGroupView),
+            galleries: mockGalleries,
+            starred: mockStars.size,
+          };
+        case "library_create_group": {
+          const name = String(args.name).trim();
+          if (!name) throw "Enter a name.";
+          if (mockGroups.some((group) => group.kind === args.kind && fold(group.name) === fold(name))) throw { message: `“${name}” already exists.` };
+          const group: MockGroup = { id: `G${Date.now()}`, kind: args.kind as "tag" | "collection", name, color: (args.color as string) ?? null };
+          mockGroups.push(group);
+          mockMembers.set(group.id, new Set((args.uploadIds as string[]) ?? []));
+          libraryChanged();
+          return mockGroupView(group);
+        }
+        case "library_rename_group": {
+          const group = mockGroups.find((candidate) => candidate.id === args.id);
+          const other = mockGroups.find((candidate) => candidate.kind === group?.kind && candidate.id !== args.id && fold(candidate.name) === fold(String(args.name)));
+          if (other && !args.merge) throw { message: "Taken", existingId: other.id, existingName: other.name };
+          if (group && other) {
+            mockMembers.get(group.id)?.forEach((id) => mockMembers.get(other.id)?.add(id));
+            mockGroups = mockGroups.filter((candidate) => candidate.id !== group.id);
+          } else if (group) group.name = String(args.name).trim();
+          libraryChanged();
+          return group ? mockGroupView(other ?? group) : null;
+        }
+        case "library_set_tag_color": {
+          const group = mockGroups.find((candidate) => candidate.id === args.id);
+          if (group) group.color = (args.color as string) ?? null;
+          libraryChanged();
+          return null;
+        }
+        case "library_delete_group":
+          mockGroups = mockGroups.filter((group) => group.id !== args.id);
+          libraryChanged();
+          return null;
+        case "library_add_members": {
+          const members = mockMembers.get(String(args.groupId)) ?? new Set<string>();
+          const added = (args.uploadIds as string[]).filter((id) => !members.has(id));
+          added.forEach((id) => members.add(id));
+          mockMembers.set(String(args.groupId), members);
+          libraryChanged();
+          return { added, skipped: [] };
+        }
+        case "library_add_tags": {
+          const added: [string, string[]][] = [];
+          for (const name of args.names as string[]) {
+            let tag = mockGroups.find((group) => group.kind === "tag" && fold(group.name) === fold(name));
+            if (!tag) {
+              tag = { id: `G${Date.now()}${name}`, kind: "tag", name, color: null };
+              mockGroups.push(tag);
+            }
+            const members = mockMembers.get(tag.id) ?? new Set<string>();
+            const fresh = (args.uploadIds as string[]).filter((id) => !members.has(id));
+            fresh.forEach((id) => members.add(id));
+            mockMembers.set(tag.id, members);
+            added.push([tag.id, fresh]);
+          }
+          libraryChanged();
+          return { added, skipped: [] };
+        }
+        case "library_remove_members": {
+          const members = mockMembers.get(String(args.groupId));
+          const removed = (args.uploadIds as string[]).filter((id) => members?.delete(id));
+          libraryChanged();
+          return removed;
+        }
+        case "library_set_starred": {
+          const before = (args.ids as string[]).map((id) => [id, mockStars.get(id) ?? null]);
+          for (const id of args.ids as string[]) {
+            if (args.starred) mockStars.set(id, Date.now());
+            else mockStars.delete(id);
+          }
+          libraryChanged();
+          return before;
+        }
+        case "library_restore_stars":
+          for (const [id, starredAt] of args.previous as [string, number | null][]) {
+            if (starredAt) mockStars.set(id, starredAt);
+            else mockStars.delete(id);
+          }
+          libraryChanged();
+          return null;
+        case "library_set_note":
+          if (String(args.note).trim()) mockNotes.set(String(args.id), String(args.note));
+          else mockNotes.delete(String(args.id));
+          libraryChanged();
+          return null;
+        case "library_search":
+          return mockSearch(String(args.query));
+        case "bulk_split":
+          return { eligible: args.ids, ineligible: [], reasons: [], appMode: args.action === "deleteAfter" ? 1 : 0, linksChange: 0, bytes: 1_000_000 };
+        case "bucket_move_split":
+          return { eligible: args.keys, ineligible: [], reasons: [], appMode: 0, linksChange: (args.keys as string[]).length, bytes: 0 };
+        case "bulk_temporary_links":
+        case "bulk_move":
+        case "bulk_delete_after":
+        case "bulk_delete":
+        case "bulk_undo":
+          return mockReport(args.ids as string[]);
+        case "bulk_zip":
+          return { ...mockReport((args.items as { id?: string; key?: string }[]).map((item) => item.id ?? item.key ?? "")), output: "C:\\Users\\you\\Downloads\\Aktar.zip" };
+        case "bulk_cancel":
+          return null;
+        case "bulk_gallery_hosts":
+          return [["D1", "Screenshots", (args.ids as string[]).length]];
+        case "bulk_share_gallery":
+        case "bucket_share_gallery": {
+          const gallery = {
+            id: `GL${Date.now()}`,
+            destinationId: "D1",
+            pageKey: "galleries/abc.gallery.html",
+            memberIds: (args.ids as string[]) ?? [],
+            title: "gallery",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            expiresAt: null,
+            closed: false,
+            destinationName: "Screenshots",
+            url: "https://img.example.com/galleries/abc.gallery.html",
+          };
+          mockGalleries = [gallery, ...mockGalleries];
+          libraryChanged();
+          return { gallery, link: gallery.url, copied: gallery.url, leftOut: [] };
+        }
+        case "gallery_set_closed":
+        case "gallery_delete":
+          mockGalleries = cmd === "gallery_delete" ? mockGalleries.filter((gallery) => gallery.id !== args.id) : mockGalleries;
+          libraryChanged();
+          return null;
+        case "gallery_link":
+          return "https://img.example.com/galleries/abc.gallery.html";
+        case "bucket_move_many":
+          return mockReport(args.keys as string[]);
+        case "bucket_temporary_links":
+          return (args.keys as string[]).map((key) => `https://files.example.com/${key}?X-Amz-Signature=mock`).join("\n");
+        case "library_statistics":
+          return {
+            range: args.range,
+            uploads: history.length,
+            uploadedBytes: history.reduce((sum, record) => sum + record.byteSize, 0),
+            storedCount: history.length,
+            storedBytes: history.reduce((sum, record) => sum + record.byteSize, 0),
+            destinations: [
+              { destinationId: "D1", name: "Screenshots", exists: true, uploads: 4, uploadedBytes: 3_200_000, storedCount: 4, storedBytes: 3_200_000, counted: null, canCount: true, cost: { currency: "USD", monthly: 0, yours: false, accountSize: 1, egress: "Egress free.", minimumDays: null, note: null, source: "https://developers.cloudflare.com/r2/pricing/" } },
+              { destinationId: "D2", name: "Backups", exists: true, uploads: 2, uploadedBytes: 48_233_377, storedCount: 2, storedBytes: 48_233_377, counted: null, canCount: true, cost: null },
+              { destinationId: "OLD", name: "Old bucket", exists: false, uploads: 3, uploadedBytes: 900_000, storedCount: 0, storedBytes: 0, counted: null, canCount: false, cost: null },
+            ],
+            months: Array.from({ length: 12 }, (_, index) => ({ month: `2026-${String(index + 1).padStart(2, "0")}`, uploads: (index * 7) % 13, bytes: index * 1_000_000 })),
+            kinds: [
+              { key: "image", count: 3, bytes: 3_208_668 },
+              { key: "pdf", count: 1, bytes: 13_264 },
+              { key: "archive", count: 1, bytes: 48_220_113 },
+              { key: "text", count: 1, bytes: 5_210 },
+            ],
+            sources: [
+              { key: "hand", count: 5, bytes: 50_000_000 },
+              { key: "watched", count: 1, bytes: 482_113 },
+            ],
+            largest: [...history].sort((a, b) => b.byteSize - a.byteSize).slice(0, 10).map((record) => ({ id: record.id, filename: record.localFilename, destinationName: record.destinationName, bytes: record.byteSize })),
+            totals: [{ currency: "USD", monthly: 0 }],
+            pricesAsOf: "2026-12-06",
+          };
+        case "stats_count_bucket":
+          return { objects: 1234, bytes: 9_876_543_210, aktarObjects: 210, aktarBytes: 12_345_678, countedAt: Date.now(), truncated: false };
+        case "stats_set_price":
+          return null;
+        case "text_index_status":
+          return { enabled: mockIndexEnabled, indexed: 42, pending: 3, unavailable: null, pausedForPower: false };
+        case "text_index_older_uploads":
+          return { count: 12, bytes: 34_000_000 };
+        case "text_index_index_older":
+        case "text_index_rebuild":
+          return 12;
+        case "text_index_clear":
+          return null;
         case "list_history":
-          return history;
+          return history.map(withLibrary);
         case "load_record_thumbnail":
           return false;
         case "bucket_thumbnail":

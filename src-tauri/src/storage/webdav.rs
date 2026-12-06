@@ -237,6 +237,7 @@ impl WebdavProvider {
             byte_size: byte_size as i64,
             deletion_url: None,
             thumbnail_url: None,
+            remote: None,
         })
     }
 
@@ -513,6 +514,23 @@ impl WebdavProvider {
         }
     }
 
+    /// `MOVE` to `destination_key` in the same folder, replacing what's
+    /// there: history sync writes a temporary name first, so readers never
+    /// see half a file.
+    pub async fn move_replacing(&self, source_key: &str, destination_key: &str) -> Result<(), StorageError> {
+        let destination = self.url(destination_key)?;
+        let response = self
+            .send(Self::method("MOVE"), &self.url(source_key)?, true, |request| {
+                request.header("Destination", destination.as_str()).header("Overwrite", "T")
+            })
+            .await?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(self.status_error(&response, false))
+        }
+    }
+
     /// `MKCOL` of the folder and each one it's in.
     pub async fn create_folder(&self, prefix: &str) -> Result<(), StorageError> {
         let prefix = folder_prefix(prefix);
@@ -521,6 +539,17 @@ impl WebdavProvider {
         }
         self.create_parents(&prefix).await?;
         self.make_folder(&prefix).await
+    }
+
+    /// `PROPFIND Depth: 0` on the endpoint: true when the folder is there,
+    /// false for 404, an error for anything else (401: wrong login).
+    pub(super) async fn folder_exists(&self) -> Result<bool, StorageError> {
+        let response = self.propfind(self.base.as_str(), "0").await?;
+        match response.status().as_u16() {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            _ => Err(self.status_error(&response, false)),
+        }
     }
 
     async fn propfind(&self, url: &str, depth: &str) -> Result<reqwest::Response, StorageError> {

@@ -8,6 +8,7 @@ import {
   DialogTitle,
   Field,
   Input,
+  Checkbox,
   Spinner,
   Switch,
   Text,
@@ -30,6 +31,7 @@ import {
   type TransferShare,
 } from "../lib/api";
 import { useShortLinkProviders } from "../lib/hooks";
+import { syncApi } from "../lib/sync";
 import { useI18n, type Translate } from "../lib/i18n";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import { fileKindLabel } from "./DestinationForm";
@@ -135,6 +137,10 @@ function cameraErrorMessage(error: unknown, t: Translate) {
 
 export interface ShareRequest extends TransferShare {
   name: string;
+  destinationId?: string;
+  /** The destination holds History Sync: Include History Sync is offered. */
+  syncOffered?: boolean;
+  includeSync?: boolean;
 }
 
 /** "Share to Another Device": the destination's QR code and transfer code,
@@ -142,7 +148,16 @@ export interface ShareRequest extends TransferShare {
  * is gone once it's closed. No Copy Image or Save Image: the picture holds
  * the keys, and the window is kept out of screenshots, recordings and
  * screen sharing while it's open. */
-export function ShareDestinationDialog({ share, onClose }: { share: ShareRequest | null; onClose: () => void }) {
+export function ShareDestinationDialog({
+  share,
+  onClose,
+  onIncludeSync,
+}: {
+  share: ShareRequest | null;
+  onClose: () => void;
+  /** Makes the link again with or without History Sync's key. */
+  onIncludeSync?: (include: boolean) => void;
+}) {
   const { t } = useI18n();
   const [matrix, setMatrix] = useState<QrMatrix | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -215,6 +230,14 @@ export function ShareDestinationDialog({ share, onClose }: { share: ShareRequest
             <Text size={200} className="text-warning">
               {t("This QR code contains your access keys. Only scan it with your own devices.")}
             </Text>
+            {share?.syncOffered && onIncludeSync && (
+              <div>
+                <Checkbox checked={!!share.includeSync} onChange={(_, data) => onIncludeSync(!!data.checked)} label={t("Include History Sync")} />
+                <Text size={200} className="secondary" block>
+                  {t("The other device can read your synced history without typing the passphrase.")}
+                </Text>
+              </div>
+            )}
             {copied && (
               <Text size={200} className="text-success">
                 {t("Link copied. Share the transfer code separately.")}
@@ -587,6 +610,34 @@ export function ImportDestinationDialog({
     else onClose();
   };
 
+  // "Also turn on History Sync with this destination": the key the
+  // transfer carried. A key that doesn't match any more (the passphrase
+  // changed since) leaves the passphrase to Settings > Sync.
+  const [joinSync, setJoinSync] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncEnabled, setSyncEnabled] = useState(false);
+  useEffect(() => {
+    syncApi
+      .status()
+      .then((status) => setSyncEnabled(status.enabled))
+      .catch(() => {});
+  }, [open]);
+  const syncOffer = stage === "result" && saved && payload?.sync && !syncEnabled ? payload.sync : null;
+  const finish = async () => {
+    if (syncOffer && joinSync && saved && !syncError) {
+      setIsWorking(true);
+      try {
+        await syncApi.joinWithGrant(saved.destination.id, syncOffer);
+      } catch (error) {
+        setSyncError(`${errorMessage(error)} ${t("Turn on History Sync in Settings > Sync with the passphrase.")}`);
+        return;
+      } finally {
+        setIsWorking(false);
+      }
+    }
+    close();
+  };
+
   return (
     <>
       <Dialog open={open && stage !== "duplicate"} onOpenChange={(_, data) => !data.open && close()}>
@@ -597,7 +648,7 @@ export function ImportDestinationDialog({
               if (stage === "link" && link.trim()) submitLink(link);
               if (stage === "code") submitCode();
               if (stage === "review") saveReviewed();
-              if (stage === "result") close();
+              if (stage === "result") finish();
             }}
           >
             <DialogBody>
@@ -676,6 +727,14 @@ export function ImportDestinationDialog({
                     <Spinner size="tiny" labelPosition="after" label={t("Testing…")} className="import-testing" />
                   ) : (
                     <ConnectionTestResult result={testResult} error={testError} kind={kindOfPreset(saved.destination.preset)} />
+                  )}
+                  {syncOffer && (
+                    <Checkbox checked={joinSync} onChange={(_, data) => setJoinSync(!!data.checked)} label={t("Also turn on History Sync with this destination")} />
+                  )}
+                  {syncError && (
+                    <Text size={200} className="text-error">
+                      {syncError}
+                    </Text>
                   )}
                 </DialogContent>
               )}
@@ -760,6 +819,8 @@ function ImportReview({
           return [[t("Endpoint"), [addressHost(destination.endpoint)]], [t("Bucket"), destination.bucket.trim() ? [destination.bucket] : []]];
         case "webdav":
           return [[t("Server URL"), [addressHost(destination.endpoint)]]];
+        case "ftp":
+        case "scp":
         case "sftp":
           // The server as typed (addressHost wants a URL), and the folder.
           return [[t("Server"), [destination.endpoint.trim()]], [t("Folder"), destination.bucket.trim() ? [destination.bucket] : []]];
@@ -769,6 +830,15 @@ function ImportReview({
             [t("Request URL"), [addressHost(destination.endpoint)]],
             [t("Deletion Link"), destination.httpUploader?.deletionURL ? [destination.httpUploader.deletionURL] : []],
           ];
+        case "github":
+          return [[t("Server"), [addressHost(destination.endpoint)]], [t("Repository"), destination.bucket.trim() ? [destination.bucket] : []]];
+        case "immich":
+          return [[t("Server"), [addressHost(destination.endpoint)]]];
+        case "pcloud":
+          return [[t("Server"), [destination.endpoint.trim()]], [t("Folder"), destination.bucket.trim() ? [destination.bucket] : []]];
+        case "local":
+          // Never sent; shown as it is should one come.
+          return [[t("Folder"), [destination.endpoint.trim()]]];
       }
     })(),
     [t("Public Base URL"), destination.publicBaseURL.trim() ? [addressHost(destination.publicBaseURL)] : []],

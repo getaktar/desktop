@@ -50,6 +50,8 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub query: HashMap<String, String>,
+    /// Every query parameter in order, for repeated ones (`tag=a&tag=b`).
+    pub query_list: Vec<(String, String)>,
     /// Small bodies are kept in memory; larger ones are streamed to
     /// `body_file` instead and `body` is left empty.
     pub body: Vec<u8>,
@@ -84,6 +86,7 @@ struct Head {
     method: String,
     path: String,
     query: HashMap<String, String>,
+    query_list: Vec<(String, String)>,
     headers: HashMap<String, String>,
     content_length: Option<usize>,
 }
@@ -191,7 +194,7 @@ async fn read_request(
         }
     }
 
-    Ok(Request { method: head.method, path: head.path, query: head.query, body, body_file: body_file.clone() })
+    Ok(Request { method: head.method, path: head.path, query: head.query, query_list: head.query_list, body, body_file: body_file.clone() })
 }
 
 async fn stream_to_file(stream: &mut TcpStream, path: &PathBuf, already: Vec<u8>, length: usize) -> std::io::Result<()> {
@@ -289,7 +292,8 @@ fn parse_head(data: &[u8]) -> Option<Head> {
     let method = request_line[0].to_ascii_uppercase();
     let target = url::Url::parse(&format!("http://localhost{}", request_line[1])).ok()?;
     let path = percent_encoding::percent_decode_str(target.path()).decode_utf8().ok()?.into_owned();
-    let query = target.query_pairs().map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
+    let query_list: Vec<(String, String)> = target.query_pairs().map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
+    let query = query_list.iter().cloned().collect();
 
     let mut headers = HashMap::new();
     // A line that isn't a header is skipped, as the Mac app does, rather
@@ -301,7 +305,7 @@ fn parse_head(data: &[u8]) -> Option<Head> {
         None => Some(0),
         Some(value) => value.parse().ok(),
     };
-    Some(Head { method, path, query, headers, content_length })
+    Some(Head { method, path, query, query_list, headers, content_length })
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -359,6 +363,15 @@ mod tests {
         assert_eq!(parsed.query["filename"], "a b.png");
         assert_eq!(parsed.query["prefix"], "");
         assert_eq!(parsed.content_length, Some(12));
+    }
+
+    #[test]
+    fn keeps_repeated_query_parameters() {
+        // GET /v1/uploads?tag=a&tag=b (docs/library.md, "Local API").
+        let parsed = head("GET /v1/uploads?tag=Bug&tag=Bug%20Report&starred=1 HTTP/1.1\r\nHost: 127.0.0.1:47913");
+        let tags: Vec<&str> = parsed.query_list.iter().filter(|(name, _)| name == "tag").map(|(_, value)| value.as_str()).collect();
+        assert_eq!(tags, ["Bug", "Bug Report"]);
+        assert_eq!(parsed.query["starred"], "1");
     }
 
     #[test]

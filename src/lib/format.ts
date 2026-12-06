@@ -1,6 +1,7 @@
 import { expiryDurations, kindOfPreset, type DestinationConfig, type OutputMode, type ProviderPreset, type UploadRecord } from "./api";
 import type { Translate } from "./i18n";
 import { destinationS3Provider } from "./s3Providers";
+import { findUploadProvider } from "./uploadProviders";
 
 /** Splits like NSString.pathExtension: ".env" has no extension. */
 export function splitExtension(filename: string): [string, string] {
@@ -253,7 +254,12 @@ export function storageLocation(destination: Pick<DestinationConfig, "preset" | 
   const kind = kindOfPreset(destination.preset);
   if (kind === "s3") return destination.bucket;
   if (kind === "http") return httpHost(destination.endpoint);
-  if (kind === "sftp") {
+  // owner/repo, the folder on this computer, pCloud's folder.
+  if (kind === "github") return destination.bucket;
+  if (kind === "local") return destination.endpoint.trim();
+  if (kind === "pcloud") return `pCloud:${destination.bucket.trim() || "/"}`;
+  if (kind === "immich") return httpHost(destination.endpoint);
+  if (kind === "sftp" || kind === "scp" || kind === "ftp") {
     const server = sftpServerName(destination.endpoint);
     const folder = destination.bucket.trim();
     return folder ? `${server}:${folder}` : server;
@@ -295,8 +301,11 @@ function sftpHost(endpoint: string): string {
 export function storageRootName(destination: Pick<DestinationConfig, "preset" | "bucket" | "endpoint">): string {
   const kind = kindOfPreset(destination.preset);
   if (kind === "s3") return destination.bucket;
-  if (kind === "http") return httpHost(destination.endpoint);
-  if (kind === "sftp") {
+  if (kind === "http" || kind === "immich") return httpHost(destination.endpoint);
+  if (kind === "github") return destination.bucket.split("/").pop() || destination.bucket;
+  if (kind === "local") return destination.endpoint.split(/[\\/]/).filter(Boolean).pop() ?? destination.endpoint;
+  if (kind === "pcloud") return destination.bucket.split("/").filter(Boolean).pop() ?? "pCloud";
+  if (kind === "sftp" || kind === "scp" || kind === "ftp") {
     const last = destination.bucket.split("/").filter((segment) => segment && segment !== "." && segment !== "~").pop();
     return last ?? sftpHost(destination.endpoint);
   }
@@ -313,7 +322,8 @@ export function storageRootName(destination: Pick<DestinationConfig, "preset" | 
 /** The provider as lists show it: the picked S3-compatible service, else
  * the preset's name. */
 export function destinationProviderName(destination: DestinationConfig, t: Translate) {
-  return destinationS3Provider(destination)?.name ?? providerName(destination.preset, t);
+  const service = destination.preset === "customHTTP" ? findUploadProvider(destination.uploadProvider) : undefined;
+  return service?.name ?? destinationS3Provider(destination)?.name ?? providerName(destination.preset, t);
 }
 
 export function providerName(preset: ProviderPreset, t: Translate) {
@@ -336,6 +346,22 @@ export function providerName(preset: ProviderPreset, t: Translate) {
       return "SFTP";
     case "customHTTP":
       return t("Custom Uploader");
+    case "ftp":
+      return "FTP";
+    case "ftps":
+      return "FTPS";
+    case "scp":
+      return "SCP";
+    case "nextcloud":
+      return "Nextcloud";
+    case "github":
+      return t("GitHub Repository");
+    case "immich":
+      return "Immich";
+    case "pcloud":
+      return "pCloud";
+    case "localFolder":
+      return t("Folder");
   }
 }
 

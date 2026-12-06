@@ -306,7 +306,10 @@ fn lists_what_is_skipped_and_reads_shorteners() {
     });
     let parsed = parse_uploaders_config(&config.to_string(), &no_dpapi).unwrap();
     let skipped: Vec<&str> = parsed.skipped.iter().map(|item| item.name.as_str()).collect();
-    assert_eq!(skipped, ["Home (FTP)", "Imgur", "My host", "Broken"]);
+    assert_eq!(skipped, ["Home (FTP)", "My host", "Broken"]);
+    assert_eq!(parsed.skipped[0].reason, "It has no server or user name.");
+    // Imgur is a destination now, with the Client ID to enter.
+    assert!(parsed.destinations.iter().any(|candidate| candidate.kind == UploaderKind::Imgur));
     assert_eq!(parsed.shorteners.len(), 2);
     let shortener = &parsed.shorteners[0];
     assert_eq!(shortener.review_id, "shortener-0");
@@ -411,7 +414,7 @@ fn compares_endpoints() {
 }
 
 #[test]
-fn imports_sftp_accounts_and_skips_ftp() {
+fn imports_sftp_and_ftp_accounts() {
     // As ShareX writes them (FTPAccount.cs): enums as names, every
     // property, the password DPAPI-sealed.
     let config = serde_json::json!({
@@ -435,8 +438,13 @@ fn imports_sftp_accounts_and_skips_ftp() {
     });
     let parsed = parse_uploaders_config(&config.to_string(), &fake_dpapi).unwrap();
     let skipped: Vec<&str> = parsed.skipped.iter().map(|item| item.name.as_str()).collect();
-    assert_eq!(skipped, ["Old (FTP)", "Secure (FTPS)", "Empty (SFTP)"]);
-    assert_eq!(parsed.destinations.len(), 2);
+    assert_eq!(skipped, ["Empty (SFTP)"]);
+    assert_eq!(parsed.destinations.len(), 4);
+    let old = &parsed.destinations[2];
+    assert_eq!((old.kind, old.config.preset, old.config.endpoint.as_str()), (UploaderKind::Ftp, ProviderPreset::Ftp, "ftp.example.com"));
+    // Explicit FTPS on 990 keeps its port.
+    let secure = &parsed.destinations[3];
+    assert_eq!((secure.config.preset, secure.config.endpoint.as_str(), secure.config.ftps_mode), (ProviderPreset::Ftps, "ftp.example.com:990", None));
 
     let web = &parsed.destinations[0];
     assert_eq!((web.kind, web.review_id.as_str()), (UploaderKind::Sftp, "sftp-0"));
@@ -507,7 +515,7 @@ fn reads_sftp_links_and_folders_like_get_uri_path() {
 fn imports_owncloud_as_webdav() {
     let config = serde_json::json!({
         "OwnCloudHost": "cloud.example.com", "OwnCloudUsername": "me", "OwnCloudPassword": fake_sealed("app password"),
-        "OwnCloudPath": "/ShareX/", "OwnCloudExpiryTime": 7, "OwnCloudCreateShare": true, "OwnCloudDirectLink": false,
+        "OwnCloudPath": "/ShareX/", "OwnCloudExpiryTime": 7, "OwnCloudCreateShare": false, "OwnCloudDirectLink": false,
         "OwnCloud81Compatibility": true, "OwnCloudUsePreviewLinks": false, "OwnCloudAppendFileNameToURL": false, "OwnCloudAutoExpire": false
     });
     let parsed = parse_uploaders_config(&config.to_string(), &fake_dpapi).unwrap();
@@ -565,4 +573,132 @@ fn reads_custom_uploader_links_from_history_json() {
     assert_eq!(entries[0].host, "Custom image uploader: catbox");
     assert_eq!(entries[0].deletion_url.as_deref(), Some("https://catbox.moe/d/1"));
     assert_eq!(entries[0].thumbnail_url, None);
+}
+
+#[test]
+fn imports_ftp_and_ftps_accounts() {
+    let config = serde_json::json!({
+        "FTPAccountList": [
+            {
+                "Name": "Hosting", "Protocol": "FTP", "Host": "ftp.example.com", "Port": 21, "Username": "me",
+                "Password": fake_sealed("pw"), "IsActive": true, "SubFolderPath": "public_html/i", "BrowserProtocol": "https",
+                "HttpHomePath": "", "HttpHomePathAutoAddSubFolderPath": true, "FTPSEncryption": "Explicit", "FTPSCertificateLocation": ""
+            },
+            {
+                "Name": "NAS", "Protocol": 1, "Host": "nas.local", "Port": 990, "Username": "me", "Password": "plain",
+                "SubFolderPath": "/share/shots", "BrowserProtocol": 0, "HttpHomePath": "http://nas.local:8080/shots",
+                "HttpHomePathAutoAddSubFolderPath": false, "FTPSEncryption": 1, "FTPSCertificateLocation": "C:\\certs\\me.pfx"
+            },
+            { "Name": "Odd port", "Protocol": "FTPS", "Host": "2001:db8::1", "Port": 2121, "Username": "u", "FTPSEncryption": "Implicit" }
+        ]
+    });
+    let parsed = parse_uploaders_config(&config.to_string(), &fake_dpapi).unwrap();
+    assert!(parsed.skipped.is_empty(), "{:?}", parsed.skipped);
+    let hosting = &parsed.destinations[0];
+    assert_eq!((hosting.kind, hosting.review_id.as_str(), hosting.config.preset), (UploaderKind::Ftp, "ftp-0", ProviderPreset::Ftp));
+    assert_eq!(hosting.config.endpoint, "ftp.example.com");
+    assert_eq!(hosting.config.object_path_template, "public_html/i/{filename}.{ext}");
+    assert_eq!(hosting.config.public_base_url, "https://example.com");
+    assert_eq!(hosting.secret, Secret::Known("pw".into()));
+    assert_eq!(hosting.access_key_id, "me");
+    assert!(hosting.notes.iter().any(|note| note == "Aktar uses passive mode."), "{:?}", hosting.notes);
+
+    let nas = &parsed.destinations[1];
+    assert_eq!(nas.config.preset, ProviderPreset::Ftps);
+    assert_eq!(nas.config.ftps_mode, Some(crate::destinations::FtpsMode::Implicit));
+    // 990 is implicit FTPS's own port.
+    assert_eq!(nas.config.endpoint, "nas.local");
+    assert_eq!(nas.config.bucket, "/share/shots");
+    assert_eq!(nas.config.public_base_url, "http://nas.local:8080/shots");
+    assert!(nas.notes.iter().any(|note| note == "Client certificates aren’t supported."), "{:?}", nas.notes);
+
+    let odd = &parsed.destinations[2];
+    assert_eq!(odd.config.endpoint, "[2001:db8::1]:2121");
+    assert_eq!(odd.secret, Secret::Missing);
+    assert!(odd.needs_secret());
+    let mut saved = odd.config.clone();
+    saved.sanitize();
+    assert_eq!(saved.ftps_mode, Some(crate::destinations::FtpsMode::Implicit));
+}
+
+#[test]
+fn imports_owncloud_with_shares_as_nextcloud() {
+    let config = serde_json::json!({
+        "OwnCloudHost": "https://example.com/nextcloud/", "OwnCloudUsername": "me@example.com", "OwnCloudPassword": fake_sealed("app password"),
+        "OwnCloudPath": "/ShareX/", "OwnCloudExpiryTime": 7, "OwnCloudCreateShare": true, "OwnCloudDirectLink": true,
+        "OwnCloud81Compatibility": true, "OwnCloudUsePreviewLinks": true, "OwnCloudAppendFileNameToURL": false, "OwnCloudAutoExpire": true
+    });
+    let parsed = parse_uploaders_config(&config.to_string(), &fake_dpapi).unwrap();
+    let cloud = &parsed.destinations[0];
+    assert_eq!((cloud.kind, cloud.config.preset), (UploaderKind::Nextcloud, ProviderPreset::Nextcloud));
+    let settings = cloud.config.nextcloud.as_ref().unwrap();
+    assert_eq!(settings.server, "https://example.com/nextcloud");
+    assert_eq!(settings.folder, "ShareX");
+    assert_eq!(settings.user_id, "");
+    assert_eq!(settings.links, crate::destinations::NextcloudLinks::Download);
+    assert_eq!(cloud.config.endpoint, "https://example.com/nextcloud/remote.php/dav/files/me@example.com/ShareX");
+    assert_eq!(cloud.config.public_base_url, "");
+    assert_eq!(cloud.access_key_id, "me@example.com");
+    assert_eq!(cloud.secret, Secret::Known("app password".into()));
+    let note = cloud.notes.iter().find(|note| note.starts_with("Not imported")).unwrap();
+    assert!(note.contains("OwnCloudUsePreviewLinks") && note.contains("OwnCloudAutoExpire") && !note.contains("AppendFileName"), "{note}");
+    // Share pages without the direct link.
+    let page = serde_json::json!({ "OwnCloudHost": "cloud.example.com", "OwnCloudUsername": "me", "OwnCloudPassword": "pw", "OwnCloudPath": "", "OwnCloudCreateShare": true });
+    let parsed = parse_uploaders_config(&page.to_string(), &no_dpapi).unwrap();
+    let settings = parsed.destinations[0].config.nextcloud.clone().unwrap();
+    assert_eq!((settings.links, settings.folder.as_str()), (crate::destinations::NextcloudLinks::Page, ""));
+    assert!(parsed.destinations[0].notes.is_empty(), "{:?}", parsed.destinations[0].notes);
+}
+
+#[test]
+fn imports_imgur_with_its_client_id_to_enter() {
+    let anonymous = serde_json::json!({ "ImgurAccountType": "Anonymous", "ImgurDirectLink": true, "ImgurThumbnailType": null });
+    let parsed = parse_uploaders_config(&anonymous.to_string(), &no_dpapi).unwrap();
+    let imgur = &parsed.destinations[0];
+    assert_eq!((imgur.kind, imgur.config.preset), (UploaderKind::Imgur, ProviderPreset::CustomHttp));
+    assert_eq!(imgur.config.upload_provider.as_deref(), Some("imgur"));
+    assert_eq!(imgur.config.endpoint, "https://api.imgur.com/3/image");
+    let uploader = imgur.config.http_uploader.as_ref().unwrap();
+    assert_eq!(uploader.file_field, "image");
+    assert_eq!(uploader.headers[0].value, "Client-ID {token}");
+    assert!(imgur.needs_secret());
+    assert_eq!(imgur.notes, ["Enter your Imgur Client ID."]);
+    // A signed-in account: uploads go up anonymously; page links, albums
+    // and thumbnails are named.
+    let user = serde_json::json!({
+        "ImgurAccountType": 1, "ImgurOAuth2Info": { "Client_ID": "sharex" }, "ImgurDirectLink": false,
+        "ImgurUploadSelectedAlbum": true, "ImgurThumbnailType": "Large_Thumbnail"
+    });
+    let parsed = parse_uploaders_config(&user.to_string(), &no_dpapi).unwrap();
+    assert_eq!(parsed.destinations[0].notes.len(), 5, "{:?}", parsed.destinations[0].notes);
+    // Not set up at all: nothing.
+    assert!(parse_uploaders_config("{}", &no_dpapi).unwrap().destinations.is_empty());
+}
+
+#[test]
+fn imports_shared_folders_as_local_folders() {
+    let config = serde_json::json!({
+        "LocalhostAccountList": [
+            {
+                "Name": "IIS", "LocalhostRoot": "C:\\inetpub\\wwwroot", "Port": 8080, "UserName": null, "Password": null,
+                "SubFolderPath": "shots", "HttpHomePath": "files.example.com", "HttpHomePathAutoAddSubFolderPath": false,
+                "HttpHomePathNoExtension": false
+            },
+            { "Name": "Plain", "LocalhostRoot": "D:\\Share", "Port": 0, "SubFolderPath": "%y", "HttpHomePath": "", "HttpHomePathAutoAddSubFolderPath": true },
+            { "Name": "Nothing", "LocalhostRoot": "" }
+        ]
+    });
+    let parsed = parse_uploaders_config(&config.to_string(), &no_dpapi).unwrap();
+    assert_eq!(parsed.skipped.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["Nothing"]);
+    let iis = &parsed.destinations[0];
+    assert_eq!((iis.kind, iis.config.preset), (UploaderKind::LocalFolder, ProviderPreset::LocalFolder));
+    assert_eq!(iis.config.endpoint, "C:\\inetpub\\wwwroot\\shots");
+    assert_eq!(iis.config.object_path_template, "{filename}.{ext}");
+    assert_eq!(iis.config.public_base_url, "https://files.example.com:8080");
+    assert!(!iis.needs_secret());
+    let plain = &parsed.destinations[1];
+    assert_eq!(plain.config.endpoint, "D:\\Share");
+    assert_eq!(plain.config.object_path_template, "{year}/{filename}.{ext}");
+    assert_eq!(plain.config.public_base_url, "");
+    assert!(plain.sharex_base_url.is_none());
 }

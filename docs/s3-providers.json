@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "verifiedAt": "2026-11-30",
-  "note": "S3-compatible services offered under Other S3-Compatible. Every app ships a copy (Windows: src-tauri embeds this file; mobile: src/lib/storage/s3-providers.json). Facts from each provider's own docs on verifiedAt; see docs/s3-providers.md. {region} and {bucket} are filled in by the form.",
+  "pricesAsOf": "2026-12-06",
+  "note": "S3-compatible services offered under Other S3-Compatible. Every app ships a copy (Windows: src-tauri embeds this file; mobile: src/lib/storage/s3-providers.json). Facts from each provider's own docs on verifiedAt; see docs/s3-providers.md. {region} and {bucket} are filled in by the form. Prices (pricesAsOf, presetPrices, price per provider) are approximate list prices for Statistics; see docs/library.md, \"Price data\", and docs/s3-providers.md, \"Prices\".",
   "providers": [
     {
       "id": "wasabi",
@@ -30,7 +31,16 @@
       "publicURL": "https://{bucket}.s3.{region}.wasabisys.com",
       "lifecycle": true,
       "publicBuckets": "limited",
-      "docs": "https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions"
+      "docs": "https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.00799,
+        "minimumBilledGB": 1000,
+        "minimumDays": 90,
+        "egress": "Egress free up to the amount stored.",
+        "source": "https://wasabi.com/pricing"
+      }
     },
     {
       "id": "hetzner",
@@ -46,7 +56,16 @@
       "publicURL": "https://{bucket}.{region}.your-objectstorage.com",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools"
+      "docs": "https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools",
+      "price": {
+        "currency": "EUR",
+        "unit": "GB",
+        "perGBMonth": 0.00635,
+        "baseMonthly": 6.49,
+        "includedGB": 1000,
+        "note": "Billed while any bucket exists (0.0087 EUR per TB-hour past the included TB).",
+        "source": "https://www.hetzner.com/storage/object-storage/"
+      }
     },
     {
       "id": "tigris",
@@ -58,7 +77,15 @@
       "publicURL": "https://{bucket}.t3.tigrisfiles.io",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://www.tigrisdata.com/docs/api/s3/"
+      "docs": "https://www.tigrisdata.com/docs/api/s3/",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.02,
+        "freeGB": 5,
+        "egress": "Egress free.",
+        "source": "https://www.tigrisdata.com/pricing.md"
+      }
     },
     {
       "id": "storj",
@@ -70,7 +97,15 @@
       "publicURL": null,
       "lifecycle": false,
       "publicBuckets": "no",
-      "docs": "https://storj.dev/dcs/api/s3/s3-compatibility"
+      "docs": "https://storj.dev/dcs/api/s3/s3-compatibility",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.007,
+        "minimumMonthly": 5,
+        "minimumDays": 30,
+        "source": "https://storj.io/pricing"
+      }
     },
     {
       "id": "idrive-e2",
@@ -103,7 +138,16 @@
       "publicURL": null,
       "lifecycle": true,
       "publicBuckets": "no",
-      "docs": "https://www.idrive.com/s3-storage-e2/e2-endpoint-urls"
+      "docs": "https://www.idrive.com/s3-storage-e2/e2-endpoint-urls",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.006,
+        "minimumBilledGB": 1000,
+        "note": "Billed per TB.",
+        "egress": "Egress free up to 3x the amount stored.",
+        "source": "https://www.idrive.com/s3-storage-e2/pricing"
+      }
     },
     {
       "id": "scaleway",
@@ -120,7 +164,15 @@
       "publicURL": "https://{bucket}.s3.{region}.scw.cloud",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://www.scaleway.com/en/docs/object-storage/concepts/"
+      "docs": "https://www.scaleway.com/en/docs/object-storage/concepts/",
+      "price": {
+        "currency": "EUR",
+        "unit": "GB",
+        "perGBMonth": 0.016,
+        "note": "Multi-AZ fr-par, 0.000022 EUR per GB-hour.",
+        "egress": "75 GB of egress a month free (unverified).",
+        "source": "https://api.scaleway.com/"
+      }
     },
     {
       "id": "ovhcloud",
@@ -146,7 +198,15 @@
       "publicURL": "https://{bucket}.s3.{region}.io.cloud.ovh.net",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://docs.ovhcloud.com/en/guides/storage-and-backup/object-storage/s3-location"
+      "docs": "https://docs.ovhcloud.com/en/guides/storage-and-backup/object-storage/s3-location",
+      "price": {
+        "currency": "EUR",
+        "unit": "GiB",
+        "perGBMonth": 0.0071,
+        "note": "1-AZ. 3-AZ regions (Paris, Milan) about 0.014.",
+        "egress": "Egress free.",
+        "source": "https://www.ovhcloud.com/en-ie/public-cloud/prices/"
+      }
     },
     {
       "id": "akamai",
@@ -183,7 +243,15 @@
       "publicURL": "https://{bucket}.{region}.linodeobjects.com",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://techdocs.akamai.com/cloud-computing/docs/endpoint-types"
+      "docs": "https://techdocs.akamai.com/cloud-computing/docs/endpoint-types",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.02,
+        "baseMonthly": 5,
+        "includedGB": 250,
+        "source": "https://www.akamai.com/cloud/pricing/object-storage"
+      }
     },
     {
       "id": "vultr",
@@ -215,7 +283,16 @@
       "publicURL": "https://{bucket}.{region}.vultrobjects.com",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://docs.vultr.com/products/storage/object-storage/s3-compatibility-matrix"
+      "docs": "https://docs.vultr.com/products/storage/object-storage/s3-compatibility-matrix",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.018,
+        "baseMonthly": 18,
+        "includedGB": 1000,
+        "note": "Standard tier.",
+        "source": "https://docs.vultr.com/support/platform/billing/how-is-object-storage-billed"
+      }
     },
     {
       "id": "yandex",
@@ -227,7 +304,15 @@
       "publicURL": "https://storage.yandexcloud.net/{bucket}",
       "lifecycle": true,
       "publicBuckets": "yes",
-      "docs": "https://yandex.cloud/en/docs/storage/s3"
+      "docs": "https://yandex.cloud/en/docs/storage/s3",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.0195,
+        "freeGB": 1,
+        "note": "Customers of the Russian entity pay in RUB.",
+        "source": "https://docs.yandex.cloud/int/en/storage/pricing.md"
+      }
     },
     {
       "id": "filebase",
@@ -239,7 +324,17 @@
       "publicURL": "https://{bucket}.s3.filebase.io",
       "lifecycle": false,
       "publicBuckets": "yes",
-      "docs": "https://filebase.com/docs/s3-api/overview"
+      "docs": "https://filebase.com/docs/s3-api/overview",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.015,
+        "freePlanGB": 5,
+        "baseMonthly": 7.5,
+        "includedGB": 500,
+        "note": "Pro plan.",
+        "source": "https://filebase.com/pricing/"
+      }
     },
     {
       "id": "synology-c2",
@@ -255,7 +350,8 @@
       "publicURL": null,
       "lifecycle": false,
       "publicBuckets": "no",
-      "docs": "https://kb.synology.com/en-global/C2/tutorial/C2_Object_Storage_Compatible_API"
+      "docs": "https://kb.synology.com/en-global/C2/tutorial/C2_Object_Storage_Compatible_API",
+      "price": null
     },
     {
       "id": "bunny",
@@ -276,7 +372,60 @@
       "publicURL": null,
       "lifecycle": false,
       "publicBuckets": "no",
-      "docs": "https://bunny.net/docs/storage/s3"
+      "docs": "https://bunny.net/docs/storage/s3",
+      "price": {
+        "currency": "USD",
+        "unit": "GB",
+        "perGBMonth": 0.01,
+        "minimumMonthly": 1,
+        "note": "One region; each extra region costs more.",
+        "source": "https://bunny.net/pricing/storage/"
+      }
     }
-  ]
+  ],
+  "presetPrices": {
+    "cloudflareR2": {
+      "currency": "USD",
+      "unit": "GB",
+      "perGBMonth": 0.015,
+      "freeGB": 10,
+      "egress": "Egress free.",
+      "source": "https://developers.cloudflare.com/r2/pricing/"
+    },
+    "amazonS3": {
+      "currency": "USD",
+      "unit": "GB",
+      "perGBMonth": 0.023,
+      "note": "S3 Standard, us-east-1, first 50 TB; other regions differ.",
+      "egress": "Egress about 0.09 USD/GB after 100 GB free a month.",
+      "source": "https://aws.amazon.com/s3/pricing/"
+    },
+    "backblazeB2": {
+      "currency": "USD",
+      "unit": "GB",
+      "perGBMonth": 0.00695,
+      "freeGB": 10,
+      "egress": "Egress free up to 3x the amount stored.",
+      "source": "https://www.backblaze.com/cloud-storage/pricing"
+    },
+    "digitalOceanSpaces": {
+      "currency": "USD",
+      "unit": "GiB",
+      "perGBMonth": 0.02,
+      "baseMonthly": 5,
+      "includedGB": 250,
+      "egress": "1 TiB of egress included.",
+      "source": "https://www.digitalocean.com/pricing/spaces-object-storage"
+    },
+    "minIO": {
+      "currency": "USD",
+      "unit": "GB",
+      "perGBMonth": 0,
+      "note": "Self-hosted: the cost is your own disks."
+    },
+    "customS3": null,
+    "webdav": null,
+    "sftp": null,
+    "customHTTP": null
+  }
 }

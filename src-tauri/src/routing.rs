@@ -133,11 +133,15 @@ fn extension_of(filename: &str) -> Option<String> {
 /// default destination wins when it's one of them, otherwise the first.
 pub fn route<'a>(destinations: &'a [DestinationConfig], default_id: Option<&str>, filename: &str) -> Option<&'a DestinationConfig> {
     let extension = extension_of(filename)?;
+    // A destination that takes only some files (Immich: photos and videos;
+    // Imgur: images) is skipped for the others.
+    let destinations: Vec<&'a DestinationConfig> = destinations.iter().filter(|destination| destination.takes(filename)).collect();
     let pick = |matches: Vec<&'a DestinationConfig>| -> Option<&'a DestinationConfig> {
         matches.iter().copied().find(|destination| Some(destination.id.as_str()) == default_id).or_else(|| matches.first().copied())
     };
     let claiming_extension: Vec<&DestinationConfig> = destinations
         .iter()
+        .copied()
         .filter(|destination| destination.use_for.as_ref().is_some_and(|routing| routing.extensions.contains(&extension)))
         .collect();
     if let Some(destination) = pick(claiming_extension) {
@@ -146,6 +150,7 @@ pub fn route<'a>(destinations: &'a [DestinationConfig], default_id: Option<&str>
     let kind = FileKind::of(&extension)?;
     let claiming_kind: Vec<&DestinationConfig> = destinations
         .iter()
+        .copied()
         .filter(|destination| destination.use_for.as_ref().is_some_and(|routing| routing.kinds.contains(&kind)))
         .collect();
     pick(claiming_kind)

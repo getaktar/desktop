@@ -3,6 +3,9 @@
 //! goes on the clipboard. Nothing is uploaded. Windows reads with its own
 //! OCR (Windows.Media.Ocr, in the languages installed for the user); Linux
 //! with Tesseract when it's installed.
+//!
+//! The Library's text index (`library::text_index`) reads uploaded images
+//! with the same engines (`read_in_background`, `engine_label`).
 
 use std::path::Path;
 
@@ -14,12 +17,14 @@ use crate::t;
 /// What reading the image came to.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-enum Reading {
+pub(crate) enum Reading {
     Text(String),
     Nothing,
     /// The reader itself isn't there (Tesseract on Linux, an OCR language
     /// on Windows), with what to do about it.
     Unavailable(String),
+    /// The engine can't take this file (a format it can't decode).
+    Unreadable,
 }
 
 /// Starts it from the tray, the panel or its shortcut.
@@ -28,7 +33,7 @@ pub fn start(core: &SharedCore) {
     tauri::async_runtime::spawn(async move {
         let Some((input, snapshot)) = crate::capture::screenshot_for_reading(&core).await else { return };
         let path = input.path.clone();
-        let reading = tauri::async_runtime::spawn_blocking(move || read(&path)).await.unwrap_or(Reading::Nothing);
+        let reading = tauri::async_runtime::spawn_blocking(move || read(&path, false)).await.unwrap_or(Reading::Nothing);
         if input.temporary {
             let _ = std::fs::remove_file(&input.path);
         }
@@ -67,15 +72,59 @@ fn tidy(text: &str) -> String {
     text.lines().map(str::trim_end).filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// Reads an uploaded image for the text index, at low priority.
+pub(crate) fn read_in_background(path: &Path) -> Reading {
+    read(path, true)
+}
+
+/// What the index records as the engine that read an image, with its
+/// languages ("winocr:en-US,tr", "tesseract:eng+tur"); None when there's
+/// no reader on this PC. A change of languages re-reads images where
+/// nothing was found.
 #[cfg(windows)]
-fn read(path: &Path) -> Reading {
+pub(crate) fn engine_label() -> Option<String> {
+    use windows::Media::Ocr::OcrEngine;
+    OcrEngine::TryCreateFromUserProfileLanguages().ok()?;
+    let languages = OcrEngine::AvailableRecognizerLanguages().ok()?;
+    let mut tags: Vec<String> = languages.into_iter().filter_map(|language| language.LanguageTag().ok()).map(|tag| tag.to_string()).collect();
+    tags.sort();
+    Some(format!("winocr:{}", tags.join(",")))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn engine_label() -> Option<String> {
+    let languages = tesseract_languages()?;
+    Some(format!("tesseract:{}", languages.join("+")))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) fn engine_label() -> Option<String> {
+    None
+}
+
+/// Settings' hint when there's no reader for the text index.
+pub(crate) fn unavailable_hint() -> Option<String> {
+    if engine_label().is_some() {
+        return None;
+    }
+    if cfg!(windows) {
+        Some(t!("Windows has no text recognition for your languages. Add a language with Optical character recognition in Settings > Time & language > Language & region."))
+    } else if cfg!(target_os = "linux") {
+        Some(t!("Install tesseract-ocr to search text in images."))
+    } else {
+        Some(t!("Text in images can’t be read on this system."))
+    }
+}
+
+#[cfg(windows)]
+fn read(path: &Path, _background: bool) -> Reading {
     match windows_ocr(path) {
         Ok(Some(text)) if !tidy(&text).is_empty() => Reading::Text(tidy(&text)),
         Ok(Some(_)) => Reading::Nothing,
         Ok(None) => Reading::Unavailable(t!("Windows has no text recognition for your languages. Add a language with Optical character recognition in Settings > Time & language > Language & region.")),
         Err(error) => {
             log::warn!("Text recognition failed: {error}");
-            Reading::Nothing
+            Reading::Unreadable
         }
     }
 }
@@ -108,22 +157,51 @@ fn windows_ocr(path: &Path) -> windows::core::Result<Option<String>> {
     Ok(Some(lines.join("\n")))
 }
 
+/// The languages Tesseract has installed, or None when it isn't there.
 #[cfg(target_os = "linux")]
-fn read(path: &Path) -> Reading {
+fn tesseract_languages() -> Option<Vec<String>> {
+    let output = std::process::Command::new("tesseract").arg("--list-langs").output().ok()?;
+    let mut languages: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|language| !language.is_empty() && *language != "osd")
+        .map(str::to_string)
+        .collect();
+    languages.sort();
+    Some(languages)
+}
+
+#[cfg(target_os = "linux")]
+fn read(path: &Path, background: bool) -> Reading {
     // `tesseract <image> stdout` prints the text; the languages are the
     // ones installed (English at least), all of them tried together.
-    let languages = std::process::Command::new("tesseract")
-        .arg("--list-langs")
-        .output()
-        .ok()
-        .map(|output| String::from_utf8_lossy(&output.stdout).lines().skip(1).filter(|l| *l != "osd").map(str::to_string).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let mut command = std::process::Command::new("tesseract");
-    command.arg(path).arg("stdout");
+    let languages = tesseract_languages().unwrap_or_default();
+    // Leptonica doesn't read every format: a WebP or the like is turned
+    // into a PNG first; one the image crate can't decode either is skipped.
+    let converted = convert_for_tesseract(path);
+    let input = match &converted {
+        Some(Ok(png)) => png.as_path(),
+        Some(Err(())) => return Reading::Unreadable,
+        None => path,
+    };
+    // The text index reads in the background: Tesseract runs niced.
+    let mut command = if background {
+        let mut command = std::process::Command::new("nice");
+        command.args(["-n", "10", "tesseract"]);
+        command
+    } else {
+        std::process::Command::new("tesseract")
+    };
+    command.arg(input).arg("stdout");
     if !languages.is_empty() {
         command.arg("-l").arg(languages.join("+"));
     }
-    match command.output() {
+    let output = command.output();
+    if let Some(Ok(png)) = &converted {
+        let _ = std::fs::remove_file(png);
+    }
+    match output {
         Err(_) => Reading::Unavailable(t!("Install Tesseract (the tesseract-ocr package) to copy text from the screen, then try again.")),
         Ok(output) if !output.status.success() => {
             log::warn!("tesseract: {}", String::from_utf8_lossy(&output.stderr).trim());
@@ -140,10 +218,27 @@ fn read(path: &Path) -> Reading {
     }
 }
 
+/// A PNG copy of an image Tesseract can't open itself (WebP, AVIF, HEIC
+/// by magic number), or None when it can.
+#[cfg(target_os = "linux")]
+fn convert_for_tesseract(path: &Path) -> Option<Result<std::path::PathBuf, ()>> {
+    use std::io::Read as _;
+    let mut head = [0u8; 16];
+    let read = std::fs::File::open(path).and_then(|mut file| file.read(&mut head)).unwrap_or(0);
+    let head = &head[..read];
+    let webp = head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP";
+    let iso_media = head.len() >= 12 && &head[4..8] == b"ftyp";
+    if !webp && !iso_media {
+        return None;
+    }
+    let png = path.with_extension("ocr.png");
+    Some(image::open(path).ok().and_then(|picture| picture.save_with_format(&png, image::ImageFormat::Png).ok()).map(|()| png).ok_or(()))
+}
+
 /// The Mac app reads text itself; the desktop app built for the Mac is only
 /// for development.
 #[cfg(not(any(windows, target_os = "linux")))]
-fn read(_path: &Path) -> Reading {
+fn read(_path: &Path, _background: bool) -> Reading {
     Reading::Nothing
 }
 

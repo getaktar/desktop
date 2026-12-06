@@ -347,7 +347,7 @@ fn review(core: &SharedCore, parsed: &Parsed, history: &[HistoryEntry], source: 
             public_base_url: candidate.config.public_base_url.clone(),
             template: candidate.config.object_path_template.clone(),
             notes: candidate.notes.clone(),
-            needs_secret: !matches!(candidate.secret, Secret::Known(_)),
+            needs_secret: candidate.needs_secret(),
             needs_endpoint: candidate.config.endpoint.is_empty(),
             already_in_aktar: existing_match(candidate, &existing).is_some(),
         })
@@ -433,10 +433,17 @@ pub async fn sharex_import(core: Core<'_>, choices: ImportChoices) -> Result<Sha
         if let Some(secret) = choice.secret_access_key.as_deref().map(str::trim).filter(|secret| !secret.is_empty()) {
             candidate.secret = Secret::Known(secret.to_string());
         }
+        // A local folder has no secret.
+        if candidate.kind == UploaderKind::LocalFolder {
+            candidate.secret = Secret::Known(String::new());
+        }
         let Secret::Known(secret) = candidate.secret.clone() else {
             let message = match candidate.kind {
-                UploaderKind::Sftp | UploaderKind::OwnCloud | UploaderKind::Webdav => t!("Enter the password."),
+                UploaderKind::Sftp | UploaderKind::OwnCloud | UploaderKind::Webdav | UploaderKind::Ftp | UploaderKind::Nextcloud => t!("Enter the password."),
                 UploaderKind::AmazonS3 | UploaderKind::BackblazeB2 => t!("Enter the secret key."),
+                UploaderKind::Imgur => t!("Enter your Imgur Client ID."),
+                UploaderKind::Github => t!("Enter the token."),
+                UploaderKind::LocalFolder => String::new(),
             };
             fail(&mut failures, message);
             continue;
@@ -449,7 +456,8 @@ pub async fn sharex_import(core: Core<'_>, choices: ImportChoices) -> Result<Sha
             authorize(&mut candidate).await;
         }
         if candidate.config.endpoint.is_empty() {
-            fail(&mut failures, t!("Enter the S3 endpoint."));
+            let message = if candidate.kind == UploaderKind::LocalFolder { t!("Choose the folder.") } else { t!("Enter the S3 endpoint.") };
+            fail(&mut failures, message);
             continue;
         }
         let keys = StorageCredentials {

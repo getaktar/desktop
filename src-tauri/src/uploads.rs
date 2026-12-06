@@ -973,7 +973,7 @@ fn early_link_still_points(early: &EarlyLink, copied_from: &DestinationConfig, c
         && copied_from.bucket == current.bucket
         && copied_from.region == current.region;
     let signed_elsewhere = early.temporary_expires_at.is_some() && !same_storage;
-    current.capabilities().keys && !encrypts && !signed_elsewhere && copied == output::resolve_public_url(&current.public_base_url, &early.object_key)
+    current.capabilities().key_links && !encrypts && !signed_elsewhere && copied == output::resolve_public_url(&current.public_base_url, &early.object_key)
 }
 
 /// Stops the job: in-flight parts stop and its multipart upload is aborted.
@@ -1143,6 +1143,9 @@ struct Outcome {
     early_attempt: Option<crate::short_links::Attempt>,
     /// The share page written for it, if any; `link` is then the page's.
     page: Option<SharedPage>,
+    /// The file whose bytes went up (after conversion, watermark and
+    /// metadata removal; before encryption), staged for the text index.
+    uploaded_path: PathBuf,
     _scratch: Scratch,
 }
 
@@ -1453,6 +1456,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                     byte_size: record.byte_size,
                     deletion_url: None,
                     thumbnail_url: None,
+                    remote: record.remote.clone(),
                 },
                 link: page.as_ref().map_or(link, |page| page.link.clone()),
                 filename,
@@ -1463,6 +1467,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                 early: None,
                 early_attempt: None,
                 page,
+                uploaded_path: plain_path.clone(),
                 _scratch: scratch,
             });
         }
@@ -1536,6 +1541,11 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         (None, Some(session)) => session.object_key.clone(),
         (None, None) => object_key_for(input, destination, &filename, hashes.as_ref(), new_extension),
     };
+    // History sync's folder is never written by an upload (a path
+    // template, a watched folder, the local API, the bucket browser).
+    if has_keys {
+        crate::bucket::check_not_sync(&object_key)?;
+    }
     // A converted photo going to a name picked in the bucket browser must
     // not land on another file that has its new name.
     if let (Some(original), true, None, true) = (&input.object_key, new_extension.is_some(), &resumed, has_keys) {
@@ -1568,7 +1578,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // Instant link: the link is copied now, before the bytes go, and the
     // upload is kept until they're there (docs/capture-and-instant-links.md).
     let mut early = context.early_link.clone();
-    if early.is_none() && has_keys && encryption.is_none() && core.settings.get().copy_link_right_away && quick_share::can_copy_early(input, context.action_id.is_some()) {
+    if early.is_none() && has_keys && destination.capabilities().key_links && encryption.is_none() && core.settings.get().copy_link_right_away && quick_share::can_copy_early(input, context.action_id.is_some()) {
         early = Some(quick_share::copy_early_link(core, job_id, input, destination, &provider, &object_key, &filename, wants_page).await);
     }
     // Offline, the upload waits for the network right away rather than
@@ -1600,8 +1610,11 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                         let name = crate::bucket::split_key(&object_key).1;
                         key = crate::bucket::available_key(&provider, name, folder, &taken).await?;
                     }
-                    // A custom uploader's link comes from its answer.
-                    result => return result.map(|result| (key, (!has_keys).then_some(result))),
+                    // A custom uploader's link comes from its answer, as do
+                    // links that aren't made from the key (Nextcloud's
+                    // shares, pCloud's links) and the storage's own names
+                    // for the file (`remote`).
+                    result => return result.map(|result| (key, Some(result))),
                 }
             }
         }
@@ -1615,8 +1628,14 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     loop {
         tokio::select! {
             result = &mut upload => {
-                let (object_key, answered): (String, Option<UploadResult>) = result?;
+                let (object_key, mut answered): (String, Option<UploadResult>) = result?;
                 let object_key = answered.as_ref().map_or(object_key, |answered| answered.object_key.clone());
+                // A link that isn't the key's, for an upload that didn't
+                // say it (a {short} key's): the storage makes one.
+                if answered.is_none() && has_keys && !destination.capabilities().key_links {
+                    let link = provider.link(&object_key).await?;
+                    answered = Some(UploadResult { object_key: object_key.clone(), public_url: link.url, byte_size: file_size as i64, deletion_url: None, thumbnail_url: None, remote: link.remote });
+                }
                 let public_url = match &answered {
                     Some(answered) => answered.public_url.clone(),
                     None => output::resolve_public_url(&destination.public_base_url, &object_key),
@@ -1683,7 +1702,8 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                         public_url,
                         byte_size: file_size as i64,
                         deletion_url: answered.as_ref().and_then(|answered| answered.deletion_url.clone()),
-                        thumbnail_url: answered.and_then(|answered| answered.thumbnail_url),
+                        thumbnail_url: answered.as_ref().and_then(|answered| answered.thumbnail_url.clone()),
+                        remote: answered.and_then(|answered| answered.remote),
                     },
                     link,
                     filename,
@@ -1694,6 +1714,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                     early,
                     early_attempt,
                     page,
+                    uploaded_path: plain_path.clone(),
                     _scratch: scratch,
                 });
             }
@@ -2180,7 +2201,7 @@ fn set_state(core: &SharedCore, job_id: &str, state: JobState) {
 /// History keeps the public URL; `outcome.link` is what's copied. An
 /// earlier upload whose link is reused stays the one history entry.
 async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig, outcome: Outcome) {
-    let Outcome { input, result, link, filename, content_hash, original_hash, reused, thumbnail, early, early_attempt, page, _scratch } = outcome;
+    let Outcome { input, result, link, filename, content_hash, original_hash, reused, thumbnail, early, early_attempt, page, uploaded_path, _scratch } = outcome;
     let input = &input;
     let was_reused = reused.is_some();
     let replaced = input.replacing.is_some();
@@ -2239,6 +2260,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             });
             let mut record = record;
             core.history.set_http_links(&mut record, result.deletion_url.as_deref(), result.thumbnail_url.as_deref());
+            core.history.set_remote(&mut record, result.remote.as_ref());
             match &thumbnail {
                 Some(data) => core.history.thumbnails.store(&record.id, data),
                 // Nothing could be made from the file itself; downloading
@@ -2255,7 +2277,12 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
     };
     // A custom uploader's upload can only be taken back through its
     // deletion link (docs/custom-uploaders.md).
-    let can_take_back = destination.capabilities().keys || record.as_ref().is_some_and(|record| record.deletion_url.is_some());
+    let can_take_back = record.as_ref().is_some_and(|record| destination.can_delete(record.deletion_url.is_some(), record.remote.as_ref()));
+    // The text index reads a new upload's (or a replaced file's) bytes
+    // (docs/library.md, part 5); a reused link uploaded nothing.
+    if let Some(record) = record.as_ref().filter(|_| !was_reused) {
+        crate::library::text_index::stage_upload(core, record, &uploaded_path);
+    }
     let record_id = record.map(|record| record.id).unwrap_or_default();
     // For Undo: the history entry this upload made (not a reused or
     // replaced one). It's done, so it leaves the outbox.
@@ -2463,10 +2490,18 @@ fn replaced_record(
             encryption: None,
         }),
     };
-    core.history.replaced(
+    let mut replaced = core.history.replaced(
         &target.id,
         Replacement { byte_size: result.byte_size, content_hash, mime_type: &mime_type, expire_after_days: input.expire_after_days() },
-    )
+    )?;
+    // GitHub's new blob, pCloud's new file: what the storage calls it now.
+    if result.remote.is_some() {
+        core.history.set_remote(&mut replaced, result.remote.as_ref());
+    }
+    if !destination.capabilities().key_links && !result.public_url.is_empty() && result.public_url != replaced.public_url {
+        core.history.set_public_url(&mut replaced, &result.public_url);
+    }
+    Some(replaced)
 }
 
 /// After an upload: its thumbnail goes to the bucket when the destination
@@ -2873,13 +2908,11 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
                 let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
                 let storage = crate::storage::backend(&destination, &credentials)?;
                 // A custom uploader's file goes through its deletion link
-                // (docs/custom-uploaders.md, "Deleting"); without one it
-                // can't be deleted from here.
-                if let Some(http) = storage.as_http() {
-                    let Some(deletion_url) = record.deletion_url.as_deref() else {
-                        return Err(t!("The server gave no deletion link for this file, so Aktar can’t delete it.").into());
-                    };
-                    http.delete_link(deletion_url).await?;
+                // (docs/custom-uploaders.md, "Deleting"), an Immich asset
+                // through its record; without them it can't be deleted
+                // from here.
+                if !destination.capabilities().keys {
+                    storage.delete_record(&record).await?;
                     if clean_up_short_links {
                         crate::short_links::clean_up_after_file_deleted(core, &record.id, Some(&destination), &record.local_filename);
                     }
@@ -2891,6 +2924,15 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
                 if to_trash && destination.uses_trash() && !crate::trash::is_trash_key(&record.object_key) {
                     crate::trash::move_to_trash(core, &record, &destination, &storage, crate::util::now_millis()).await?;
                     return Ok(());
+                }
+                // SCP without shell commands can't delete (more-destinations.md).
+                if !destination.capabilities().delete {
+                    return Err(t!("This server doesn’t let Aktar delete files. The file is still on the server.").into());
+                }
+                // A Nextcloud share or pCloud link made for the upload goes
+                // first; one that can't be removed doesn't keep the file.
+                if let Err(error) = storage.forget_links(record.remote.as_ref()).await {
+                    log::debug!("Could not remove the link of {}: {error}", record.object_key);
                 }
                 crate::bucket::delete_object(&storage, &record.object_key, &prefixes).await?;
                 // Its page goes with it, unless other files share it (a
@@ -3140,6 +3182,14 @@ mod tests {
             deletion_url: None,
             has_deletion_url: false,
             remote_thumbnail_url: None,
+            remote: None,
+            starred_at: None,
+            note: None,
+            tag_ids: Vec::new(),
+            collection_ids: Vec::new(),
+            expiry_by_app: false,
+            origin: None,
+            origin_name: None,
         }
     }
 

@@ -119,6 +119,16 @@ jobs:
           cd ../../src-tauri
           cargo test --lib sftp -- --ignored
 
+      # The FTP core (crates/ftp-core, shared with the Mac app) on its own,
+      # and against rclone serve ftp (rclone is installed by the SFTP step;
+      # explicit FTPS needs pyftpdlib, which the live tests skip without).
+      - name: FTP core
+        working-directory: crates/ftp-core
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo test -- --ignored ftp_
+
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"

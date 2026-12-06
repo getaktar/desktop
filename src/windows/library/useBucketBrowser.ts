@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, canDo, errorMessage, events, type BucketObject, type DestinationConfig, type UploadSucceeded } from "../../lib/api";
+import { api, canDo, errorMessage, hasKeyLinks, events, type BucketObject, type DestinationConfig, type UploadSucceeded } from "../../lib/api";
 import { folderDisplayName, nameOfKey, parentOfFolder, parentOfKey, resolvePublicUrl, storageRootName } from "../../lib/format";
 import { useTauriEvent } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -268,6 +268,45 @@ export function useBucketBrowser(destination: DestinationConfig) {
 
   const publicURL = useCallback((key: string) => resolvePublicUrl(destination.publicBaseURL, key), [destination.publicBaseURL]);
 
+  /** Whether a file's link is its key's (`publicURL`); otherwise the
+   * storage makes it on request (a Nextcloud share, a pCloud link). */
+  const keyLinks = hasKeyLinks(destination);
+  const madeLinks = useRef(new Map<string, string>());
+  useEffect(() => madeLinks.current.clear(), [id]);
+  /** A file's link: its key's, or one asked from the storage (the row
+   * shows as busy meanwhile), kept for this session. */
+  const linkFor = useCallback(
+    async (key: string) => {
+      if (keyLinks) return resolvePublicUrl(destination.publicBaseURL, key);
+      const made = madeLinks.current.get(key);
+      if (made) return made;
+      setBusy(key, true);
+      try {
+        const url = await api.bucketLink(id, key);
+        madeLinks.current.set(key, url);
+        return url;
+      } finally {
+        setBusy(key, false);
+      }
+    },
+    [id, keyLinks, destination.publicBaseURL],
+  );
+  /** Copies the links of `keys`, one a line, each formatted by `format`;
+   * false when one couldn't be made (the error is shown). */
+  const copyLinks = useCallback(
+    async (keys: string[], format?: (url: string, key: string) => string) => {
+      try {
+        const urls = await Promise.all(keys.map((key) => linkFor(key)));
+        await api.copyText(urls.map((url, index) => (format ? format(url, keys[index]) : url)).join("\n"));
+        return true;
+      } catch (error) {
+        setActionError(errorMessage(error));
+        return false;
+      }
+    },
+    [linkFor],
+  );
+
   const temporaryURL = useCallback((key: string, seconds: number) => api.bucketPresign(id, key, seconds), [id]);
 
   /** Previews use presigned links (cached for most of their hour), so they
@@ -277,7 +316,9 @@ export function useBucketBrowser(destination: DestinationConfig) {
   const signsLinks = canDo(destination, "temporaryLinks");
   const previewURL = useCallback(
     async (key: string) => {
-      if (!signsLinks) return resolvePublicUrl(destination.publicBaseURL, key);
+      // Without a link of its own, the preview reads the file through the
+      // storage.
+      if (!signsLinks) return keyLinks ? resolvePublicUrl(destination.publicBaseURL, key) : null;
       const cached = previewURLs.current.get(key);
       if (cached && cached.expires > Date.now()) return cached.url;
       try {
@@ -288,7 +329,7 @@ export function useBucketBrowser(destination: DestinationConfig) {
         return null;
       }
     },
-    [id, signsLinks, destination.publicBaseURL],
+    [id, signsLinks, keyLinks, destination.publicBaseURL],
   );
 
   // MARK: Actions
@@ -443,6 +484,9 @@ export function useBucketBrowser(destination: DestinationConfig) {
     reload,
     loadMore,
     publicURL,
+    keyLinks,
+    linkFor,
+    copyLinks,
     temporaryURL,
     previewURL,
     upload,

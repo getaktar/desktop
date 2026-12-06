@@ -28,24 +28,64 @@ import {
   DismissRegular,
   MoreHorizontalRegular,
   QrCodeRegular,
+  StarRegular,
   TrayItemAddRegular,
 } from "@fluentui/react-icons";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ConfirmDialog, ContextMenu, MenuEntries, type ContextMenuState, type MenuEntry } from "../../components/Dialogs";
+import { AlertDialog, ConfirmDialog, ContextMenu, MenuEntries, PromptDialog, type ContextMenuState, type MenuEntry } from "../../components/Dialogs";
 import { ExpiryBadge, FileIcon, Thumbnail, useThumbnailURL } from "../../components/FileVisuals";
 import { JobStatusLine } from "../../components/JobStatus";
 import { FallbackImage, Preview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { shortLinkMenu } from "../../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../../components/temporaryLinkMenu";
-import { api, canDeleteRemotely, destinationOf, errorMessage, hasKeys, usesTrash, type DestinationConfig, type Job, type UploadRecord } from "../../lib/api";
-import { dayBucket, deleteMessage, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay } from "../../lib/format";
+import {
+  api,
+  canDeleteRemotely,
+  canDo,
+  destinationOf,
+  errorMessage,
+  expiryDurations,
+  hasKeys,
+  presetCapabilities,
+  temporaryLinkDurations,
+  usesTrash,
+  type DestinationConfig,
+  type Job,
+  type UploadRecord,
+} from "../../lib/api";
+import { dayBucket, deleteMessage, durationLabel, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay, temporaryLinkTitle } from "../../lib/format";
 import { hasTextSelection, useDestinations, useFlag, useHistory, useJobs, useSelection, useSettings } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
+import { complete, completionAt, foldName, libraryApi, type Group, type LibraryOverview, type SearchResult, type Snippet } from "../../lib/library";
 import { DetailRow, LinkSection } from "./BucketView";
+import { useBulkActions, type BulkActions } from "./BulkActions";
+import {
+  CollectionsEditor,
+  FilterChip,
+  NoteEditor,
+  NoteGlyph,
+  SearchHelpButton,
+  SnippetLine,
+  StarButton,
+  StarGlyph,
+  TagChips,
+  TagTokenField,
+  TagsEditor,
+} from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
+
+/** What the History list is narrowed to from the Library sidebar. */
+export type LibraryFilter = { kind: "starred" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
+
+function matchesFilter(record: UploadRecord, filter: LibraryFilter | null) {
+  if (!filter) return true;
+  if (filter.kind === "starred") return !!record.starredAt;
+  if (filter.kind === "tag") return (record.tagIds ?? []).includes(filter.id);
+  return (record.collectionIds ?? []).includes(filter.id);
+}
 
 /** The filter for every watched folder's uploads, next to the destinations. */
 const WATCHED_FILTER = "watched";
@@ -57,13 +97,37 @@ function sourceLabel(record: UploadRecord, t: ReturnType<typeof useI18n>["t"]) {
   return record.source?.startsWith("watchedFolder:") ? t("Watched: {0}", record.sourceName ?? "") : null;
 }
 
-export function HistoryView({ active }: { active: boolean }) {
+export function HistoryView({
+  active,
+  filter,
+  onClearFilter,
+  overview,
+  selectRequest,
+  onSelectHandled,
+}: {
+  active: boolean;
+  filter: LibraryFilter | null;
+  onClearFilter: () => void;
+  overview: LibraryOverview;
+  /** Uploads to select (a gallery's Select Uploads, Statistics' largest files). */
+  selectRequest: string[] | null;
+  onSelectHandled: () => void;
+}) {
   const { t, locale } = useI18n();
   const [records] = useHistory();
+  const bulk = useBulkActions();
+  const [searchResult, setSearchResult] = useState<(SearchResult & { query: string }) | null>(null);
+  const [newCollectionFor, setNewCollectionFor] = useState<string[] | null>(null);
+  const [taggingIds, setTaggingIds] = useState<string[] | null>(null);
+  const [completionIndex, setCompletionIndex] = useState(0);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [jobs] = useJobs();
   const [settings] = useSettings();
   const [searchText, setSearchText] = useState("");
   const [destinationFilter, setDestinationFilter] = useState<string | null>(null);
+  /** History Sync: all devices, destinations on this device only, or the
+   * uploads one device made ("this" for this one). */
+  const [deviceFilter, setDeviceFilter] = useState<string>("all");
   const [pendingDeletion, setPendingDeletion] = useState<UploadRecord[]>([]);
   const [deleting, setDeleting] = useState<Set<string>>(new Set());
   const [deletionErrors, setDeletionErrors] = useState<Record<string, string>>({});
@@ -85,18 +149,73 @@ export function HistoryView({ active }: { active: boolean }) {
 
   const hasWatched = useMemo(() => records.some((record) => record.source?.startsWith("watchedFolder:")), [records]);
 
+  /** Whether the upload's destination is on this device (a synced
+   * record's may not be: shown greyed, storage actions off). */
+  const isHere = (record: UploadRecord) => !!destinationOf(record, destinations);
+  const origins = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const record of records) if (record.origin && !seen.has(record.origin)) seen.set(record.origin, record.originName ?? record.origin);
+    return [...seen.entries()].map(([id, name]) => ({ id, name }));
+  }, [records]);
+  const hasSynced = origins.length > 0 || records.some((record) => !isHere(record));
+  const matchesDevice = (record: UploadRecord) =>
+    deviceFilter === "all" ? true : deviceFilter === "here" ? isHere(record) : deviceFilter === "this" ? !record.origin : record.origin === deviceFilter;
+
+  // The search syntax runs in Rust (library::search), which also reads
+  // the text found in images; the list keeps its last result meanwhile.
+  const query = searchText.trim();
+  useEffect(() => {
+    if (!query) {
+      setSearchResult(null);
+      return;
+    }
+    let current = true;
+    const timer = window.setTimeout(() => {
+      libraryApi
+        .search(query)
+        .then((result) => current && setSearchResult({ ...result, query }))
+        .catch(() => {});
+    }, 150);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [query, records]);
+
   const filtered = useMemo(() => {
-    const query = searchText.trim().toLocaleLowerCase();
+    const matched = query && searchResult ? new Set(searchResult.ids) : null;
     return records.filter(
       (record) =>
+        matchesFilter(record, filter) &&
         (!destinationFilter ||
           (destinationFilter === WATCHED_FILTER ? record.source?.startsWith("watchedFolder:") : record.destinationId === destinationFilter)) &&
-        (!query ||
-          record.localFilename.toLocaleLowerCase().includes(query) ||
-          record.publicUrl.toLocaleLowerCase().includes(query) ||
-          record.objectKey.toLocaleLowerCase().includes(query)),
+        matchesDevice(record) &&
+        (!matched || matched.has(record.id)),
     );
-  }, [records, searchText, destinationFilter]);
+  }, [records, query, searchResult, destinationFilter, filter, deviceFilter, destinations]);
+
+  const snippets: Record<string, Snippet> = query && searchResult ? searchResult.snippets : {};
+  const tags = overview.tags;
+  const collections = overview.collections;
+  const filterGroup =
+    filter?.kind === "tag" ? tags.find((tag) => tag.id === filter.id) : filter?.kind === "collection" ? collections.find((group) => group.id === filter.id) : undefined;
+  const filterLabelText =
+    filter?.kind === "starred"
+      ? t("Starred")
+      : filter?.kind === "tag"
+        ? t("Tag: {0}", filterGroup?.name ?? "")
+        : filter?.kind === "collection"
+          ? t("Collection: {0}", filterGroup?.name ?? "")
+          : null;
+
+  // The tag: / in: name being typed, for the completion menu.
+  const completion = completionAt(searchText);
+  const completions = useMemo(() => {
+    if (!completion) return [];
+    const prefix = foldName(completion.prefix);
+    const groups = completion.kind === "tag" ? tags : collections;
+    return groups.filter((group) => group.foldedName.startsWith(prefix)).slice(0, 8);
+  }, [completion?.kind, completion?.prefix, tags, collections]);
 
   const ids = useMemo(() => filtered.map((record) => record.id), [filtered]);
   const selection = useSelection(ids);
@@ -108,6 +227,17 @@ export function HistoryView({ active }: { active: boolean }) {
   useEffect(() => {
     if (selectionIsEmpty && ids.length > 0) selectRecords([ids[0]]);
   }, [ids, selectionIsEmpty, selectRecords]);
+
+  // Asked from elsewhere (a gallery, Statistics): those uploads selected.
+  useEffect(() => {
+    if (!selectRequest || !active) return;
+    const wanted = selectRequest.filter((id) => ids.includes(id));
+    if (wanted.length > 0 || records.length > 0) {
+      selectRecords(wanted);
+      if (wanted[0]) window.setTimeout(() => document.getElementById(`record-${wanted[0]}`)?.scrollIntoView({ block: "nearest" }), 0);
+      onSelectHandled();
+    }
+  }, [selectRequest, active, ids, records.length, selectRecords, onSelectHandled]);
 
   const sections = useMemo(() => {
     if (filtered.length <= 1) return filtered.length ? [{ key: "all", title: "", records: filtered }] : [];
@@ -159,7 +289,20 @@ export function HistoryView({ active }: { active: boolean }) {
 
   /** What a remote delete can take: a custom uploader's uploads only with
    * the deletion link its server gave. */
-  const deletable = (records: UploadRecord[]) => records.filter((record) => canDeleteRemotely(destinationOf(record, destinations), record));
+  const deletable = (records: UploadRecord[]) => records.filter((record) => isHere(record) && canDeleteRemotely(destinationOf(record, destinations), record));
+
+  const libraryMenu = (targets: UploadRecord[]): MenuEntry[] =>
+    libraryEntries(targets, {
+      t,
+      tags,
+      collections,
+      filter,
+      destinations,
+      bulk,
+      onAddTag: () => setTaggingIds(targets.map((record) => record.id)),
+      onNewCollection: () => setNewCollectionFor(targets.map((record) => record.id)),
+      onError: setLibraryError,
+    });
 
   const recordMenu = (record: UploadRecord): MenuEntry[] => {
     const targets =
@@ -169,19 +312,23 @@ export function HistoryView({ active }: { active: boolean }) {
       return [
         { label: t("Copy {0} URLs", targets.length), onClick: () => copyAll(targets, "url") },
         { label: t("Copy {0} as Markdown", targets.length), onClick: () => copyAll(targets, "markdown") },
+        "divider",
+        ...libraryMenu(targets),
         ...(deletableTargets.length > 0
           ? ([
               "divider",
               {
                 label: t("Delete {0} Remote Files…", deletableTargets.length),
                 destructive: true,
-                onClick: () => setPendingDeletion(deletableTargets),
+                onClick: () => startDelete(deletableTargets),
               },
             ] as MenuEntry[])
           : []),
       ];
     }
     return [
+      ...libraryMenu([record]),
+      "divider",
       ...shortLinkMenu(record, destinations, t, showLinkError),
       { label: t("Copy Markdown"), onClick: () => copyAll([record], "markdown") },
       { label: t("Copy HTML"), onClick: () => copyAll([record], "html") },
@@ -193,11 +340,15 @@ export function HistoryView({ active }: { active: boolean }) {
       "divider",
       // A custom uploader's server names its files: nothing to replace,
       // and only a deletion link it gave deletes one.
-      ...(hasKeys(destinationOf(record, destinations)) ? [{ label: t("Replace File…"), onClick: () => replace(record) }] : []),
-      ...pageLinkMenu(record, t, setPendingClose),
-      ...(canDeleteRemotely(destinationOf(record, destinations), record)
-        ? [{ label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) }]
-        : []),
+      ...(isHere(record)
+        ? [
+            ...(hasKeys(destinationOf(record, destinations)) ? [{ label: t("Replace File…"), onClick: () => replace(record) }] : []),
+            ...pageLinkMenu(record, t, setPendingClose),
+            ...(canDeleteRemotely(destinationOf(record, destinations), record)
+              ? [{ label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) }]
+              : []),
+          ]
+        : [notHereEntry(record, t)]),
       { label: t("Remove from History"), destructive: true, onClick: () => removeFromHistory([record]) },
     ];
   };
@@ -208,6 +359,20 @@ export function HistoryView({ active }: { active: boolean }) {
     const path = await openDialog({ multiple: false, directory: false });
     if (typeof path !== "string") return;
     api.replaceUpload(record.id, path).catch((error) => showLinkError(errorMessage(error)));
+  };
+
+  /** More than one: the bulk delete with its result sheet (3.7). */
+  const startDelete = (targets: UploadRecord[]) => {
+    if (targets.length > 1) {
+      bulk.start({ kind: "delete", ids: targets.map((record) => record.id), trash: allUseTrash(targets, destinations) });
+    } else {
+      setPendingDeletion(targets);
+    }
+  };
+
+  const toggleStar = (targets: UploadRecord[]) => {
+    const star = !targets.every((record) => record.starredAt);
+    void starUploads(targets, star, bulk, t, setLibraryError);
   };
 
   const chooseAndUpload = async () => {
@@ -233,7 +398,9 @@ export function HistoryView({ active }: { active: boolean }) {
       } else if (event.ctrlKey && event.key.toLowerCase() === "a") {
         selection.set(ids);
       } else if (event.key === "Delete" && deletable(selectedRecords).length > 0) {
-        setPendingDeletion(deletable(selectedRecords));
+        startDelete(deletable(selectedRecords));
+      } else if (event.key.toLowerCase() === "s" && !event.ctrlKey && !event.altKey && !event.metaKey && selectedRecords.length > 0) {
+        toggleStar(selectedRecords);
       } else if (event.key === "Enter" && selectedRecords.length === 1) {
         api.openUrl(recordLink(selectedRecords[0]));
       } else {
@@ -257,7 +424,52 @@ export function HistoryView({ active }: { active: boolean }) {
         ? t("Destination: {0}", availableDestinations.find((destination) => destination.id === destinationFilter)?.name ?? "")
         : t("Destination: All");
 
-  const isEmpty = records.length === 0 && activeJobs.length === 0;
+  const isEmpty = records.length === 0 && activeJobs.length === 0 && !filter;
+
+  const emptyText = searchResult?.unknownTag
+    ? t("No tag named “{0}”.", searchResult.unknownTag)
+    : searchResult?.unknownCollection
+      ? t("No collection named “{0}”.", searchResult.unknownCollection)
+      : filter && !query
+        ? t("Nothing here yet")
+        : t("No matching uploads");
+
+  // Rows dragged onto a collection in the sidebar.
+  const startDrag = (event: React.MouseEvent, record: UploadRecord) => {
+    if (event.button !== 0 || event.shiftKey || event.ctrlKey) return;
+    const dragged = selection.selected.has(record.id) ? selectedRecords.map((item) => item.id) : [record.id];
+    const origin = { x: event.clientX, y: event.clientY };
+    let ghost: HTMLDivElement | null = null;
+    const move = (moveEvent: MouseEvent) => {
+      if (!ghost && Math.hypot(moveEvent.clientX - origin.x, moveEvent.clientY - origin.y) > 6) {
+        ghost = document.createElement("div");
+        ghost.className = "drag-ghost";
+        ghost.textContent = dragged.length > 1 ? t("{0} uploads", dragged.length) : record.localFilename;
+        document.body.appendChild(ghost);
+      }
+      if (ghost) {
+        ghost.style.left = `${moveEvent.clientX + 12}px`;
+        ghost.style.top = `${moveEvent.clientY + 12}px`;
+        document.querySelectorAll(".source-drop-target").forEach((element) => element.classList.remove("source-drop-target"));
+        (document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest("[data-collection-drop]") as HTMLElement | null)?.classList.add(
+          "source-drop-target",
+        );
+      }
+    };
+    const up = (upEvent: MouseEvent) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.querySelectorAll(".source-drop-target").forEach((element) => element.classList.remove("source-drop-target"));
+      if (!ghost) return;
+      ghost.remove();
+      const target = (document.elementFromPoint(upEvent.clientX, upEvent.clientY)?.closest("[data-collection-drop]") as HTMLElement | null)?.dataset
+        .collectionDrop;
+      const collection = collections.find((group) => group.id === target);
+      if (collection) void addToCollection(dragged, collection, bulk, t, setLibraryError);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
 
   return (
     <div className="library-content-and-detail" hidden={!active}>
@@ -274,16 +486,51 @@ export function HistoryView({ active }: { active: boolean }) {
           <EmptyLibrary onUpload={chooseAndUpload} />
         ) : (
           <>
-            <div className="search-row">
+            {filterLabelText && <FilterChip label={filterLabelText} onClear={onClearFilter} />}
+            <div className="search-row search-row-with-help">
               <SearchBox
                 ref={searchBox}
                 className="search-box"
                 placeholder={t("Search uploads")}
                 value={searchText}
-                onChange={(_, data) => setSearchText(data.value)}
+                onChange={(_, data) => {
+                  setSearchText(data.value);
+                  setCompletionIndex(0);
+                }}
+                onKeyDown={(event) => {
+                  if (completions.length === 0 || !completion) return;
+                  if (event.key === "ArrowDown") setCompletionIndex((index) => Math.min(index + 1, completions.length - 1));
+                  else if (event.key === "ArrowUp") setCompletionIndex((index) => Math.max(index - 1, 0));
+                  else if (event.key === "Enter" || event.key === "Tab") {
+                    const group = completions[completionIndex] ?? completions[0];
+                    setSearchText(complete(searchText, completion.start, completion.kind, group.name));
+                  } else return;
+                  event.preventDefault();
+                }}
               />
+              <SearchHelpButton />
+              {completion && completions.length > 0 && (
+                <div className="search-completions" role="listbox">
+                  {completions.map((group, index) => (
+                    <button
+                      type="button"
+                      key={group.id}
+                      role="option"
+                      aria-selected={index === completionIndex}
+                      className={`token-suggestion ${index === completionIndex ? "token-suggestion-active" : ""}`}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        setSearchText(complete(searchText, completion.start, completion.kind, group.name));
+                        searchBox.current?.focus();
+                      }}
+                    >
+                      {group.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            {(availableDestinations.length > 1 || hasWatched) && (
+            {(availableDestinations.length > 1 || hasWatched || hasSynced) && (
               <div className="filter-row">
                 <Menu
                   checkedValues={{ destination: [destinationFilter ?? ""] }}
@@ -312,6 +559,39 @@ export function HistoryView({ active }: { active: boolean }) {
                     </MenuList>
                   </MenuPopover>
                 </Menu>
+                {hasSynced && (
+                  <Menu checkedValues={{ device: [deviceFilter] }} onCheckedValueChange={(_, data) => setDeviceFilter(data.checkedItems[0] || "all")}>
+                    <MenuTrigger disableButtonEnhancement>
+                      <Button size="small" appearance="transparent" icon={<ChevronDownRegular />} iconPosition="after">
+                        {deviceFilter === "all"
+                          ? t("All devices")
+                          : deviceFilter === "here"
+                            ? t("Destinations on this device")
+                            : deviceFilter === "this"
+                              ? t("Uploaded on this device")
+                              : t("Uploaded on {0}", origins.find((origin) => origin.id === deviceFilter)?.name ?? "")}
+                      </Button>
+                    </MenuTrigger>
+                    <MenuPopover>
+                      <MenuList>
+                        <MenuItemRadio name="device" value="all">
+                          {t("All devices")}
+                        </MenuItemRadio>
+                        <MenuItemRadio name="device" value="here">
+                          {t("Destinations on this device")}
+                        </MenuItemRadio>
+                        <MenuItemRadio name="device" value="this">
+                          {t("Uploaded on this device")}
+                        </MenuItemRadio>
+                        {origins.map((origin) => (
+                          <MenuItemRadio key={origin.id} name="device" value={origin.id}>
+                            {t("Uploaded on {0}", origin.name)}
+                          </MenuItemRadio>
+                        ))}
+                      </MenuList>
+                    </MenuPopover>
+                  </Menu>
+                )}
               </div>
             )}
             <div className="list-scroll">
@@ -319,10 +599,10 @@ export function HistoryView({ active }: { active: boolean }) {
                 {activeJobs.map((job) => (
                   <ActiveUploadRow key={job.id} job={job} />
                 ))}
-                {filtered.length === 0 && records.length > 0 ? (
+                {filtered.length === 0 && (records.length > 0 || filter) ? (
                   <div className="centered no-results">
-                    <Text className="secondary">{t("No matching uploads")}</Text>
-                    <Link onClick={() => setSearchText("")}>{t("Clear Search")}</Link>
+                    <Text className="secondary">{emptyText}</Text>
+                    {query ? <Link onClick={() => setSearchText("")}>{t("Clear Search")}</Link> : filter && <Link onClick={onClearFilter}>{t("Show All Uploads")}</Link>}
                   </div>
                 ) : (
                   sections.map((section) => (
@@ -336,9 +616,19 @@ export function HistoryView({ active }: { active: boolean }) {
                         <RecordRow
                           key={record.id}
                           record={record}
+                          tags={tags}
+                          snippet={snippets[record.id]}
+                          onMouseDown={(event) => startDrag(event, record)}
                           selected={selection.selected.has(record.id)}
                           deleting={deleting.has(record.id)}
-                          subtitle={[record.destinationName, sourceLabel(record, t), `${shortDay(record.createdAt, locale, t)}, ${formatTime(record.createdAt, locale)}`]
+                          notHere={!isHere(record)}
+                          subtitle={[
+                            record.destinationName,
+                            !isHere(record) && t("Not on this device"),
+                            record.originName,
+                            sourceLabel(record, t),
+                            `${shortDay(record.createdAt, locale, t)}, ${formatTime(record.createdAt, locale)}`,
+                          ]
                             .filter(Boolean)
                             .join(" · ")}
                           onClick={(event) => selection.click(record.id, event)}
@@ -364,7 +654,10 @@ export function HistoryView({ active }: { active: boolean }) {
             records={selectedRecords}
             onCopy={(mode) => copyAll(selectedRecords, mode)}
             deletableCount={deletable(selectedRecords).length}
-            onDelete={() => setPendingDeletion(deletable(selectedRecords))}
+            onDelete={() => startDelete(deletable(selectedRecords))}
+            onStar={() => toggleStar(selectedRecords)}
+            onAddTag={() => setTaggingIds(selectedRecords.map((record) => record.id))}
+            more={libraryMenu(selectedRecords)}
           />
         ) : selectedRecords.length === 1 ? (
           <UploadDetail
@@ -381,6 +674,10 @@ export function HistoryView({ active }: { active: boolean }) {
             onRemove={() => removeFromHistory([selectedRecords[0]])}
             onReplace={() => replace(selectedRecords[0])}
             onCloseLink={() => setPendingClose(selectedRecords[0])}
+            tags={tags}
+            collections={collections}
+            libraryMenu={libraryMenu([selectedRecords[0]])}
+            onNewCollection={() => setNewCollectionFor([selectedRecords[0].id])}
           />
         ) : isEmpty ? (
           <EmptyLibrary onUpload={chooseAndUpload} />
@@ -426,6 +723,31 @@ export function HistoryView({ active }: { active: boolean }) {
         }}
       />
       <ZoomedPreview record={zoomed} onClose={() => setZoomed(null)} />
+      <PromptDialog
+        open={newCollectionFor !== null}
+        title={t("New Collection")}
+        label={t("Name")}
+        initialValue=""
+        confirmLabel={t("Create")}
+        validate={async (name) => {
+          try {
+            await libraryApi.createGroup("collection", name, null, newCollectionFor ?? []);
+            return null;
+          } catch (error) {
+            return errorMessage(error);
+          }
+        }}
+        onCancel={() => setNewCollectionFor(null)}
+        onConfirm={() => setNewCollectionFor(null)}
+      />
+      <AddTagsDialog
+        ids={taggingIds}
+        tags={tags}
+        onClose={() => setTaggingIds(null)}
+        onAdd={(names, targets) => void tagUploads(names, targets, bulk, t, setLibraryError)}
+      />
+      <AlertDialog open={libraryError !== null} title={t("Something went wrong")} message={libraryError ?? ""} onClose={() => setLibraryError(null)} />
+      {bulk.element}
       <QrCodeDialog record={qrRecord} destinations={destinations} onClose={() => setQrRecord(null)} />
     </div>
   );
@@ -448,10 +770,16 @@ function EmptyLibrary({ onUpload }: { onUpload: () => void }) {
 
 function RecordRow(props: {
   record: UploadRecord;
+  tags: Group[];
+  /** The matching line of image text, for a row found only by it. */
+  snippet?: Snippet;
   selected: boolean;
   deleting: boolean;
+  /** Its destination isn't on this device (a synced record). */
+  notHere?: boolean;
   subtitle: string;
   onClick: (event: React.MouseEvent) => void;
+  onMouseDown: (event: React.MouseEvent) => void;
   onContextMenu: (event: React.MouseEvent) => void;
 }) {
   return (
@@ -460,19 +788,29 @@ function RecordRow(props: {
       role="option"
       aria-selected={props.selected}
       tabIndex={-1}
-      className={`row record-row ${props.selected ? "row-selected" : ""} ${props.deleting ? "row-busy" : ""}`}
+      className={`row record-row ${props.selected ? "row-selected" : ""} ${props.deleting ? "row-busy" : ""} ${props.notHere ? "not-here" : ""}`}
       onClick={props.onClick}
+      onMouseDown={props.onMouseDown}
       onDoubleClick={() => api.openUrl(props.record.publicUrl)}
       onContextMenu={props.onContextMenu}
     >
       <Thumbnail record={props.record} size={44} />
       <span className="row-text">
-        <Text className="ellipsis" title={props.record.localFilename}>
-          {props.record.localFilename}
-        </Text>
-        <Text size={200} className="secondary ellipsis">
-          {props.subtitle}
-        </Text>
+        <span className="row-title">
+          <Text className="ellipsis" title={props.record.localFilename}>
+            {props.record.localFilename}
+          </Text>
+          {props.record.starredAt ? <StarGlyph /> : null}
+          {props.record.note ? <NoteGlyph note={props.record.note} /> : null}
+        </span>
+        {props.snippet ? (
+          <SnippetLine snippet={props.snippet} />
+        ) : (
+          <Text size={200} className="secondary ellipsis">
+            {props.subtitle}
+          </Text>
+        )}
+        <TagChips tagIds={props.record.tagIds ?? []} tags={props.tags} />
       </span>
       <ExpiryBadge expiresAt={props.record.expiresAt} />
       {props.deleting && <Spinner size="extra-tiny" />}
@@ -546,6 +884,10 @@ function UploadDetail(props: {
   onRemove: () => void;
   onReplace: () => void;
   onCloseLink: (record: UploadRecord) => void;
+  tags: Group[];
+  collections: Group[];
+  libraryMenu: MenuEntry[];
+  onNewCollection: () => void;
 }) {
   const { t, locale } = useI18n();
   const { record } = props;
@@ -578,13 +920,19 @@ function UploadDetail(props: {
     "divider",
     { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
     "divider",
-    ...(hasKeys(destinationOf(record, props.destinations)) ? [{ label: t("Replace File…"), onClick: props.onReplace }] : []),
-    ...pageLinkMenu(record, t, props.onCloseLink),
-    ...(!canDeleteRemotely(destinationOf(record, props.destinations), record)
-      ? []
-      : props.deleting
-        ? [{ label: t("Deleting…"), disabled: true, onClick: () => {} }]
-        : [{ label: t("Delete Remote File…"), destructive: true, onClick: props.onDelete }]),
+    ...props.libraryMenu,
+    "divider",
+    ...(!destinationOf(record, props.destinations)
+      ? [notHereEntry(record, t)]
+      : [
+          ...(hasKeys(destinationOf(record, props.destinations)) ? [{ label: t("Replace File…"), onClick: props.onReplace }] : []),
+          ...pageLinkMenu(record, t, props.onCloseLink),
+          ...(!canDeleteRemotely(destinationOf(record, props.destinations), record)
+            ? []
+            : props.deleting
+              ? [{ label: t("Deleting…"), disabled: true, onClick: () => {} }]
+              : [{ label: t("Delete Remote File…"), destructive: true, onClick: props.onDelete }]),
+        ]),
     { label: t("Remove from History"), destructive: true, onClick: props.onRemove },
   ];
 
@@ -595,6 +943,7 @@ function UploadDetail(props: {
           {copied ? t("Copied") : t("Copy URL")}
         </Button>
         <Button appearance="subtle" icon={<QrCodeRegular />} aria-label={t("Show QR Code")} title={t("Show QR Code")} onClick={props.onShowQr} />
+        <StarButton record={record} />
         <Menu>
           <MenuTrigger disableButtonEnhancement>
             <Button appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("More")} />
@@ -614,7 +963,17 @@ function UploadDetail(props: {
           <Text className="secondary">
             {t("{0} · Uploaded {1}", record.destinationName, formatDateTime(record.createdAt, locale))}
           </Text>
+          {!destinationOf(record, props.destinations) && (
+            <Text size={200} className="secondary">
+              {notHereText(record, t)}
+            </Text>
+          )}
           <ExpiryBadge expiresAt={record.expiresAt} />
+          {record.expiryByApp && record.expiresAt ? (
+            <Text size={200} className="secondary">
+              {t("Deleted by Aktar when it’s due, while it’s running on this PC.")}
+            </Text>
+          ) : null}
         </header>
         <Preview
           // A replaced file is fetched again rather than shown from the
@@ -641,6 +1000,9 @@ function UploadDetail(props: {
         )}
         <LinkSection url={recordLink(record)} copied={copied} onCopy={copyURL} />
         <ShortLinkSection record={record} />
+        <NoteEditor key={`note-${record.id}`} record={record} />
+        <TagsEditor record={record} tags={props.tags} />
+        <CollectionsEditor record={record} collections={props.collections} onNewCollection={props.onNewCollection} />
         <section className="detail-section">
           <Text weight="semibold" className="secondary">
             {t("Details")}
@@ -674,6 +1036,10 @@ function MultiSelection(props: {
   /** How many of them a remote delete takes; the button hides at 0. */
   deletableCount: number;
   onDelete: () => void;
+  onStar: () => void;
+  onAddTag: () => void;
+  /** The bulk actions (docs/library.md, part 3). */
+  more: MenuEntry[];
 }) {
   const { t } = useI18n();
   return (
@@ -694,6 +1060,20 @@ function MultiSelection(props: {
       <div className="button-row">
         <Button onClick={() => props.onCopy("url")}>{t("Copy URLs")}</Button>
         <Button onClick={() => props.onCopy("markdown")}>{t("Copy Markdown")}</Button>
+        <Button icon={<StarRegular />} onClick={props.onStar}>
+          {props.records.every((record) => record.starredAt) ? t("Unstar") : t("Star")}
+        </Button>
+        <Button onClick={props.onAddTag}>{t("Add Tag…")}</Button>
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Button icon={<MoreHorizontalRegular />}>{t("More")}</Button>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuEntries items={props.more} />
+            </MenuList>
+          </MenuPopover>
+        </Menu>
         {props.deletableCount > 0 && (
           <Button className="destructive-outline" onClick={props.onDelete}>
             {props.deletableCount === props.records.length ? t("Delete Remote Files…") : t("Delete {0} Remote Files…", props.deletableCount)}
@@ -751,4 +1131,207 @@ function showPageLinkError(text: string, t: Translate) {
  * destination or its keys are gone. */
 function showLinkError(text: string) {
   message(text, { kind: "error" }).catch(() => {});
+}
+
+function allUseTrash(records: UploadRecord[], destinations: DestinationConfig[]) {
+  return records.every((record) => {
+    const destination = destinations.find((candidate) => candidate.id === record.destinationId);
+    return destination !== undefined && usesTrash(destination);
+  });
+}
+
+async function starUploads(targets: UploadRecord[], star: boolean, bulk: BulkActions, t: Translate, onError: (message: string) => void) {
+  try {
+    const previous = await libraryApi.setStarred(
+      targets.map((record) => record.id),
+      star,
+    );
+    bulk.notify(star ? t("Starred {0} uploads.", targets.length) : t("Unstarred {0} uploads.", targets.length), () =>
+      void libraryApi.restoreStars(previous),
+    );
+  } catch (error) {
+    onError(errorMessage(error));
+  }
+}
+
+async function tagUploads(names: string[], ids: string[], bulk: BulkActions, t: Translate, onError: (message: string) => void) {
+  try {
+    const result = await libraryApi.addTags(names, ids);
+    const skipped = result.skipped.length > 0 ? ` ${t("{0} already had 20 tags and were left out.", result.skipped.length)}` : "";
+    bulk.notify(`${t("Tagged {0} uploads.", ids.length - result.skipped.length)}${skipped}`, () => {
+      for (const [tagId, added] of result.added) void libraryApi.removeMembers("tag", tagId, added);
+    });
+  } catch (error) {
+    onError(errorMessage(error));
+  }
+}
+
+async function addToCollection(ids: string[], collection: Group, bulk: BulkActions, t: Translate, onError: (message: string) => void) {
+  try {
+    const result = await libraryApi.addMembers("collection", collection.id, ids);
+    const skipped = result.skipped.length > 0 ? ` ${t("{0} didn’t fit: a collection holds at most 10,000 uploads.", result.skipped.length)}` : "";
+    bulk.notify(`${t("Added {0} uploads to “{1}”.", result.added.length, collection.name)}${skipped}`, () =>
+      void libraryApi.removeMembers("collection", collection.id, result.added),
+    );
+  } catch (error) {
+    onError(errorMessage(error));
+  }
+}
+
+async function removeFromGroup(ids: string[], group: Group, bulk: BulkActions, t: Translate, onError: (message: string) => void) {
+  try {
+    const removed = await libraryApi.removeMembers(group.kind, group.id, ids);
+    const text = group.kind === "tag" ? t("Removed “{0}” from {1} uploads.", group.name, removed.length) : t("Removed {0} uploads from “{1}”.", removed.length, group.name);
+    bulk.notify(text, () => void libraryApi.addMembers(group.kind, group.id, removed));
+  } catch (error) {
+    onError(errorMessage(error));
+  }
+}
+
+/** The selection's Library actions: star, tags, collections, and the
+ * remote bulk actions (docs/library.md, part 3). */
+function libraryEntries(
+  targets: UploadRecord[],
+  context: {
+    t: Translate;
+    tags: Group[];
+    collections: Group[];
+    filter: LibraryFilter | null;
+    destinations: DestinationConfig[];
+    bulk: BulkActions;
+    onAddTag: () => void;
+    onNewCollection: () => void;
+    onError: (message: string) => void;
+  },
+): MenuEntry[] {
+  const { t, tags, collections, filter, destinations, bulk, onError } = context;
+  const ids = targets.map((record) => record.id);
+  const allStarred = targets.every((record) => record.starredAt);
+  // Tags present in the selection, with counts.
+  const present = tags
+    .map((tag) => ({ tag, count: targets.filter((record) => (record.tagIds ?? []).includes(tag.id)).length }))
+    .filter((entry) => entry.count > 0);
+  const filterCollection = filter?.kind === "collection" ? collections.find((group) => group.id === filter.id) : undefined;
+  const destinationsOf = targets.map((record) => destinationOf(record, destinations)).filter((destination): destination is DestinationConfig => !!destination);
+  const anyTemporary = destinationsOf.some((destination) => canDo(destination, "temporaryLinks"));
+  const capable = (destination: DestinationConfig, capability: "copy" | "sharePages") =>
+    destination.capabilities ? destination.capabilities[capability] : presetCapabilities(destination.preset)[capability];
+  const anyMovable = destinationsOf.some((destination) => hasKeys(destination) && capable(destination, "copy"));
+  const anyPages = destinationsOf.some((destination) => capable(destination, "sharePages"));
+  return [
+    { label: allStarred ? t("Unstar") : t("Star"), onClick: () => void starUploads(targets, !allStarred, bulk, t, onError) },
+    { label: t("Add Tag…"), onClick: context.onAddTag },
+    ...(present.length > 0
+      ? [
+          {
+            submenu: t("Remove Tag"),
+            items: present.map(({ tag, count }) => ({
+              label: targets.length > 1 ? t("{0} ({1})", tag.name, count) : tag.name,
+              onClick: () => void removeFromGroup(ids, tag, bulk, t, onError),
+            })),
+          } as MenuEntry,
+        ]
+      : []),
+    {
+      submenu: t("Add to Collection"),
+      items: [
+        ...collections.map((collection) => ({ label: collection.name, onClick: () => void addToCollection(ids, collection, bulk, t, onError) })),
+        ...(collections.length > 0 ? (["divider"] as MenuEntry[]) : []),
+        { label: t("New Collection…"), onClick: context.onNewCollection },
+      ],
+    },
+    ...(filterCollection
+      ? [{ label: t("Remove from Collection"), onClick: () => void removeFromGroup(ids, filterCollection, bulk, t, onError) }]
+      : []),
+    "divider",
+    {
+      submenu: t("Copy Temporary Links"),
+      items: temporaryLinkDurations.map((seconds) => ({
+        label: temporaryLinkTitle(seconds, t),
+        disabled: !anyTemporary,
+        onClick: () => void bulk.start({ kind: "temporaryLinks", ids, seconds }),
+      })),
+    },
+    { label: t("Download as ZIP…"), onClick: () => void bulk.start({ kind: "zip", ids }) },
+    { label: t("Share as Gallery…"), disabled: !anyPages, onClick: () => void bulk.start({ kind: "gallery", ids }) },
+    { label: t("Move to Folder…"), disabled: !anyMovable, onClick: () => void bulk.start({ kind: "move", ids }) },
+    {
+      submenu: t("Delete After"),
+      items: [
+        { label: t("Never"), onClick: () => void bulk.start({ kind: "deleteAfter", ids, days: 0 }) },
+        ...expiryDurations.map((days) => ({ label: durationLabel(days, t), onClick: () => void bulk.start({ kind: "deleteAfter", ids, days }) })),
+      ],
+    },
+  ];
+}
+
+/** Add Tag... for a selection: the token field; the tags chosen go on
+ * every selected upload. */
+function AddTagsDialog(props: { ids: string[] | null; tags: Group[]; onClose: () => void; onAdd: (names: string[], ids: string[]) => void }) {
+  const { t } = useI18n();
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (props.ids) setNames([]);
+  }, [props.ids]);
+  const chosen: Group[] = names.map(
+    (name) =>
+      props.tags.find((tag) => tag.foldedName === foldName(name)) ?? {
+        id: `new:${name}`,
+        kind: "tag",
+        name,
+        foldedName: foldName(name),
+        color: null,
+        createdAt: 0,
+        updatedAt: 0,
+        count: 0,
+      },
+  );
+  return (
+    <Dialog open={props.ids !== null} onOpenChange={(_, data) => !data.open && props.onClose()}>
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>{t("Add Tag")}</DialogTitle>
+          <DialogContent className="dialog-stack">
+            <TagTokenField
+              tags={props.tags}
+              selected={chosen}
+              autoFocus
+              onAdd={(name) => setNames((current) => (current.some((existing) => foldName(existing) === foldName(name)) ? current : [...current, name]))}
+              onRemove={(tag) => setNames((current) => current.filter((name) => foldName(name) !== tag.foldedName))}
+            />
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="secondary" onClick={props.onClose}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              appearance="primary"
+              disabled={names.length === 0}
+              onClick={() => {
+                const ids = props.ids ?? [];
+                props.onClose();
+                props.onAdd(names, ids);
+              }}
+            >
+              {t("Add")}
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+/** Why storage actions are off for a synced record whose destination
+ * isn't on this device. */
+function notHereText(record: UploadRecord, t: Translate): string {
+  return t(
+    "Add {0} to this device to manage this file. Use Share to Another Device on {1}.",
+    record.destinationName,
+    record.originName ?? t("the device that uploaded it"),
+  );
+}
+
+function notHereEntry(record: UploadRecord, t: Translate): MenuEntry {
+  return { label: notHereText(record, t), disabled: true, onClick: () => {} };
 }

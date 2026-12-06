@@ -74,9 +74,15 @@ pub struct Core {
     /// Thumbnails of files in buckets, made for the bucket view (see
     /// `thumbnails::remote`). Those of uploads live with the history.
     pub bucket_thumbnails: PathBuf,
+    /// The Library's text index worker (`library::text_index`).
+    pub text_indexer: crate::library::text_index::Indexer,
+    /// Bulk actions running now, for Cancel (`library::bulk`).
+    pub bulk_operations: crate::library::bulk::Operations,
     /// When the app started, to tell a deep link that launched Aktar from
     /// one sent to an already running copy.
     pub launched_at: std::time::Instant,
+    /// History sync (docs/history-sync.md in the Mac repo).
+    pub sync: crate::sync::SyncService,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -114,7 +120,10 @@ impl Core {
             updater: UpdateService::default(),
             watched,
             bucket_thumbnails,
+            text_indexer: crate::library::text_index::Indexer::new(local_data_dir.join("text-staging")),
+            bulk_operations: Default::default(),
             launched_at: std::time::Instant::now(),
+            sync: Default::default(),
         }))
     }
 
@@ -124,6 +133,13 @@ impl Core {
 
     pub fn notify(&self, event: &str) {
         self.emit(event, ());
+        // A local change: history sync writes it soon after.
+        if event == events::HISTORY_CHANGED || event == crate::library::events::LIBRARY_CHANGED {
+            self.sync.changed();
+        }
+        if event == events::DESTINATIONS_CHANGED {
+            crate::sync::destinations_changed(self);
+        }
     }
 }
 

@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-const PROVIDERS_JSON: &str = include_str!("../../docs/s3-providers.json");
+pub(crate) const PROVIDERS_JSON: &str = include_str!("../../docs/s3-providers.json");
 
 #[derive(Deserialize)]
 struct File {

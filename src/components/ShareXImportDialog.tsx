@@ -31,7 +31,7 @@ function withBold(text: string) {
 type ShortenerTarget = string;
 
 /** What the dialog reads: ShareX's folder or a picked ShareX settings
- * file, a picked uploader file (.sxcu, .iscu, data.json), or PicGo's and
+ * file, a picked uploader file (.sxcu, .iscu, data.json, uPic_hosts.json), or PicGo's and
  * PicList's settings on this PC. */
 export type ImportSource = "sharex" | "sharexFile" | "uploaderFile" | "picgo";
 
@@ -325,14 +325,24 @@ export function ShareXImportDialog({
                         <div className="consent-grid">
                           <Text className="secondary">{t("Provider")}</Text>
                           <Text>{providerName(destination.preset, t)}</Text>
-                          {destination.kind === "sftp" ? (
+                          {kindOfPreset(destination.preset) === "local" ? (
+                            <>
+                              <Text className="secondary">{t("Folder")}</Text>
+                              <Text className="mono selectable break">{destination.endpoint}</Text>
+                            </>
+                          ) : kindOfPreset(destination.preset) === "github" ? (
+                            <>
+                              <Text className="secondary">{t("Repository")}</Text>
+                              <Text className="mono selectable break">{destination.bucket}</Text>
+                            </>
+                          ) : ["sftp", "scp", "ftp"].includes(kindOfPreset(destination.preset)) || destination.kind === "sftp" ? (
                             <>
                               <Text className="secondary">{t("Server")}</Text>
                               <Text className="mono selectable break">{destination.endpoint}</Text>
                               <Text className="secondary">{t("Folder")}</Text>
                               <Text className="mono">{destination.bucket || "~"}</Text>
                             </>
-                          ) : destination.kind === "ownCloud" || destination.kind === "webdav" ? (
+                          ) : destination.kind === "ownCloud" || ["webdav", "http", "immich"].includes(kindOfPreset(destination.preset)) ? (
                             <>
                               <Text className="secondary">{t("Server URL")}</Text>
                               <Text className="mono selectable break">{destination.endpoint}</Text>
@@ -371,7 +381,11 @@ export function ShareXImportDialog({
                                 ? t("Application Key")
                                 : destination.kind === "amazonS3"
                                   ? t("Secret Access Key")
-                                  : t("Password")
+                                  : destination.kind === "imgur"
+                                    ? t("Client ID")
+                                    : destination.kind === "github"
+                                      ? t("Token")
+                                      : t("Password")
                             }
                             required
                           >

@@ -9,6 +9,9 @@ use crate::t;
 const CREDENTIALS_SERVICE: &str = "com.getaktar.windows.credentials";
 const LOCAL_API_SERVICE: &str = "com.getaktar.windows.local-api";
 const LOCAL_API_ACCOUNT: &str = "token";
+/// History sync's data key, group and epoch (never the passphrase).
+const SYNC_SERVICE: &str = "com.getaktar.windows.sync";
+const SYNC_ACCOUNT: &str = "key";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,6 +163,26 @@ pub fn load_api_token() -> Option<String> {
 pub fn save_api_token(token: &str) {
     if let Ok(entry) = entry(LOCAL_API_SERVICE, LOCAL_API_ACCOUNT) {
         let _ = entry.set_password(token);
+    }
+}
+
+/// History sync's key (docs/history-sync.md, "Keys"): only on this
+/// device, in Credential Manager or the Secret Service.
+pub fn save_sync_key(grant: &crate::sync::SyncGrant) -> Result<(), CredentialError> {
+    let json = serde_json::to_vec(grant).map_err(|error| CredentialError::Store(error.to_string()))?;
+    entry(SYNC_SERVICE, SYNC_ACCOUNT)?.set_secret(&json)?;
+    Ok(())
+}
+
+pub fn load_sync_key() -> Option<crate::sync::SyncGrant> {
+    let secret = entry(SYNC_SERVICE, SYNC_ACCOUNT).ok()?.get_secret().ok()?;
+    serde_json::from_slice(&secret).ok()
+}
+
+pub fn delete_sync_key() -> Result<(), CredentialError> {
+    match entry(SYNC_SERVICE, SYNC_ACCOUNT)?.delete_credential() {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 

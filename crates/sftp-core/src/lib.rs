@@ -62,7 +62,7 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 /// The waits before the second and third try, as for WebDAV and S3.
 pub const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 /// What's read from a local file (or a remote one) at a time.
-const CHUNK: usize = 256 * 1024;
+pub(crate) const CHUNK: usize = 256 * 1024;
 const PART_SUFFIX: &str = ".aktar-part";
 
 // MARK: - Errors
@@ -111,6 +111,17 @@ pub enum Error {
     NoCommonAlgorithm { host: String, detail: String },
     /// The SSH server doesn't offer the SFTP subsystem.
     NoSftp,
+    /// SCP: the server has no `scp` (its shell answered 127 or "command
+    /// not found").
+    NoScp,
+    /// SCP: the server's `scp -t` refused the folder at Test Connection,
+    /// with its message (a Windows OpenSSH server may refuse quoted paths).
+    ScpFolderRefused(String),
+    /// SCP: `scp` (or a command) answered with an error, shown as it is.
+    ScpAnswered(String),
+    /// SCP: this needs shell commands, which the server doesn't run
+    /// (`scpCommands` false): delete, exists / info, only-if-new uploads.
+    NoCommands,
     /// The server didn't show its host key.
     NoServerKey,
     /// The connection dropped or broke, with what was said about it.
@@ -162,6 +173,10 @@ impl std::fmt::Display for Error {
             Error::HostNotFound { host } => write!(f, "{host} couldn't be found."),
             Error::NoCommonAlgorithm { host, detail } => write!(f, "No way of connecting to {host} in common ({detail})."),
             Error::NoSftp => write!(f, "This server doesn't offer SFTP."),
+            Error::NoScp => write!(f, "The server has no scp."),
+            Error::ScpFolderRefused(message) => write!(f, "This server's scp didn't accept the folder: {message}"),
+            Error::ScpAnswered(message) => write!(f, "scp: {message}"),
+            Error::NoCommands => write!(f, "This server doesn't run commands."),
             Error::NoServerKey => write!(f, "The server didn't show its key."),
             Error::Dropped(message) => write!(f, "The connection broke: {message}"),
             Error::ServerTimeout => write!(f, "The server didn't answer in time."),
@@ -553,10 +568,13 @@ impl client::Handler for Handler {
     }
 }
 
-/// An SSH connection with its SFTP session.
+/// A signed-in SSH connection, with its SFTP session once something asks
+/// for it (SCP doesn't: it runs commands on the same connection).
 pub struct Connection {
     handle: client::Handle<Handler>,
-    sftp: SftpSession,
+    sftp: tokio::sync::OnceCell<SftpSession>,
+    /// The server as messages show it.
+    display: String,
     host_key: PublicKey,
     /// Operations using it right now.
     busy: AtomicUsize,
@@ -570,8 +588,38 @@ impl Connection {
         self.handle.is_closed()
     }
 
-    async fn close(&self) {
-        let _ = self.sftp.close().await;
+    /// The SFTP session, started on first use.
+    async fn sftp(&self) -> Result<&SftpSession> {
+        self.sftp.get_or_try_init(|| open_sftp(&self.handle, &self.display)).await
+    }
+
+    /// Whether the server offers the SFTP subsystem (opened, then closed
+    /// again unless it's already in use).
+    pub(crate) async fn offers_sftp(&self) -> bool {
+        if self.sftp.initialized() {
+            return true;
+        }
+        match open_sftp(&self.handle, &self.display).await {
+            Ok(sftp) => {
+                let _ = sftp.close().await;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub(crate) fn handle(&self) -> &client::Handle<Handler> {
+        &self.handle
+    }
+
+    pub(crate) fn host_key(&self) -> &PublicKey {
+        &self.host_key
+    }
+
+    pub(crate) async fn close(&self) {
+        if let Some(sftp) = self.sftp.get() {
+            let _ = sftp.close().await;
+        }
         let _ = self.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
     }
 }
@@ -732,7 +780,9 @@ impl TestSession {
     /// Deletes the test file and closes the connection.
     pub async fn finish(self) {
         if self.writable {
-            let _ = self.connection.sftp.remove_file(self.test_path.as_str()).await;
+            if let Ok(sftp) = self.connection.sftp().await {
+                let _ = sftp.remove_file(self.test_path.as_str()).await;
+            }
         }
         self.connection.close().await;
     }
@@ -835,9 +885,10 @@ impl Client {
     }
 
     /// Connects (with `expected` as the only host key allowed, or any when
-    /// None), signs in and starts SFTP. The key the server showed comes
+    /// None) and signs in; SFTP starts when it's first used, and SCP runs
+    /// commands on the same connection. The key the server showed comes
     /// back with the error when it isn't the expected one.
-    async fn connect(&self, expected: Option<PublicKey>) -> Result<Connection> {
+    pub(crate) async fn connect(&self, expected: Option<PublicKey>) -> Result<Connection> {
         let display = self.display_host();
         let addresses = match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((self.host.as_str(), self.port))).await {
             Err(_) => return Err(Error::Timeout { host: display }),
@@ -870,17 +921,10 @@ impl Client {
             Err(_) => return Err(Error::Timeout { host: display }),
             Ok(result) => result?,
         }
-        let channel = handle.channel_open_session().await.map_err(|error| connect_error(error, &display))?;
-        channel.request_subsystem(true, "sftp").await.map_err(|error| connect_error(error, &display))?;
-        let sftp_config = russh_sftp::client::Config { request_timeout_secs: REQUEST_TIMEOUT_SECONDS, ..Default::default() };
-        let sftp = match tokio::time::timeout(CONNECT_TIMEOUT, SftpSession::new_with_config(channel.into_stream(), sftp_config)).await {
-            Err(_) => return Err(Error::Timeout { host: display }),
-            Ok(Err(_)) => return Err(Error::NoSftp),
-            Ok(Ok(sftp)) => sftp,
-        };
         Ok(Connection {
             handle,
-            sftp,
+            sftp: tokio::sync::OnceCell::new(),
+            display,
             host_key,
             busy: AtomicUsize::new(0),
             last_used: Mutex::new(Instant::now()),
@@ -1037,10 +1081,13 @@ impl Client {
             Err(error) => return Err(error),
         };
         let base = self.path("")?;
-        let checked = match connection.sftp.metadata(base.as_str()).await {
-            Ok(metadata) if metadata.is_dir() => Ok(()),
-            Ok(_) => Err(Error::FolderNotFound(base)),
-            Err(error) => Err(sftp_error(error, Some(&base))),
+        let checked = match connection.sftp().await {
+            Err(error) => Err(error),
+            Ok(sftp) => match sftp.metadata(base.as_str()).await {
+                Ok(metadata) if metadata.is_dir() => Ok(()),
+                Ok(_) => Err(Error::FolderNotFound(base)),
+                Err(error) => Err(sftp_error(error, Some(&base))),
+            },
         };
         if let Err(error) = checked {
             connection.close().await;
@@ -1133,7 +1180,7 @@ impl Client {
                 if metadata.size.is_some_and(|size| size > max_bytes) {
                     return Err(Error::TooLarge);
                 }
-                let file = connection.sftp.open(remote.as_str()).await.map_err(|error| sftp_error(error, None))?;
+                let file = connection.sftp().await?.open(remote.as_str()).await.map_err(|error| sftp_error(error, None))?;
                 let mut data = Vec::new();
                 file.take(max_bytes + 1).read_to_end(&mut data).await.map_err(io_error)?;
                 if data.len() as u64 > max_bytes {
@@ -1160,7 +1207,7 @@ impl Client {
                 if metadata.size.is_some_and(|size| size > max_bytes) {
                     return Err(Error::TooLarge);
                 }
-                let mut source = connection.sftp.open(remote.as_str()).await.map_err(|error| sftp_error(error, None))?;
+                let mut source = connection.sftp().await?.open(remote.as_str()).await.map_err(|error| sftp_error(error, None))?;
                 let mut file = tokio::fs::File::create(destination).await.map_err(|error| Error::Local(error.to_string()))?;
                 let mut buffer = vec![0u8; CHUNK];
                 let mut written = 0u64;
@@ -1206,17 +1253,17 @@ impl Client {
             async move {
                 let result = if is_folder {
                     connection.made_folders.lock().unwrap().retain(|folder| !(folder == &remote || folder.starts_with(&format!("{remote}/"))));
-                    match connection.sftp.read_dir(remote.as_str()).await {
+                    match connection.sftp().await?.read_dir(remote.as_str()).await {
                         Ok(mut entries) => {
                             if entries.next().is_some() {
                                 return Ok(());
                             }
-                            connection.sftp.remove_dir(remote.as_str()).await
+                            connection.sftp().await?.remove_dir(remote.as_str()).await
                         }
                         Err(error) => Err(error),
                     }
                 } else {
-                    connection.sftp.remove_file(remote.as_str()).await
+                    connection.sftp().await?.remove_file(remote.as_str()).await
                 };
                 match result {
                     Ok(()) => Ok(()),
@@ -1269,7 +1316,7 @@ impl Client {
             let base = base.clone();
             async move {
                 make_parents(&connection, &base, &destination).await?;
-                let mut file = connection.sftp.open(source.as_str()).await.map_err(|error| sftp_error(error, None))?;
+                let mut file = connection.sftp().await?.open(source.as_str()).await.map_err(|error| sftp_error(error, None))?;
                 write_file(&connection, &destination, &mut file, None).await
             }
         })
@@ -1314,8 +1361,36 @@ impl Client {
     }
 }
 
+/// Opens the SFTP subsystem on a signed-in connection.
+async fn open_sftp(handle: &client::Handle<Handler>, display: &str) -> Result<SftpSession> {
+    let mut channel = handle.channel_open_session().await.map_err(|error| connect_error(error, display))?;
+    channel.request_subsystem(true, "sftp").await.map_err(|error| connect_error(error, display))?;
+    // The server's answer, so one without SFTP is known at once instead of
+    // after the SFTP handshake times out.
+    let answered = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        loop {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Success) => return Ok(()),
+                Some(russh::ChannelMsg::Failure) | Some(russh::ChannelMsg::Close) | Some(russh::ChannelMsg::Eof) | None => return Err(Error::NoSftp),
+                Some(_) => {}
+            }
+        }
+    })
+    .await;
+    match answered {
+        Err(_) => return Err(Error::Timeout { host: display.to_string() }),
+        Ok(result) => result?,
+    }
+    let sftp_config = russh_sftp::client::Config { request_timeout_secs: REQUEST_TIMEOUT_SECONDS, ..Default::default() };
+    match tokio::time::timeout(CONNECT_TIMEOUT, SftpSession::new_with_config(channel.into_stream(), sftp_config)).await {
+        Err(_) => Err(Error::Timeout { host: display.to_string() }),
+        Ok(Err(_)) => Err(Error::NoSftp),
+        Ok(Ok(sftp)) => Ok(sftp),
+    }
+}
+
 async fn list_folder(connection: &Connection, remote: &str) -> Result<Vec<Entry>> {
-    let entries = connection.sftp.read_dir(remote).await.map_err(|error| sftp_error(error, Some(remote)))?;
+    let entries = connection.sftp().await?.read_dir(remote).await.map_err(|error| sftp_error(error, Some(remote)))?;
     let mut listed = Vec::new();
     for entry in entries {
         let name = entry.file_name();
@@ -1326,7 +1401,7 @@ async fn list_folder(connection: &Connection, remote: &str) -> Result<Vec<Entry>
         if metadata.is_symlink() {
             // What the link points at decides whether it's a folder.
             let target = if remote == "." { name.clone() } else { format!("{}/{name}", remote.trim_end_matches('/')) };
-            if let Ok(followed) = connection.sftp.metadata(target.as_str()).await {
+            if let Ok(followed) = connection.sftp().await?.metadata(target.as_str()).await {
                 metadata = followed;
             }
         }
@@ -1342,7 +1417,7 @@ async fn list_folder(connection: &Connection, remote: &str) -> Result<Vec<Entry>
 
 /// `stat`, or None for no such file.
 async fn stat(connection: &Connection, remote: &str) -> Result<Option<russh_sftp::client::fs::Metadata>> {
-    match connection.sftp.metadata(remote).await {
+    match connection.sftp().await?.metadata(remote).await {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if is_status(&error, StatusCode::NoSuchFile) => Ok(None),
         Err(error) => Err(sftp_error(error, None)),
@@ -1367,8 +1442,8 @@ async fn make_folder(connection: &Connection, folder: &str) -> Result<()> {
     if connection.made_folders.lock().unwrap().contains(folder) {
         return Ok(());
     }
-    if let Err(error) = connection.sftp.create_dir(folder).await {
-        match connection.sftp.metadata(folder).await {
+    if let Err(error) = connection.sftp().await?.create_dir(folder).await {
+        match connection.sftp().await?.metadata(folder).await {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => return Err(Error::FileInTheWay(folder.to_string())),
             Err(_) if is_status(&error, StatusCode::NoSuchFile) => return Err(Error::FolderNotFound(folder.to_string())),
@@ -1398,7 +1473,9 @@ impl Drop for PartGuard {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         let path = std::mem::take(&mut self.path);
         runtime.spawn(async move {
-            let _ = connection.sftp.remove_file(path.as_str()).await;
+            if let Ok(sftp) = connection.sftp().await {
+                let _ = sftp.remove_file(path.as_str()).await;
+            }
         });
     }
 }
@@ -1408,7 +1485,7 @@ impl Drop for PartGuard {
 async fn write_file<R: AsyncRead + Unpin>(connection: &Arc<Connection>, path: &str, source: &mut R, progress: Option<&dyn Progress>) -> Result<()> {
     let part = part_path(path);
     let mut guard = PartGuard { connection: Some(connection.clone()), path: part.clone() };
-    let mut file = connection.sftp.create(part.as_str()).await.map_err(|error| sftp_error(error, None))?;
+    let mut file = connection.sftp().await?.create(part.as_str()).await.map_err(|error| sftp_error(error, None))?;
     let mut buffer = vec![0u8; CHUNK];
     loop {
         let read = source.read(&mut buffer).await.map_err(|error| Error::Local(error.to_string()))?;
@@ -1430,17 +1507,17 @@ async fn write_file<R: AsyncRead + Unpin>(connection: &Arc<Connection>, path: &s
 /// Moves `from` over `to`: `posix-rename@openssh.com` where the server
 /// has it, else removing `to` first (plain SFTP rename won't replace).
 async fn replace(connection: &Connection, from: &str, to: &str) -> Result<()> {
-    match connection.sftp.posix_rename(from, to).await {
+    match connection.sftp().await?.posix_rename(from, to).await {
         Ok(true) => return Ok(()),
         Ok(false) => {}
         Err(error) => return Err(sftp_error(error, None)),
     }
-    match connection.sftp.remove_file(to).await {
+    match connection.sftp().await?.remove_file(to).await {
         Ok(()) => {}
         Err(error) if is_status(&error, StatusCode::NoSuchFile) => {}
         Err(error) => return Err(sftp_error(error, None)),
     }
-    connection.sftp.rename(from, to).await.map_err(|error| sftp_error(error, None))
+    connection.sftp().await?.rename(from, to).await.map_err(|error| sftp_error(error, None))
 }
 
 // MARK: - Error mapping
@@ -1503,6 +1580,8 @@ fn connect_error(error: russh::Error, host: &str) -> Error {
         _ => Error::Dropped(error.to_string()),
     }
 }
+
+pub mod scp;
 
 #[cfg(test)]
 mod tests;

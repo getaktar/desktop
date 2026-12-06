@@ -52,6 +52,11 @@ export function ConnectionTestResult({
   const hint = s3 ? publicLinkHint(link, t) : kind === "http" ? null : folderLinkHint(link, t);
   return (
     <div className="test-result">
+      {result.tlsCertFingerprint && (
+        <Text size={200} className="mono selectable break">
+          {t("Server certificate: {0}", result.tlsCertFingerprint)}
+        </Text>
+      )}
       {result.hostKeyFingerprint && (
         <Text size={200} className="mono selectable break">
           {t("Server key: {0}", result.hostKeyFingerprint)}
@@ -91,6 +96,11 @@ export function ConnectionTestResult({
           {t("The server gave no deletion link, so the test file (aktar-test.png) stays there.")}
         </Text>
       )}
+      {result.notes?.map((note) => (
+        <Text key={note} size={200} className="secondary selectable">
+          {note}
+        </Text>
+      ))}
       {hint && (
         <Text size={200} className="secondary">
           {hint}

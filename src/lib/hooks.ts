@@ -15,6 +15,7 @@ import {
   type UploadRecord,
   type WatchOverview,
 } from "./api";
+import { libraryApi, libraryEvents, type IndexStatus, type LibraryOverview } from "./library";
 
 /** Subscribes to a Rust event for the lifetime of the component. */
 export function useTauriEvent<T>(name: string, handler: EventCallback<T>) {
@@ -69,7 +70,16 @@ export const useJobs = () => useLive<Job[]>(api.listJobs, [events.jobsChanged], 
 
 export const useRequests = () => useLive<FileRequest[]>(api.listRequests, [events.requestsChanged], []);
 
-export const useHistory = () => useLive<UploadRecord[]>(api.listHistory, [events.historyChanged], []);
+export const useHistory = () => useLive<UploadRecord[]>(api.listHistory, [events.historyChanged, libraryEvents.libraryChanged], []);
+
+const emptyOverview: LibraryOverview = { tags: [], collections: [], galleries: [], starred: 0 };
+
+/** Tags, collections, galleries and the starred count (the Library sidebar). */
+export const useLibraryOverview = () =>
+  useLive<LibraryOverview>(libraryApi.overview, [libraryEvents.libraryChanged, events.historyChanged, events.destinationsChanged], emptyOverview);
+
+export const useTextIndexStatus = () =>
+  useLive<IndexStatus | null>(libraryApi.textIndexStatus, [libraryEvents.textIndexChanged, events.settingsChanged], null);
 
 export const useSettings = () => useLive<Settings | null>(api.getSettings, [events.settingsChanged], null);
 

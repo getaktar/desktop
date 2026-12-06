@@ -94,6 +94,8 @@ pub fn handle(core: &SharedCore, link: &str, launched_app: bool) {
         // launched the app: the transfer code still has to be typed, and
         // Import pressed, before anything is saved.
         "import" => crate::watched::show_import(core, link.trim()),
+        // pCloud's sign-in coming back (see `pcloud_signed_in`).
+        "pcloud" => pcloud_signed_in(core, link),
         "connect" => {
             let core = core.clone();
             tauri::async_runtime::spawn(async move { connect(&core, &url).await });
@@ -150,6 +152,34 @@ async fn upload_clipboard(core: &SharedCore) {
 /// The launch link can show up both in the launch arguments and as an
 /// "opened" event; running it twice would, for example, ask to connect
 /// Raycast twice.
+/// The `state` of the pCloud sign-in started last, which its answer has to
+/// carry: a link from anywhere else can't hand the form a token.
+static PCLOUD_STATE: Mutex<Option<String>> = Mutex::new(None);
+
+/// A new sign-in's `state`.
+pub fn start_pcloud_sign_in() -> String {
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    *PCLOUD_STATE.lock().unwrap() = Some(state.clone());
+    state
+}
+
+/// aktar://pcloud#access_token=...: hands the token and API host to the
+/// destination form ("pcloud-signed-in"), once, when its state is the one
+/// Aktar sent.
+fn pcloud_signed_in(core: &SharedCore, link: &str) {
+    let Some(sign_in) = crate::storage::pcloud::parse_redirect(link) else { return };
+    let expected = PCLOUD_STATE.lock().unwrap().take();
+    if expected.is_none() || sign_in.state != expected {
+        log::warn!("Ignored a pCloud sign-in that Aktar didn't start");
+        return;
+    }
+    crate::windows::open(&core.app, AppWindow::Settings);
+    core.emit(PCLOUD_SIGNED_IN, sign_in);
+}
+
+/// The event the destination form gets a pCloud sign-in by.
+pub const PCLOUD_SIGNED_IN: &str = "pcloud-signed-in";
+
 fn is_repeat(link: &str) -> bool {
     static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap();

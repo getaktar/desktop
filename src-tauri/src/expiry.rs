@@ -479,8 +479,9 @@ async fn sweep(core: &SharedCore) {
 }
 
 /// What the sweep does with one expired upload. Aktar deletes the file
-/// itself only as a stand-in for the bucket's own rule, so only where that
-/// rule is known to be in place, and only the upload it recorded:
+/// itself as a stand-in for the bucket's own rule, so only where that
+/// rule is known to be in place (or the upload's expiry is Aktar's own,
+/// `expiry_by_app`), and only the upload it recorded:
 /// - The destination is gone: nothing to delete from; the entry goes.
 /// - Its rules aren't active (turned off, or the destination now points at
 ///   another bucket): whatever the bucket does with the file is up to its
@@ -495,15 +496,51 @@ async fn sweep_one(core: &SharedCore, record: &crate::history::UploadRecord) -> 
     let (Some(destination), Some(credentials)) = (destination, credentials) else {
         return drop_entry(core, record);
     };
-    if !is_active(core, &destination.id) {
-        return drop_entry(core, record);
-    }
-    let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
-    let written = storage.last_modified(&record.object_key).await.map_err(|error| error.to_string())?;
+    let keys = destination.capabilities().keys;
+    let rules_active = is_active(core, &destination.id);
+    let written = match first_step(record, keys, rules_active) {
+        SweepStep::DropEntry => return drop_entry(core, record),
+        SweepStep::DeleteThroughRecord => return crate::uploads::delete_expired(core, &record.id).await,
+        SweepStep::CheckKey => {
+            let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
+            storage.last_modified(&record.object_key).await.map_err(|error| error.to_string())?
+        }
+    };
     match written {
         None => drop_entry(core, record),
         Some(written) if uploaded_again(record, written) => drop_entry(core, record),
         Some(_) => crate::uploads::delete_expired(core, &record.id).await,
+    }
+}
+
+/// The sweep's first decision for an expired upload whose destination and
+/// keys are there.
+#[derive(Debug, PartialEq, Eq)]
+enum SweepStep {
+    /// Its rules aren't active: the file is left to the bucket.
+    DropEntry,
+    /// Deleted through what the record keeps (a custom uploader's deletion
+    /// link), with no key to check.
+    DeleteThroughRecord,
+    /// The key is checked for a later upload first.
+    CheckKey,
+}
+
+/// Delete After in app mode (the Mac repo's docs/library.md, 3.6): Aktar
+/// deletes the file itself whatever the bucket's rules are, with the same
+/// "uploaded again" check; a custom uploader's through its deletion link.
+/// Not through the trash.
+fn first_step(record: &crate::history::UploadRecord, keys: bool, rules_active: bool) -> SweepStep {
+    if record.expiry_by_app {
+        if keys {
+            SweepStep::CheckKey
+        } else {
+            SweepStep::DeleteThroughRecord
+        }
+    } else if rules_active {
+        SweepStep::CheckKey
+    } else {
+        SweepStep::DropEntry
     }
 }
 
@@ -523,6 +560,23 @@ fn drop_entry(core: &SharedCore, record: &crate::history::UploadRecord) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweeps_app_mode_expiry_whatever_the_rules() {
+        let mut record = crate::history::test_record("a.png", "image/png");
+        // Rule mode: only with the rules in place.
+        assert_eq!(first_step(&record, true, true), SweepStep::CheckKey);
+        assert_eq!(first_step(&record, true, false), SweepStep::DropEntry);
+        // App mode: deleted even with the rules gone, after the key check.
+        record.expiry_by_app = true;
+        assert_eq!(first_step(&record, true, false), SweepStep::CheckKey);
+        // A custom uploader's, through its deletion link.
+        assert_eq!(first_step(&record, false, false), SweepStep::DeleteThroughRecord);
+        // Uploaded again since: left alone.
+        record.created_at = 1_000_000;
+        assert!(uploaded_again(&record, 1_000_000 + 61_000));
+        assert!(!uploaded_again(&record, 1_000_000 + 30_000));
+    }
 
     #[test]
     fn prefixes_keys() {

@@ -194,6 +194,10 @@ pub async fn move_to_trash(core: &SharedCore, record: &UploadRecord, destination
 /// without, the object alone moves. One already in the trash is deleted
 /// for good.
 pub async fn trash_object(core: &SharedCore, key: &str, destination: &DestinationConfig, storage: &Backend) -> Result<(), StorageError> {
+    // History sync's files never go through the trash.
+    if let Err(message) = crate::bucket::check_not_sync(key) {
+        return Err(StorageError::Unknown(message));
+    }
     if is_trash_key(key) {
         return storage.delete(key).await;
     }

@@ -83,10 +83,11 @@ dependencies = [
 
 [[package]]
 name = "aktar"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "ab_glyph",
  "aes-gcm",
+ "aktar-ftp-core",
  "aktar-sftp-core",
  "apple-native-keyring-store",
  "arboard",
@@ -100,11 +101,14 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "dbus-secret-service-keyring-store",
+ "flate2",
  "futures-util",
  "glib",
+ "hkdf 0.13.0",
  "hmac 0.13.0",
  "http-body",
  "icu_normalizer",
+ "icu_properties",
  "image",
  "kamadak-exif",
  "keyring-core",
@@ -153,6 +157,21 @@ dependencies = [
  "windows-native-keyring-store",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "aktar-ftp-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64ct",
+ "rustls",
+ "rustls-platform-verifier",
+ "sha2 0.11.3",
+ "suppaftp",
+ "tokio",
+ "tokio-rustls",
+ "uuid",
 ]
 
 [[package]]
@@ -3762,6 +3781,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy-regex"
+version = "3.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a2cce8a22920a29fdcc8c9170aa5d29edd9fbcf8bea856e24c2cb1c2419f67"
+dependencies = [
+ "lazy-regex-proc_macros",
+ "once_cell",
+ "regex",
+]
+
+[[package]]
+name = "lazy-regex-proc_macros"
+version = "3.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f1e4b1f1d8c71edb4ff2b2150ec4606445fd2ddf67ddc097655daf59286baa6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "lebe"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5009,6 +5051,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pin-project"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
+dependencies = [
+ "pin-project-internal",
+]
+
+[[package]]
+name = "pin-project-internal"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5848,6 +5910,7 @@ version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -6655,6 +6718,23 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "suppaftp"
+version = "13.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e378a4b12a2879eb3949d64f529ca1e6039cfe9d965d0015b2f647f18843e24"
+dependencies = [
+ "async-trait",
+ "jiff 1.0.3",
+ "lazy-regex",
+ "log",
+ "pin-project",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+]
 
 [[package]]
 name = "swift-rs"

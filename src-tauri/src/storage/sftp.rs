@@ -46,10 +46,36 @@ pub fn set_host_key_listener(listener: impl Fn(&str, &str, &str) + Send + Sync +
     let _ = HOST_KEY_LISTENER.set(Box::new(listener));
 }
 
+/// What keeps the key a destination's first connection saw (SFTP and SCP).
+pub(super) fn host_key_learner(config: &DestinationConfig) -> impl Fn(&str) + Send + Sync + 'static {
+    let id = config.id.clone();
+    let endpoint = config.endpoint.trim().to_string();
+    move |key| {
+        if !id.is_empty() {
+            if let Some(listener) = HOST_KEY_LISTENER.get() {
+                listener(&id, &endpoint, key);
+            }
+        }
+    }
+}
+
+/// The core's connection settings for a destination (SFTP and SCP).
+pub(super) fn client_config(config: &DestinationConfig, credentials: StorageCredentials) -> ClientConfig {
+    ClientConfig {
+        endpoint: config.endpoint.clone(),
+        folder: config.bucket.clone(),
+        user: credentials.access_key_id,
+        secret: credentials.secret_access_key,
+        key_passphrase: credentials.key_passphrase,
+        host_key: config.ssh_host_key.clone(),
+        trust_id: config.id.clone(),
+    }
+}
+
 // MARK: - Errors
 
 /// The core's error in the app's words.
-fn storage_error(error: core::Error) -> StorageError {
+pub(super) fn storage_error(error: core::Error) -> StorageError {
     use core::Error as E;
     match error {
         E::InvalidEndpoint => StorageError::Unknown(t!("Enter the server as a host name, such as files.example.com or files.example.com:2222.")),
@@ -78,12 +104,18 @@ fn storage_error(error: core::Error) -> StorageError {
         E::TooLarge => StorageError::Unknown("The object is too large.".into()),
         E::AlreadyExists => StorageError::AlreadyExists,
         E::Cancelled => StorageError::Unknown("Cancelled.".into()),
+        // SCP (docs/more-destinations.md, "SCP"); the SCP backend itself
+        // isn't wired up yet (see `storage::backend`).
+        E::NoScp => StorageError::Unknown(t!("The server has no scp. Use SFTP.")),
+        E::ScpFolderRefused(_) => StorageError::Unknown(t!("This server’s scp didn’t accept the folder. If it’s a Windows server, use SFTP.")),
+        E::ScpAnswered(message) => StorageError::Unknown(t!("The server answered: {0}", message)),
+        E::NoCommands => StorageError::Unknown(t!("This server doesn’t run commands, so Aktar can’t delete uploads here.")),
         E::Local(message) | E::Other(message) => StorageError::Unknown(message),
     }
 }
 
 /// During an upload, a connection failure is an interrupted upload.
-fn as_upload_error(error: StorageError) -> StorageError {
+pub(super) fn as_upload_error(error: StorageError) -> StorageError {
     match error {
         StorageError::Connection(message) => StorageError::Network(message),
         other => other,
@@ -91,7 +123,7 @@ fn as_upload_error(error: StorageError) -> StorageError {
 }
 
 /// Counts an upload's bytes into the app's `Progress`.
-struct ProgressSink(Arc<Progress>);
+pub(super) struct ProgressSink(pub(super) Arc<Progress>);
 
 impl core::Progress for ProgressSink {
     fn start(&self, total: u64) {
@@ -114,25 +146,8 @@ pub struct SftpProvider {
 impl SftpProvider {
     /// Refuses a server or folder that can't be right before anything is sent.
     pub fn new(config: DestinationConfig, credentials: StorageCredentials) -> Result<Self, StorageError> {
-        let client = Client::new(ClientConfig {
-            endpoint: config.endpoint.clone(),
-            folder: config.bucket.clone(),
-            user: credentials.access_key_id,
-            secret: credentials.secret_access_key,
-            key_passphrase: credentials.key_passphrase,
-            host_key: config.ssh_host_key.clone(),
-            trust_id: config.id.clone(),
-        })
-        .map_err(storage_error)?;
-        let id = config.id.clone();
-        let endpoint = config.endpoint.trim().to_string();
-        let client = client.with_host_key_listener(move |key| {
-            if !id.is_empty() {
-                if let Some(listener) = HOST_KEY_LISTENER.get() {
-                    listener(&id, &endpoint, key);
-                }
-            }
-        });
+        let client = Client::new(client_config(&config, credentials)).map_err(storage_error)?;
+        let client = client.with_host_key_listener(host_key_learner(&config));
         Ok(Self { config, client })
     }
 
@@ -196,6 +211,7 @@ impl SftpProvider {
             byte_size: byte_size as i64,
             deletion_url: None,
             thumbnail_url: None,
+            remote: None,
         })
     }
 

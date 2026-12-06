@@ -6,7 +6,10 @@
 //! ```text
 //! GET    /v1/status
 //! GET    /v1/destinations
-//! GET    /v1/uploads?query=&destinationId=&limit=
+//! GET    /v1/uploads?query=&destinationId=&limit=&tag=&collectionId=&starred=1
+//! PATCH  /v1/uploads/{id}                                  {"starred", "note", "addTags", "removeTags", "addCollections", "removeCollections"}
+//! GET    /v1/tags                                          ([{id, name, color, count}])
+//! GET    /v1/collections                                   ([{id, name, count}])
 //! POST   /v1/uploads?filename=&destinationId=&prefix=&expires=&short=     (raw file bytes)
 //! POST   /v1/uploads/clipboard?destinationId=&expires=&short=
 //! DELETE /v1/uploads/{id}
@@ -42,6 +45,13 @@
 //! applies here, so a script is never surprised by a file disappearing. It's
 //! refused (409) for a destination whose bucket doesn't have Aktar's
 //! lifecycle rules yet, since nothing would delete the file.
+//!
+//! The Library (the Mac repo's docs/library.md, "Local API"): each upload
+//! has `starred`, `note`, `tags` (names) and `collections` (`[{id,
+//! name}]`). `query` takes the search syntax (`tag:bug is:starred ...`)
+//! and matches the text in images too, which is never returned: an upload
+//! found by it has `textMatch: true`. `tag` (repeatable, by name),
+//! `collectionId` and `starred=1` narrow the list further.
 //!
 //! Short links (the Mac repo's docs/short-links.md): every upload has
 //! `shortUrl`, its active short link or null, and its `formats` use it.
@@ -88,6 +98,9 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
         ("POST", ["uploads"]) => upload_body(core, &request).await,
         ("POST", ["uploads", "clipboard"]) => upload_clipboard(core, &request).await,
         ("DELETE", ["uploads", id]) => delete_upload(core, id).await,
+        ("PATCH", ["uploads", id]) => patch_upload(core, &request, id),
+        ("GET", ["tags"]) => list_groups(core, crate::library::store::GroupKind::Tag),
+        ("GET", ["collections"]) => list_groups(core, crate::library::store::GroupKind::Collection),
         ("GET", ["uploads", id, "short-link"]) => short_link(core, id).await,
         ("POST", ["uploads", id, "short-link"]) => create_short_link(core, id).await,
         ("POST", ["uploads", id, "replace"]) => replace_upload(core, &request, id).await,
@@ -163,7 +176,7 @@ async fn create_short_link(core: &SharedCore, id: &str) -> Response {
         return Response::json(200, serde_json::json!({ "shortLink": crate::short_links::ShortLinkDto::new(&active), "upload": upload_dto(core, &record) }));
     }
     let Some(destination) = core.destinations.all().into_iter().find(|destination| destination.id == record.destination_id) else {
-        return Response::error(409, "This upload's destination was removed.");
+        return Response::error(409, NOT_ON_THIS_DEVICE);
     };
     if destination.short_links.as_ref().and_then(|settings| settings.definition()).is_none() {
         return Response::error(409, crate::short_links::engine::ShortLinkError::NotConfigured.to_string());
@@ -273,35 +286,199 @@ fn list_uploads(core: &SharedCore, request: &Request) -> Response {
         .and_then(|value| value.trim().parse::<i64>().ok())
         .unwrap_or(200)
         .clamp(1, 1000) as usize;
-    let query = request.query.get("query").map(|q| q.trim().to_lowercase()).unwrap_or_default();
+    let query = request.query.get("query").map(|q| q.trim().to_string()).unwrap_or_default();
     let destination_id = request
         .query
         .get("destinationId")
         .filter(|id| uuid::Uuid::parse_str(id).is_ok());
+    let library = core.history.library();
+    // Tags by name (each one ANDed); an unknown name matches nothing.
+    let mut tag_ids = Vec::new();
+    for (_, name) in request.query_list.iter().filter(|(name, value)| name == "tag" && !value.trim().is_empty()) {
+        match library.find_by_name(crate::library::store::GroupKind::Tag, name) {
+            Some(tag) => tag_ids.push(tag.id),
+            None => return Response::json(200, serde_json::json!({ "uploads": [] })),
+        }
+    }
+    let collection_id = request.query.get("collectionId").filter(|id| !id.trim().is_empty());
+    let starred = matches!(request.query.get("starred").map(String::as_str), Some("1" | "true"));
 
-    let uploads: Vec<UploadDto> = core
+    let records: Vec<UploadRecord> = core
         .history
         .all()
         .into_iter()
         .filter(|record| destination_id.is_none_or(|id| record.destination_id.eq_ignore_ascii_case(id)))
-        .filter(|record| {
-            query.is_empty()
-                || record.local_filename.to_lowercase().contains(&query)
-                || record.object_key.to_lowercase().contains(&query)
-        })
+        .filter(|record| tag_ids.iter().all(|id| record.tag_ids.contains(id)))
+        .filter(|record| collection_id.is_none_or(|id| record.collection_ids.iter().any(|own| own.eq_ignore_ascii_case(id))))
+        .filter(|record| !starred || record.starred_at.is_some())
+        .collect();
+    let found = crate::library::search::search(core, &query, &records);
+    let text_only: std::collections::HashSet<&String> = found.outcome.text_only.iter().collect();
+    let names = LibraryNames::load(core);
+    let by_id: std::collections::HashMap<&str, &UploadRecord> = records.iter().map(|record| (record.id.as_str(), record)).collect();
+    let uploads: Vec<UploadDto> = found
+        .outcome
+        .ids
+        .iter()
+        .filter_map(|id| by_id.get(id.as_str()))
         .take(limit)
-        .map(|record| upload_dto(core, &record))
+        .map(|record| {
+            let mut dto = upload_dto_named(core, record, &names);
+            dto.text_match = text_only.contains(&record.id).then_some(true);
+            dto
+        })
         .collect();
     Response::json(200, serde_json::json!({ "uploads": uploads }))
+}
+
+/// GET /v1/tags and /v1/collections.
+fn list_groups(core: &SharedCore, kind: crate::library::store::GroupKind) -> Response {
+    let groups: Vec<serde_json::Value> = core
+        .history
+        .library()
+        .groups(kind)
+        .into_iter()
+        .map(|group| match kind {
+            crate::library::store::GroupKind::Tag => serde_json::json!({ "id": group.id, "name": group.name, "color": group.color, "count": group.count }),
+            crate::library::store::GroupKind::Collection => serde_json::json!({ "id": group.id, "name": group.name, "count": group.count }),
+        })
+        .collect();
+    Response::json(200, groups)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PatchBody {
+    starred: Option<bool>,
+    note: Option<String>,
+    #[serde(default)]
+    add_tags: Vec<String>,
+    #[serde(default)]
+    remove_tags: Vec<String>,
+    #[serde(default)]
+    add_collections: Vec<String>,
+    #[serde(default)]
+    remove_collections: Vec<String>,
+}
+
+/// PATCH /v1/uploads/{id}: star, note, tags and collections. Adding an
+/// unknown tag name makes the tag. 400 on a limit, 404 for an unknown
+/// upload or collection; nothing is changed then.
+fn patch_upload(core: &SharedCore, request: &Request, id: &str) -> Response {
+    use crate::library::store::{GroupKind, LibraryError};
+    let body: PatchBody = match decode(request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(record) = core.history.get_listed(id) else {
+        return Response::error(404, "No upload with that ID.");
+    };
+    let library = core.history.library();
+    let now = crate::util::now_millis();
+    // Checked before anything changes.
+    let mut add_collections = Vec::new();
+    for collection_id in &body.add_collections {
+        match library.group(GroupKind::Collection, collection_id) {
+            Some(collection) => add_collections.push(collection),
+            None => return Response::error(404, "No collection with that ID."),
+        }
+    }
+    let mut remove_collections = Vec::new();
+    for collection_id in &body.remove_collections {
+        match library.group(GroupKind::Collection, collection_id) {
+            Some(collection) => remove_collections.push(collection),
+            None => return Response::error(404, "No collection with that ID."),
+        }
+    }
+    let removing: Vec<String> = body.remove_tags.iter().filter_map(|name| library.find_by_name(GroupKind::Tag, name)).map(|tag| tag.id).collect();
+    let mut adding: Vec<String> = Vec::new();
+    for name in &body.add_tags {
+        let folded = crate::library::fold(name);
+        if !adding.contains(&folded) && library.find_by_name(GroupKind::Tag, name).is_none_or(|tag| !record.tag_ids.contains(&tag.id)) {
+            adding.push(folded);
+        }
+        if let Err(error) = crate::library::store::checked_name(GroupKind::Tag, name) {
+            return Response::error(400, error.to_string());
+        }
+    }
+    if too_many_tags(&record.tag_ids, &removing, adding.len()) {
+        return Response::error(400, LibraryError::TooManyTagsOnUpload.to_string());
+    }
+    if body.note.as_deref().is_some_and(|note| note.chars().count() > crate::library::store::MAX_NOTE_CHARACTERS) {
+        return Response::error(400, LibraryError::NoteTooLong.to_string());
+    }
+    let ids = std::slice::from_ref(&record.id);
+    let result = (|| -> Result<(), LibraryError> {
+        if let Some(starred) = body.starred {
+            library.set_starred(ids, starred, now)?;
+        }
+        if let Some(note) = &body.note {
+            library.set_note(&record.id, note, now)?;
+        }
+        for tag_id in &removing {
+            library.remove_members(GroupKind::Tag, tag_id, ids, now)?;
+        }
+        for name in &body.add_tags {
+            let tag = library.tag_named(name, now)?;
+            library.add_members(GroupKind::Tag, &tag.id, ids, now)?;
+        }
+        for collection in &add_collections {
+            let report = library.add_members(GroupKind::Collection, &collection.id, ids, now)?;
+            if !report.skipped.is_empty() {
+                return Err(LibraryError::CollectionFull);
+            }
+        }
+        for collection in &remove_collections {
+            library.remove_members(GroupKind::Collection, &collection.id, ids, now)?;
+        }
+        Ok(())
+    })();
+    core.notify(crate::library::events::LIBRARY_CHANGED);
+    core.notify(events::HISTORY_CHANGED);
+    match result {
+        Ok(()) => match core.history.get_listed(&record.id) {
+            Some(record) => Response::json(200, upload_dto(core, &record)),
+            None => Response::error(404, "No upload with that ID."),
+        },
+        Err(error @ LibraryError::NotFound) => Response::error(404, error.to_string()),
+        Err(error) => Response::error(400, error.to_string()),
+    }
+}
+
+/// Whether a PATCH would leave an upload with more than 20 tags: what it
+/// has, less what's removed, plus the new names (not counted twice).
+fn too_many_tags(current: &[String], removing: &[String], adding: usize) -> bool {
+    current.iter().filter(|id| !removing.contains(id)).count() + adding > crate::library::store::MAX_TAGS_PER_UPLOAD
+}
+
+/// Tag and collection names by id, for the uploads' `tags` and
+/// `collections`.
+struct LibraryNames {
+    tags: std::collections::HashMap<String, String>,
+    collections: std::collections::HashMap<String, String>,
+}
+
+impl LibraryNames {
+    fn load(core: &SharedCore) -> Self {
+        use crate::library::store::GroupKind;
+        let library = core.history.library();
+        let names = |kind| library.groups(kind).into_iter().map(|group| (group.id, group.name)).collect();
+        LibraryNames { tags: names(GroupKind::Tag), collections: names(GroupKind::Collection) }
+    }
 }
 
 async fn delete_upload(core: &SharedCore, id: &str) -> Response {
     let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
-    // A custom uploader's file goes only through its deletion link.
-    let keyless = core.destinations.find(Some(&record.destination_id)).is_some_and(|destination| destination.id == record.destination_id && !destination.capabilities().keys);
-    if keyless && record.deletion_url.is_none() {
+    if let Err(response) = check_destination_here(core, &record) {
+        return response;
+    }
+    // A custom uploader's file goes only through its deletion link, an
+    // Immich asset through its record; SCP without shell commands can't
+    // delete at all.
+    let destination = core.destinations.find(Some(&record.destination_id)).filter(|destination| destination.id == record.destination_id);
+    if destination.is_some_and(|destination| !destination.can_delete(record.deletion_url.is_some(), record.remote.as_ref())) {
         return Response::error(409, "This upload has no deletion link, so it can't be deleted from Aktar.");
     }
     match uploads::delete_remote(core, &record.id).await {
@@ -317,6 +494,7 @@ async fn delete_upload(core: &SharedCore, id: &str) -> Response {
 /// from the extension) and handed to the upload manager like any other file.
 /// For what needs keys on a custom uploader.
 const NO_KEYS: &str = "This destination's server names its files, so it has no keys or folders to work with.";
+const CANT_DO: &str = "This destination's storage can't do that.";
 
 async fn upload_body(core: &SharedCore, request: &Request) -> Response {
     let filename = crate::util::last_component(request.query.get("filename").map(String::as_str).unwrap_or_default()).to_string();
@@ -501,6 +679,9 @@ async fn replace_upload(core: &SharedCore, request: &Request, id: &str) -> Respo
     let Some(record) = core.history.get_listed(id) else {
         return Response::error(404, "No upload with that ID.");
     };
+    if let Err(response) = check_destination_here(core, &record) {
+        return response;
+    }
     if core.destinations.find(Some(&record.destination_id)).is_some_and(|destination| destination.id == record.destination_id && !destination.capabilities().keys) {
         return Response::error(409, NO_KEYS);
     }
@@ -658,6 +839,19 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
 
     // Aktar's own thumbnail folders, hidden and kept in step with their files.
     let thumbnail_prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
+    // What the kind can't do (SCP lists and moves nothing; without shell
+    // commands it can't check or delete either) answers 409.
+    let capabilities = destination.capabilities();
+    let unsupported = match (request.method.as_str(), route) {
+        ("GET", ["objects"]) => !capabilities.list,
+        ("POST", ["objects", "move"]) => !capabilities.copy,
+        ("DELETE", ["objects"]) => !capabilities.delete,
+        ("PUT", ["objects"]) => !capabilities.exists,
+        _ => false,
+    };
+    if unsupported {
+        return Response::error(409, CANT_DO);
+    }
     match (request.method.as_str(), route) {
         ("GET", ["objects"]) => {
             let prefix = bucket::normalized_folder(request.query.get("prefix").map(String::as_str).unwrap_or_default());
@@ -669,6 +863,8 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                     // And the trash (`trash`).
                     listing.folders.retain(|folder| !crate::trash::is_trash_key(folder));
                     listing.objects.retain(|object| !crate::trash::is_trash_key(&object.key));
+                    listing.folders.retain(|folder| !crate::sync::format::is_hidden_folder(folder));
+                    listing.objects.retain(|object| !crate::sync::format::is_sync_key(&object.key));
                     Response::json(200, listing_dto(&listing, &destination))
                 }
                 Err(error) => Response::error(502, error.to_string()),
@@ -974,7 +1170,8 @@ struct DestinationDto {
     id: String,
     name: String,
     provider: &'static str,
-    /// The kind of storage (`s3`, `webdav`, `sftp`, `http`), told by `provider`.
+    /// The kind of storage (`s3`, `webdav`, `sftp`, `http`, `ftp`, `scp`,
+    /// `github`, `immich`, `pcloud`, `local`), told by `provider`.
     kind: crate::destinations::StorageKind,
     provider_name: String,
     bucket: String,
@@ -990,6 +1187,61 @@ struct DestinationDto {
     has_shortener: bool,
     /// How many "After Upload" hooks are on.
     hooks: usize,
+    /// The service a custom uploader was set up for ("imgur"), from the
+    /// upload provider list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upload_provider: Option<String>,
+    /// What the destination can do, so clients hide what it can't.
+    capabilities: CapabilitiesDto,
+}
+
+/// A destination's capabilities (with what its settings change) in
+/// `GET /v1/destinations`; the Mac app reports the same fields.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct CapabilitiesDto {
+    keys: bool,
+    list: bool,
+    copy: bool,
+    /// The storage moves a file by itself, without copying it.
+    rename: bool,
+    temporary_links: bool,
+    expiry_rules: bool,
+    file_requests: bool,
+    share_pages: bool,
+    key_links: bool,
+    exists: bool,
+    /// Whether an upload here can be deleted from the storage: by key, by
+    /// the record Immich kept, or a custom uploader's through its deletion
+    /// link (only when one is set up). The answer for one upload is its
+    /// `deletable`.
+    delete: bool,
+}
+
+impl CapabilitiesDto {
+    fn new(destination: &DestinationConfig) -> Self {
+        use crate::destinations::StorageKind;
+        let capabilities = destination.capabilities();
+        let kind = destination.kind();
+        let delete = match kind {
+            StorageKind::Http => destination.http_uploader.as_ref().and_then(|uploader| uploader.deletion_url.as_deref()).is_some_and(|url| !url.trim().is_empty()),
+            _ => capabilities.delete,
+        };
+        CapabilitiesDto {
+            keys: capabilities.keys,
+            list: capabilities.list,
+            copy: capabilities.copy,
+            // As `bucket::rename_for_move`.
+            rename: matches!(kind, StorageKind::Sftp | StorageKind::Ftp | StorageKind::Github | StorageKind::Pcloud | StorageKind::Local),
+            temporary_links: capabilities.temporary_links,
+            expiry_rules: capabilities.expiry_rules,
+            file_requests: capabilities.file_requests,
+            share_pages: capabilities.share_pages,
+            key_links: capabilities.key_links,
+            exists: capabilities.exists,
+            delete,
+        }
+    }
 }
 
 fn destination_dto(core: &SharedCore, destination: &DestinationConfig) -> DestinationDto {
@@ -1008,6 +1260,8 @@ fn destination_dto(core: &SharedCore, destination: &DestinationConfig) -> Destin
             && credentials::load(&destination.id).is_ok_and(|keys| keys.cloudflare_token.is_some_and(|token| !token.is_empty())),
         has_shortener: destination.short_links.as_ref().and_then(|settings| settings.definition()).is_some(),
         hooks: destination.enabled_hooks().len(),
+        upload_provider: destination.upload_provider.clone(),
+        capabilities: CapabilitiesDto::new(destination),
     }
 }
 
@@ -1045,12 +1299,72 @@ struct UploadDto {
     /// and a custom uploader's only with a deletion link. The link itself
     /// is never returned.
     deletable: bool,
+    /// What the storage named the upload by (GitHub's blob, Immich's asset
+    /// and shared link, pCloud's file and link, Nextcloud's share).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remote: Option<crate::history::RemoteIds>,
+    /// The Library: star, note (null when there's none), tag names and
+    /// collections.
+    starred: bool,
+    note: Option<String>,
+    tags: Vec<String>,
+    collections: Vec<CollectionRef>,
+    /// Found by the text in the image (which is never returned).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_match: Option<bool>,
+    /// History sync: the name of the device that made the upload, left
+    /// out for this device's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+    /// False when the upload's destination isn't on this device (a synced
+    /// record): it can be copied and tagged, not changed in storage.
+    destination_available: bool,
+}
+
+#[derive(Serialize)]
+struct CollectionRef {
+    id: String,
+    name: String,
 }
 
 fn upload_dto(core: &SharedCore, record: &UploadRecord) -> UploadDto {
-    let keys = core.destinations.find(Some(&record.destination_id)).filter(|destination| destination.id == record.destination_id).is_none_or(|destination| destination.capabilities().keys);
-    upload_dto_with(record, &core.settings.get().custom_template, keys)
+    upload_dto_named(core, record, &LibraryNames::load(core))
 }
+
+fn upload_dto_named(core: &SharedCore, record: &UploadRecord, names: &LibraryNames) -> UploadDto {
+    let deletable = core
+        .destinations
+        .find(Some(&record.destination_id))
+        .filter(|destination| destination.id == record.destination_id)
+        .is_none_or(|destination| destination.can_delete(record.deletion_url.is_some(), record.remote.as_ref()));
+    let mut dto = upload_dto_with(record, &core.settings.get().custom_template, deletable);
+    dto.remote = record.remote.clone();
+    dto.destination_available = destination_here(core, record);
+    dto.tags = record.tag_ids.iter().filter_map(|id| names.tags.get(id).cloned()).collect();
+    dto.collections = record
+        .collection_ids
+        .iter()
+        .filter_map(|id| names.collections.get(id).map(|name| CollectionRef { id: id.clone(), name: name.clone() }))
+        .collect();
+    dto
+}
+
+/// Whether the upload's destination is on this device (a synced record's
+/// may not be).
+fn destination_here(core: &SharedCore, record: &UploadRecord) -> bool {
+    core.destinations.all().iter().any(|destination| destination.id == record.destination_id)
+}
+
+/// 409 for an action on storage through a destination that isn't here.
+fn check_destination_here(core: &SharedCore, record: &UploadRecord) -> Result<(), Response> {
+    if destination_here(core, record) {
+        Ok(())
+    } else {
+        Err(Response::error(409, NOT_ON_THIS_DEVICE))
+    }
+}
+
+const NOT_ON_THIS_DEVICE: &str = "This upload's destination isn't on this device.";
 
 /// An encrypted upload's file is noise: its link is the share page, with
 /// the key in the fragment when it's in the link, as on the Mac. None for
@@ -1092,6 +1406,14 @@ fn upload_dto_with(record: &UploadRecord, template: &str, keys: bool) -> UploadD
         },
         short_url: record.short_url.clone(),
         deletable: keys || record.deletion_url.is_some(),
+        remote: None,
+        starred: record.starred_at.is_some(),
+        note: record.note.clone(),
+        tags: Vec::new(),
+        collections: Vec::new(),
+        text_match: None,
+        origin: record.origin_name.clone(),
+        destination_available: true,
     }
 }
 
@@ -1139,7 +1461,9 @@ fn listing_dto(listing: &BucketListing, destination: &DestinationConfig) -> List
 }
 
 fn object_dto(object: &BucketObject, destination: &DestinationConfig) -> ObjectDto {
-    let has_public_url = !destination.public_base_url.trim().is_empty();
+    // Where a link isn't the key's (a Nextcloud share, a pCloud link), the
+    // listing has none: making one is a request per file.
+    let has_public_url = !destination.public_base_url.trim().is_empty() && destination.capabilities().key_links;
     ObjectDto {
         key: object.key.clone(),
         name: object.name().to_string(),
@@ -1160,6 +1484,7 @@ mod tests {
             method: "POST".into(),
             path: "/v1/uploads".into(),
             query: expires.map(|value| HashMap::from([("expires".to_string(), value.to_string())])).unwrap_or_default(),
+            query_list: Vec::new(),
             body: Vec::new(),
             body_file: None,
         }
@@ -1260,6 +1585,8 @@ mod tests {
                 has_cloudflare_purge: false,
                 has_shortener: false,
                 hooks: 0,
+                upload_provider: destination.upload_provider.clone(),
+                capabilities: CapabilitiesDto::new(destination),
             })
             .unwrap()
         };
@@ -1272,6 +1599,68 @@ mod tests {
         let http = dto(&destination("customHTTP"));
         assert_eq!((http["provider"].as_str(), http["kind"].as_str()), (Some("customHTTP"), Some("http")));
         assert_eq!(http["hasShortener"].as_bool(), Some(false));
+        // The kinds of docs/more-destinations.md: Nextcloud is WebDAV,
+        // Imgur a custom uploader with its provider.
+        for (preset, kind, name) in [
+            ("ftp", "ftp", "FTP"),
+            ("ftps", "ftp", "FTPS"),
+            ("scp", "scp", "SCP"),
+            ("nextcloud", "webdav", "Nextcloud"),
+            ("github", "github", "GitHub Repository"),
+            ("immich", "immich", "Immich"),
+            ("pcloud", "pcloud", "pCloud"),
+            ("localFolder", "local", "Folder"),
+        ] {
+            let value = dto(&destination(preset));
+            assert_eq!((value["provider"].as_str(), value["kind"].as_str(), value["providerName"].as_str()), (Some(preset), Some(kind), Some(name)));
+            assert!(value.get("uploadProvider").is_none());
+        }
+        let mut imgur = destination("customHTTP");
+        imgur.upload_provider = Some("imgur".into());
+        assert_eq!(dto(&imgur)["uploadProvider"], "imgur");
+    }
+
+    #[test]
+    fn destinations_say_what_they_can_do() {
+        let capabilities = |destination: &DestinationConfig| serde_json::to_value(CapabilitiesDto::new(destination)).unwrap();
+        let fields = ["keys", "list", "copy", "rename", "temporaryLinks", "expiryRules", "fileRequests", "sharePages", "keyLinks", "exists", "delete"];
+        let r2 = capabilities(&destination("cloudflareR2"));
+        let mut keys: Vec<&str> = r2.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut expected = fields.to_vec();
+        expected.sort_unstable();
+        assert_eq!(keys, expected);
+        for field in fields {
+            assert_eq!(r2[field], field != "rename", "{field}");
+        }
+        let sftp = capabilities(&destination("sftp"));
+        assert_eq!((sftp["rename"].as_bool(), sftp["temporaryLinks"].as_bool(), sftp["delete"].as_bool()), (Some(true), Some(false), Some(true)));
+
+        // A custom uploader deletes only through a deletion link.
+        let mut http = destination("customHTTP");
+        http.http_uploader = Some(crate::custom_uploader::HttpUploader::default());
+        let none = capabilities(&http);
+        for field in fields {
+            assert_eq!(none[field], false, "{field}");
+        }
+        http.http_uploader.as_mut().unwrap().deletion_url = Some("{json:delete}".into());
+        assert_eq!(capabilities(&http)["delete"], true);
+
+        let immich = capabilities(&destination("immich"));
+        assert_eq!((immich["keys"].as_bool(), immich["delete"].as_bool()), (Some(false), Some(true)));
+
+        // SCP asks and deletes only with shell commands.
+        let mut scp = destination("scp");
+        assert_eq!((capabilities(&scp)["exists"].as_bool(), capabilities(&scp)["delete"].as_bool()), (Some(false), Some(false)));
+        scp.scp_commands = Some(true);
+        assert_eq!((capabilities(&scp)["exists"].as_bool(), capabilities(&scp)["delete"].as_bool()), (Some(true), Some(true)));
+
+        // A folder's links come from the key only with a Public Base URL.
+        let mut folder = destination("localFolder");
+        assert_eq!(capabilities(&folder)["keyLinks"], true);
+        folder.public_base_url = String::new();
+        assert_eq!(capabilities(&folder)["keyLinks"], false);
+        assert_eq!(capabilities(&destination("pcloud"))["keyLinks"], false);
     }
 
     #[test]
@@ -1394,7 +1783,55 @@ mod tests {
             deletion_url: None,
             has_deletion_url: false,
             remote_thumbnail_url: None,
+            remote: None,
+            starred_at: None,
+            note: None,
+            tag_ids: Vec::new(),
+            collection_ids: Vec::new(),
+            expiry_by_app: false,
+            origin: None,
+            origin_name: None,
         }
+    }
+
+    #[test]
+    fn limits_tags_in_a_patch() {
+        let current: Vec<String> = (0..19).map(|index| format!("T{index}")).collect();
+        assert!(!too_many_tags(&current, &[], 1));
+        assert!(too_many_tags(&current, &[], 2));
+        assert!(!too_many_tags(&current, &["T0".to_string()], 2));
+        let body: PatchBody = serde_json::from_str(r#"{"starred":true,"note":"","addTags":["Bug"],"removeCollections":["C1"]}"#).unwrap();
+        assert_eq!((body.starred, body.note.as_deref(), body.add_tags.len(), body.remove_collections.len()), (Some(true), Some(""), 1, 1));
+        assert!(body.remove_tags.is_empty() && body.add_collections.is_empty());
+    }
+
+    #[test]
+    fn uploads_carry_the_library_fields() {
+        let mut plain = record(false, None, None);
+        let dto = serde_json::to_value(upload_dto_with(&plain, "{url}", true)).unwrap();
+        assert_eq!((dto["starred"].as_bool(), dto["note"].is_null()), (Some(false), true));
+        assert_eq!(dto["tags"], serde_json::json!([]));
+        assert!(dto.get("textMatch").is_none(), "only when matched by image text");
+        plain.starred_at = Some(1);
+        plain.note = Some("Build failed".into());
+        let dto = serde_json::to_value(upload_dto_with(&plain, "{url}", true)).unwrap();
+        assert_eq!((dto["starred"].as_bool(), dto["note"].as_str()), (Some(true), Some("Build failed")));
+    }
+
+    #[test]
+    fn synced_uploads_say_where_they_came_from() {
+        let mut plain = record(false, None, None);
+        let dto = serde_json::to_value(upload_dto_with(&plain, "{url}", true)).unwrap();
+        assert!(dto.get("origin").is_none(), "this device's own");
+        assert_eq!(dto["destinationAvailable"], true);
+        plain.origin = Some("BBBBBBBB-0000-4000-8000-000000000002".into());
+        plain.origin_name = Some("Mert’s MacBook Pro".into());
+        let mut dto = upload_dto_with(&plain, "{url}", true);
+        dto.destination_available = false;
+        let dto = serde_json::to_value(dto).unwrap();
+        assert_eq!(dto["origin"], "Mert’s MacBook Pro");
+        assert_eq!(dto["destinationAvailable"], false);
+        assert_eq!(NOT_ON_THIS_DEVICE, "This upload's destination isn't on this device.");
     }
 
     #[test]

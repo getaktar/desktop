@@ -62,9 +62,12 @@ import {
   storageLocation,
   temporaryLinkTitle,
 } from "../../lib/format";
-import { hasTextSelection, useFlag, useSelection } from "../../lib/hooks";
+import { hasTextSelection, useFlag, useHistory, useSelection } from "../../lib/hooks";
+import { libraryApi, type SearchResult } from "../../lib/library";
 import { useI18n, type Translate } from "../../lib/i18n";
 import type { BucketUpload } from "../Library";
+import { useBulkActions, type BulkActions } from "./BulkActions";
+import { SnippetLine } from "./LibraryBits";
 import { MAX_SEARCH_RESULTS, useBucketBrowser, type BucketBrowser } from "./useBucketBrowser";
 
 /** Copy, open, rename, and delete actions for one object, shared by the
@@ -77,11 +80,11 @@ function objectMenu(
   requestDelete: () => void,
 ): MenuEntry[] {
   const name = nameOfKey(object.key);
-  const url = model.publicURL(object.key);
+  // Asked from the storage where links aren't the key's.
   return [
-    { label: t("Copy URL"), onClick: () => api.copyText(url) },
-    { label: t("Copy Markdown"), onClick: () => api.copyText(formatOutput(url, "markdown", name)) },
-    { label: t("Copy HTML"), onClick: () => api.copyText(formatOutput(url, "html", name)) },
+    { label: t("Copy URL"), onClick: () => void model.copyLinks([object.key]) },
+    { label: t("Copy Markdown"), onClick: () => void model.copyLinks([object.key], (url) => formatOutput(url, "markdown", name)) },
+    { label: t("Copy HTML"), onClick: () => void model.copyLinks([object.key], (url) => formatOutput(url, "html", name)) },
     // Only where the storage makes them (not WebDAV).
     ...(canDo(model.destination, "temporaryLinks")
       ? [
@@ -101,7 +104,7 @@ function objectMenu(
       : []),
     { label: t("Copy Object Key"), onClick: () => api.copyText(object.key) },
     "divider",
-    { label: t("Open in Browser"), onClick: () => api.openUrl(url) },
+    { label: t("Open in Browser"), onClick: () => void model.linkFor(object.key).then(api.openUrl, (error) => model.setActionError(String(error))) },
     "divider",
     { label: t("Rename or Move…"), onClick: requestMove },
     { label: t("Replace File…"), onClick: () => replaceObject(model, object) },
@@ -128,6 +131,7 @@ export function BucketView({
 }) {
   const { t, locale } = useI18n();
   const model = useBucketBrowser(destination);
+  const bulk = useBulkActions();
   const keys = useMemo(() => model.visibleObjects.map((object) => object.key), [model.visibleObjects]);
   const selection = useSelection(keys);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -179,7 +183,7 @@ export function BucketView({
       } else if (event.key === "Backspace" && model.parentPrefix !== null) {
         model.open(model.parentPrefix);
       } else if (event.ctrlKey && event.key.toLowerCase() === "c" && selectedObjects.length === 1 && !hasTextSelection()) {
-        api.copyText(model.publicURL(selectedObjects[0].key));
+        void model.copyLinks([selectedObjects[0].key]);
       } else if (event.key === "F2" && selectedObjects.length === 1) {
         setMoving(selectedObjects[0]);
       } else {
@@ -246,7 +250,7 @@ export function BucketView({
             className={`row ${selected ? "row-selected" : ""} ${busy ? "row-busy" : ""}`}
             title={object.key}
             onClick={(event) => selection.click(object.key, event)}
-            onDoubleClick={() => api.openUrl(model.publicURL(object.key))}
+            onDoubleClick={() => void model.linkFor(object.key).then(api.openUrl, (error) => model.setActionError(String(error)))}
             onContextMenu={(event) => {
               event.preventDefault();
               const targets = selection.selected.has(object.key) && selection.selected.size > 1 ? [...selection.selected] : [object.key];
@@ -259,8 +263,10 @@ export function BucketView({
                     ? [
                         {
                           label: t("Copy {0} URLs", targets.length),
-                          onClick: () => api.copyText(targets.map((key) => model.publicURL(key)).join("\n")),
+                          onClick: () => void model.copyLinks(targets),
                         },
+                        "divider",
+                        ...bucketBulkMenu(model, bulk, model.visibleObjects.filter((item) => targets.includes(item.key)), t),
                         "divider",
                         {
                           label: t("Delete {0} Remote Files…", targets.length),
@@ -287,6 +293,14 @@ export function BucketView({
           </div>
         );
       })}
+      {model.isSearchActive && (
+        <FoundInImages
+          destinationId={model.destination.id}
+          query={model.searchText}
+          prefix={model.searchScope === "folder" ? model.prefix : ""}
+          onOpen={(key) => void model.linkFor(key).then(api.openUrl, (error) => model.setActionError(String(error)))}
+        />
+      )}
       {model.isSearchActive && model.search.searching && (
         <div className="list-footer">
           <Spinner size="tiny" />
@@ -431,7 +445,12 @@ export function BucketView({
 
       <section className="library-detail">
         {selectedObjects.length > 1 ? (
-          <BucketMultiSelection model={model} objects={selectedObjects} onDelete={() => setPendingDeletion(selectedObjects.map((o) => o.key))} />
+          <BucketMultiSelection
+            model={model}
+            objects={selectedObjects}
+            more={bucketBulkMenu(model, bulk, selectedObjects, t)}
+            onDelete={() => setPendingDeletion(selectedObjects.map((o) => o.key))}
+          />
         ) : selectedObjects.length === 1 ? (
           <BucketObjectDetail
             key={selectedObjects[0].key}
@@ -505,6 +524,7 @@ export function BucketView({
           model.deleteKeys(keys);
         }}
       />
+      {bulk.element}
       <AlertDialog
         open={model.actionError !== null}
         title={t("Something went wrong")}
@@ -579,8 +599,7 @@ function BucketObjectDetail({
   );
 
   const copyURL = () => {
-    api.copyText(url);
-    flashCopied();
+    void model.copyLinks([object.key]).then((done) => done && flashCopied());
   };
 
   return (
@@ -610,7 +629,7 @@ function BucketObjectDetail({
           </Text>
         </header>
         <Preview url={previewURL} filename={name} browserURL={url} placeholder={thumbnail} size={object.size} throughStorage={throughStorage} />
-        <LinkSection url={url} copied={copied} onCopy={copyURL} />
+        {model.keyLinks && <LinkSection url={url} copied={copied} onCopy={copyURL} />}
         <section className="detail-section">
           <Text weight="semibold" className="secondary">
             {t("Details")}
@@ -661,7 +680,34 @@ export function DetailRow({ label, value, tooltip, multiline = false }: { label:
   );
 }
 
-function BucketMultiSelection({ model, objects, onDelete }: { model: BucketBrowser; objects: BucketObject[]; onDelete: () => void }) {
+/** The bucket browser's actions on many files (docs/library.md, 3.8):
+ * temporary links (S3), a ZIP, a gallery page here, Move to Folder. */
+function bucketBulkMenu(model: BucketBrowser, bulk: BulkActions, objects: BucketObject[], t: Translate): MenuEntry[] {
+  const destinationId = model.destination.id;
+  const keys = objects.map((object) => object.key);
+  const sizes = objects.map((object) => ({ key: object.key, size: object.size }));
+  const capabilities = model.destination.capabilities;
+  return [
+    ...(canDo(model.destination, "temporaryLinks")
+      ? [
+          {
+            submenu: t("Copy Temporary Links"),
+            items: temporaryLinkDurations.map((seconds) => ({
+              label: temporaryLinkTitle(seconds, t),
+              onClick: () => void bulk.start({ kind: "bucketLinks", destinationId, keys, seconds }),
+            })),
+          } as MenuEntry,
+        ]
+      : []),
+    { label: t("Download as ZIP…"), onClick: () => void bulk.start({ kind: "bucketZip", destinationId, objects: sizes, prefix: model.isSearchActive ? "" : model.prefix }) },
+    ...(capabilities?.sharePages ? [{ label: t("Share as Gallery…"), onClick: () => void bulk.start({ kind: "bucketGallery", destinationId, objects: sizes }) }] : []),
+    ...(capabilities?.copy !== false
+      ? [{ label: t("Move to Folder…"), onClick: () => void bulk.start({ kind: "bucketMove", destinationId, keys, prefix: model.prefix }) }]
+      : []),
+  ];
+}
+
+function BucketMultiSelection({ model, objects, more, onDelete }: { model: BucketBrowser; objects: BucketObject[]; more: MenuEntry[]; onDelete: () => void }) {
   const { t } = useI18n();
   return (
     <div className="centered multi">
@@ -670,22 +716,75 @@ function BucketMultiSelection({ model, objects, onDelete }: { model: BucketBrows
         {t("{0} items selected", objects.length)}
       </Text>
       <div className="button-row">
-        <Button onClick={() => api.copyText(objects.map((object) => model.publicURL(object.key)).join("\n"))}>
+        <Button onClick={() => void model.copyLinks(objects.map((object) => object.key))}>
           {t("Copy URLs")}
         </Button>
         <Button
-          onClick={() =>
-            api.copyText(
-              objects.map((object) => formatOutput(model.publicURL(object.key), "markdown", nameOfKey(object.key))).join("\n"),
-            )
-          }
+          onClick={() => void model.copyLinks(objects.map((object) => object.key), (url, key) => formatOutput(url, "markdown", nameOfKey(key)))}
         >
           {t("Copy Markdown")}
         </Button>
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Button icon={<MoreHorizontalRegular />}>{t("More")}</Button>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuEntries items={more} />
+            </MenuList>
+          </MenuPopover>
+        </Menu>
         <Button className="destructive-outline" onClick={onDelete}>
           {t("Delete Remote Files…")}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** The bucket search's "Found in Images": history records of this
+ * destination whose image text matches, with keys in the search's scope
+ * (docs/library.md, part 5). Bucket objects not in the history aren't read. */
+function FoundInImages({ destinationId, query, prefix, onOpen }: { destinationId: string; query: string; prefix: string; onOpen: (key: string) => void }) {
+  const { t } = useI18n();
+  const [records] = useHistory();
+  const [result, setResult] = useState<SearchResult | null>(null);
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setResult(null);
+      return;
+    }
+    let current = true;
+    const timer = window.setTimeout(() => {
+      libraryApi
+        .search(trimmed)
+        .then((found) => current && setResult(found))
+        .catch(() => {});
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+  if (!result) return null;
+  const found = records.filter(
+    (record) => record.destinationId === destinationId && record.objectKey.startsWith(prefix) && result.textOnly.includes(record.id),
+  );
+  if (found.length === 0) return null;
+  return (
+    <div role="group" aria-label={t("Found in Images")}>
+      <Text size={200} weight="semibold" className="section-header secondary">
+        {t("Found in Images")}
+      </Text>
+      {found.map((record) => (
+        <button type="button" key={record.id} className="row" title={record.objectKey} onClick={() => onOpen(record.objectKey)}>
+          <span className="row-text">
+            <Text className="ellipsis">{nameOfKey(record.objectKey)}</Text>
+            {result.snippets[record.id] && <SnippetLine snippet={result.snippets[record.id]} />}
+          </span>
+        </button>
+      ))}
     </div>
   );
 }

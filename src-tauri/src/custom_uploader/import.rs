@@ -1,8 +1,8 @@
 //! Reads other apps' uploader configurations into custom uploaders and
 //! storage destinations (the Mac repo's docs/custom-uploaders.md,
 //! "Imports", a port of its `CustomUploaderImport.swift`): ShareX `.sxcu`
-//! (and the custom uploaders in its UploadersConfig.json), ishare `.iscu`
-//! and PicGo / PicList `data.json`. Nothing is saved here: what's found
+//! (and the custom uploaders in its UploadersConfig.json), ishare `.iscu`,
+//! PicGo / PicList `data.json` and uPic's exported `uPic_hosts.json`. Nothing is saved here: what's found
 //! goes to the review (`sharex::commands`), which says for each uploader
 //! which host gets the files and the token.
 
@@ -53,7 +53,7 @@ impl UploaderCandidate {
 }
 
 fn unknown_file() -> String {
-    t!("Aktar can’t read this file. It takes ShareX (.sxcu, UploadersConfig.json), ishare (.iscu) and PicGo or PicList (data.json) files.")
+    t!("Aktar can’t read this file. It takes ShareX (.sxcu, UploadersConfig.json), ishare (.iscu), PicGo or PicList (data.json) and uPic (uPic_hosts.json) files.")
 }
 
 fn refused_method(method: &str) -> String {
@@ -72,6 +72,14 @@ pub fn parse(data: &[u8], filename: &str, unprotect: &dyn Fn(&[u8]) -> Option<Ve
     let text = String::from_utf8_lossy(data);
     let text = text.trim_start_matches('\u{feff}');
     let root: Value = serde_json::from_str(text).or_else(|_| serde_json::from_str(&json5_to_json(text))).map_err(|_| unknown_file())?;
+    // uPic: an array of JSON strings.
+    if let Value::Array(hosts) = &root {
+        let mut parsed = upic(hosts)?;
+        for (index, uploader) in parsed.uploaders.iter_mut().enumerate() {
+            uploader.review_id = format!("uploader-{index}");
+        }
+        return Ok(parsed);
+    }
     let Value::Object(root) = root else { return Err(unknown_file()) };
     let has = |key: &str| value(&root, key).is_some();
     let lower_name = filename.to_lowercase();
@@ -815,6 +823,15 @@ fn picgo(root: &Map<String, Value>) -> Parsed {
                 Ok(uploader) => parsed.uploaders.push(uploader),
                 Err(reason) => parsed.skipped.push(Skipped { name, reason }),
             },
+            "github" => match pic_github(fields, new_name, review_id) {
+                Some(candidate) => parsed.destinations.push(candidate),
+                None => parsed.skipped.push(Skipped { name, reason: t!("Its GitHub settings are incomplete.") }),
+            },
+            "imgur" => parsed.destinations.push(pic_imgur(fields, new_name, review_id)),
+            "local" => match pic_local(fields, new_name, review_id) {
+                Some(candidate) => parsed.destinations.push(candidate),
+                None => parsed.skipped.push(Skipped { name, reason: t!("It has no folder.") }),
+            },
             other => parsed.skipped.push(Skipped {
                 name,
                 reason: t!("Aktar can’t upload to {0}. For Tencent COS, Aliyun OSS or Qiniu, add it as Other S3-Compatible.", other),
@@ -939,6 +956,68 @@ fn pic_sftp(fields: &Map<String, Value>, name: String, review_id: String) -> Opt
     })
 }
 
+/// A destination without a user name: GitHub's token, Imgur's Client ID,
+/// a local folder's nothing.
+fn token_candidate(review_id: String, kind: UploaderKind, config: DestinationConfig, token: &str) -> Candidate {
+    Candidate {
+        review_id,
+        kind,
+        config,
+        access_key_id: String::new(),
+        secret: if token.is_empty() { Secret::Missing } else { Secret::Known(token.to_string()) },
+        sharex_base_url: None,
+        notes: Vec::new(),
+        key_passphrase: None,
+        key_path: None,
+    }
+}
+
+/// PicGo's GitHub uploader (`repo` as owner/repo, `branch`, `token`,
+/// `path` as the folder, `customUrl`): a GitHub destination, linked through
+/// the custom URL or else jsDelivr.
+fn pic_github(fields: &Map<String, Value>, name: String, review_id: String) -> Option<Candidate> {
+    let repo = text(fields, "repo").trim().trim_matches('/');
+    let (owner, repository) = repo.split_once('/')?;
+    if owner.is_empty() || repository.is_empty() || repository.contains('/') {
+        return None;
+    }
+    let branch = non_empty(Some(text(fields, "branch").trim())).unwrap_or_else(|| "main".into());
+    let mut config = crate::sharex::new_destination(name, ProviderPreset::Github);
+    config.endpoint = "https://api.github.com".into();
+    config.bucket = format!("{owner}/{repository}");
+    config.github_branch = Some(branch.clone());
+    config.object_path_template = join_path(text(fields, "path"), "{filename}.{ext}");
+    config.public_base_url = match non_empty(Some(text(fields, "customUrl").trim())) {
+        Some(custom) => with_scheme(custom.trim_end_matches('/')),
+        None => format!("https://cdn.jsdelivr.net/gh/{owner}/{repository}@{branch}"),
+    };
+    Some(token_candidate(review_id, UploaderKind::Github, config, text(fields, "token").trim()))
+}
+
+/// PicGo's Imgur uploader (`clientId`, `proxy`): the Imgur provider.
+fn pic_imgur(fields: &Map<String, Value>, name: String, review_id: String) -> Candidate {
+    let mut candidate = token_candidate(review_id, UploaderKind::Imgur, crate::sharex::imgur_destination(name), text(fields, "clientId").trim());
+    if candidate.secret == Secret::Missing {
+        candidate.notes.push(t!("Enter your Imgur Client ID."));
+    }
+    if !text(fields, "proxy").trim().is_empty() {
+        candidate.notes.push(t!("Not imported: {0}.", "proxy"));
+    }
+    candidate
+}
+
+/// PicList's local uploader (`path`, the folder; `customUrl` or
+/// `urlPrefix`, where it's served from): a local folder.
+fn pic_local(fields: &Map<String, Value>, name: String, review_id: String) -> Option<Candidate> {
+    let path = non_empty(Some(text(fields, "path").trim()))?;
+    let mut config = crate::sharex::new_destination(name, ProviderPreset::LocalFolder);
+    config.endpoint = path;
+    config.object_path_template = "{filename}.{ext}".into();
+    let base = non_empty(Some(text(fields, "customUrl").trim())).or_else(|| non_empty(Some(text(fields, "urlPrefix").trim())));
+    config.public_base_url = base.map(|base| with_scheme(base.trim_end_matches('/'))).unwrap_or_default();
+    Some(token_candidate(review_id, UploaderKind::LocalFolder, config, ""))
+}
+
 fn pic_advanced(fields: &Map<String, Value>, name: String) -> Result<UploaderCandidate, String> {
     let Some(endpoint) = non_empty(Some(text(fields, "endpoint"))) else { return Err(ShareXImportError::MissingRequestUrl.to_string()) };
     let mut extractor = SecretExtractor::default();
@@ -987,12 +1066,259 @@ fn pic_advanced(fields: &Map<String, Value>, name: String) -> Result<UploaderCan
     })
 }
 
+// MARK: - uPic
+
+/// `uPic_hosts.json` (uPic's Preferences > Hosts > Export): an array of
+/// strings, each a host `{"id","name","type","data"}` whose `data` is a
+/// JSON string again. Old exports have numeric types: -1 custom, 9 s3.
+/// No file is looked for: uPic is a Mac app, so the export is picked.
+fn upic(hosts: &[Value]) -> Result<Parsed, String> {
+    let mut parsed = Parsed::default();
+    let mut read_any = false;
+    for (index, raw) in hosts.iter().enumerate() {
+        let host: Option<Map<String, Value>> = match raw {
+            Value::String(text) => serde_json::from_str(text).ok(),
+            Value::Object(object) => Some(object.clone()),
+            _ => None,
+        };
+        let Some(host) = host else { continue };
+        read_any = true;
+        let name = non_empty(string(&host, "name")).unwrap_or_else(|| "uPic".into());
+        let kind = match host.get("type") {
+            Some(Value::Number(number)) => match number.as_i64() {
+                Some(-1) => "custom".to_string(),
+                Some(9) => "s3".to_string(),
+                _ => format!("#{number}"),
+            },
+            Some(Value::String(text)) => text.to_lowercase(),
+            _ => String::new(),
+        };
+        let data: Map<String, Value> = match host.get("data") {
+            Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+            Some(Value::Object(object)) => object.clone(),
+            _ => Map::new(),
+        };
+        let new_name = format!("uPic: {name}");
+        let review_id = format!("upic-{index}");
+        match kind.as_str() {
+            "custom" => match upic_custom(&data, new_name) {
+                Ok(uploader) => parsed.uploaders.push(uploader),
+                Err(reason) => parsed.skipped.push(Skipped { name, reason }),
+            },
+            "s3" => match upic_s3(&data, new_name, review_id) {
+                Some(candidate) => parsed.destinations.push(candidate),
+                None => parsed.skipped.push(Skipped { name, reason: t!("Its S3 settings are incomplete.") }),
+            },
+            "github" => match upic_github(&data, new_name, review_id) {
+                Some(candidate) => parsed.destinations.push(candidate),
+                None => parsed.skipped.push(Skipped { name, reason: t!("Its GitHub settings are incomplete.") }),
+            },
+            "imgur" => {
+                let client_id = non_empty(string(&data, "clientId").or_else(|| string(&data, "clientID")).map(str::trim)).unwrap_or_default();
+                let mut candidate = token_candidate(review_id, UploaderKind::Imgur, crate::sharex::imgur_destination(new_name), &client_id);
+                if client_id.is_empty() {
+                    candidate.notes.push(t!("Enter your Imgur Client ID."));
+                }
+                parsed.destinations.push(candidate);
+            }
+            other => parsed.skipped.push(Skipped { name, reason: t!("Aktar can’t upload to {0}.", other) }),
+        }
+    }
+    if !read_any {
+        return Err(unknown_file());
+    }
+    Ok(parsed)
+}
+
+/// uPic's `headers` and `bodys`: JSON arrays of `{key, value}` in a string.
+fn upic_pairs(raw: Option<&Value>) -> Vec<(String, String)> {
+    let items: Vec<Value> = match raw {
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+        Some(Value::Array(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let key = item.get("key").and_then(Value::as_str).filter(|key| !key.is_empty())?;
+            Some((key.to_string(), item.get("value").map(plain).unwrap_or_default()))
+        })
+        .collect()
+}
+
+/// uPic's `{.suffix}` and `{suffix}` in request values.
+fn upic_tokens(raw: &str) -> String {
+    raw.replace("{.suffix}", ".{ext}").replace("{suffix}", "{ext}")
+}
+
+/// uPic's custom host: `url`, `method`, `field`, `headers`, `bodys`,
+/// `resultPath` (`["data","url"]`), `domain` and `suffix` around the link.
+/// uPic sends a form only when a Content-Type header says so; anything
+/// else is its JSON body with the file as base64, which is refused.
+fn upic_custom(data: &Map<String, Value>, name: String) -> Result<UploaderCandidate, String> {
+    let Some(endpoint) = non_empty(Some(text(data, "url").trim())) else { return Err(ShareXImportError::MissingRequestUrl.to_string()) };
+    let mut headers = upic_pairs(data.get("headers"));
+    let content_type = headers.iter().find(|(key, _)| key.eq_ignore_ascii_case("content-type")).map(|(_, value)| value.to_lowercase()).unwrap_or_default();
+    if !content_type.contains("form-data") && !content_type.contains("x-www-form-urlencoded") {
+        return Err(t!("This uploader sends the file as base64 inside JSON, which Aktar doesn’t do."));
+    }
+    headers.retain(|(key, _)| !key.eq_ignore_ascii_case("content-type"));
+    let mut extractor = SecretExtractor::default();
+    let secret_error = |error: ShareXImportError| error.to_string();
+    let mut uploader = HttpUploader { source: Some(Source::Upic), ..Default::default() };
+    uploader.method = non_empty(Some(text(data, "method"))).unwrap_or_else(|| "POST".into()).to_uppercase();
+    if !METHODS.contains(&uploader.method.as_str()) {
+        return Err(refused_method(&uploader.method));
+    }
+    uploader.file_field = non_empty(Some(text(data, "field"))).unwrap_or_else(|| "file".into());
+    for (key, raw) in headers {
+        let value = extractor.take(&upic_tokens(&raw), &key, SecretLocation::Header(key.clone())).map_err(secret_error)?;
+        uploader.headers.push(Field::new(key, value));
+    }
+    for (key, raw) in upic_pairs(data.get("bodys")) {
+        let value = extractor.take(&upic_tokens(&raw), &key, SecretLocation::Body(key.clone())).map_err(secret_error)?;
+        uploader.form_fields.push(Field::new(key, value));
+    }
+    // resultPath: ["data","url"], single quotes allowed.
+    let path: Vec<String> = serde_json::from_str::<Vec<Value>>(&text(data, "resultPath").replace('\'', "\""))
+        .unwrap_or_default()
+        .iter()
+        .map(plain)
+        .collect();
+    let json_path = path
+        .iter()
+        .map(|part| if part.parse::<i64>().is_ok() { format!("[{part}]") } else { format!(".{part}") })
+        .collect::<String>()
+        .trim_matches('.')
+        .to_string();
+    let value = if json_path.is_empty() { "{response}".to_string() } else { format!("{{json:{}}}", template::escape(&json_path)) };
+    let domain = text(data, "domain").trim();
+    let domain = if domain.is_empty() {
+        String::new()
+    } else {
+        template::escape(&if domain.ends_with('/') { domain.to_string() } else { format!("{domain}/") })
+    };
+    uploader.url = format!("{domain}{value}{}", template::escape(text(data, "suffix")));
+    if let Some(problem) = uploader.problem() {
+        return Err(problem.to_string());
+    }
+    if let Some(problem) = uploader.endpoint_problem(&endpoint) {
+        return Err(problem);
+    }
+    Ok(UploaderCandidate {
+        review_id: String::new(),
+        name,
+        endpoint,
+        uploader,
+        token: extractor.token.unwrap_or_default(),
+        secret_locations: extractor.locations,
+        notes: Vec::new(),
+    })
+}
+
+/// uPic's S3 host: `endpoint` (or Amazon's for `region`), `bucket`,
+/// `region`, `accessKey`, `secretKey`; links from `domain`, or the
+/// endpoint and bucket when `customize`; the path from `saveKeyPath`.
+fn upic_s3(data: &Map<String, Value>, name: String, review_id: String) -> Option<Candidate> {
+    let bucket = text(data, "bucket");
+    let key_id = text(data, "accessKey");
+    if bucket.is_empty() || key_id.is_empty() {
+        return None;
+    }
+    let region = non_empty(Some(text(data, "region"))).unwrap_or_else(|| "us-east-1".into());
+    let endpoint = text(data, "endpoint").trim();
+    let endpoint = if endpoint.is_empty() { format!("https://s3.{region}.amazonaws.com") } else { with_scheme(endpoint) };
+    let endpoint = endpoint.trim_end_matches('/').to_string();
+    let preset = crate::sharex::preset_for(&crate::sharex::host_of(&endpoint));
+    let customize = data.get("customize").and_then(Value::as_bool) == Some(true);
+    let mut candidate = s3_candidate(review_id, name, preset, key_id, text(data, "secretKey"));
+    let mut base = text(data, "domain").trim().to_string();
+    if base.is_empty() && customize {
+        base = format!("{endpoint}/{bucket}");
+    }
+    if base.is_empty() {
+        candidate.notes.push(t!("Enter the web address files are served from."));
+    } else {
+        base = with_scheme(&base);
+    }
+    let (template, dropped) = pic_template(text(data, "saveKeyPath"), TemplateStyle::Upic);
+    if let Some(dropped) = dropped {
+        candidate.notes.push(t!("The file name template uses {0}, so Aktar’s default is used.", dropped));
+    }
+    if preset == ProviderPreset::CloudflareR2 {
+        candidate.config.account_id = crate::sharex::host_of(&endpoint).split('.').next().map(str::to_string).filter(|account| !account.is_empty());
+    }
+    candidate.config.endpoint = endpoint;
+    candidate.config.region = if preset == ProviderPreset::CloudflareR2 { "auto".into() } else { region };
+    candidate.config.bucket = bucket.to_string();
+    candidate.config.public_base_url = base;
+    candidate.config.object_path_template = template;
+    candidate.config.force_path_style = customize;
+    Some(candidate)
+}
+
+/// uPic's GitHub host: `owner`, `repo`, `branch`, `token`, `saveKeyPath`
+/// as for S3, and its domain choice (CDN, raw or a custom `domain`) as the
+/// link style.
+fn upic_github(data: &Map<String, Value>, name: String, review_id: String) -> Option<Candidate> {
+    let owner = text(data, "owner").trim();
+    let repo_name = text(data, "repo").trim();
+    let repository = if repo_name.contains('/') { repo_name.to_string() } else { format!("{owner}/{repo_name}") };
+    let (owner, repo) = crate::storage::github::parse_repository(&repository)?;
+    let branch = non_empty(Some(text(data, "branch").trim())).unwrap_or_else(|| "main".into());
+    let mut domain = text(data, "domain").trim().trim_end_matches('/').to_string();
+    if !domain.is_empty() {
+        domain = with_scheme(&domain);
+    }
+    #[derive(PartialEq)]
+    enum Style {
+        Cdn,
+        Raw,
+        Custom,
+    }
+    let style = match data.get("domainType") {
+        Some(Value::String(text)) => match text.to_lowercase().as_str() {
+            "raw" => Style::Raw,
+            "custom" | "domain" => Style::Custom,
+            _ => Style::Cdn,
+        },
+        Some(Value::Number(number)) => match number.as_i64() {
+            Some(1) => Style::Raw,
+            Some(2) => Style::Custom,
+            _ => Style::Cdn,
+        },
+        _ if domain.is_empty() => Style::Cdn,
+        _ => Style::Custom,
+    };
+    let base = match style {
+        Style::Cdn => format!("https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}"),
+        Style::Raw => format!("https://raw.githubusercontent.com/{owner}/{repo}/{branch}"),
+        Style::Custom => domain,
+    };
+    let mut config = crate::sharex::new_destination(name, ProviderPreset::Github);
+    config.endpoint = "https://api.github.com".into();
+    config.bucket = format!("{owner}/{repo}");
+    config.github_branch = Some(branch);
+    config.public_base_url = base;
+    let (template, dropped) = pic_template(text(data, "saveKeyPath"), TemplateStyle::Upic);
+    config.object_path_template = template;
+    let mut candidate = token_candidate(review_id, UploaderKind::Github, config, text(data, "token").trim());
+    if candidate.config.public_base_url.is_empty() {
+        candidate.notes.push(t!("Enter the web address files are served from."));
+    }
+    if let Some(dropped) = dropped {
+        candidate.notes.push(t!("The file name template uses {0}, so Aktar’s default is used.", dropped));
+    }
+    Some(candidate)
+}
+
 // MARK: - Path templates
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TemplateStyle {
     Ishare,
     Piclist,
+    Upic,
 }
 
 /// Another app's file name template in Aktar's tokens, and the first token
@@ -1005,6 +1331,7 @@ fn pic_template(raw: &str, style: TemplateStyle) -> (String, Option<String>) {
     let pattern = match style {
         TemplateStyle::Ishare => r"\{\{\s*([A-Za-z]+)\s*\}\}",
         TemplateStyle::Piclist => r"\{([A-Za-z0-9-]+)\}",
+        TemplateStyle::Upic => r"\{(\.?[A-Za-z_]+)\}",
     };
     let map = |key: &str| -> Option<&'static str> {
         match style {
@@ -1024,6 +1351,17 @@ fn pic_template(raw: &str, style: TemplateStyle) -> (String, Option<String>) {
                 "md5" => Some("{md5}"),
                 "random" => Some("{random}"),
                 key if key.starts_with("str-") => Some("{random}"),
+                _ => None,
+            },
+            // uPic writes the extension itself ({.suffix}).
+            TemplateStyle::Upic => match key {
+                "year" => Some("{year}"),
+                "month" => Some("{month}"),
+                "day" => Some("{day}"),
+                "filename" => Some("{filename}"),
+                "random" => Some("{random}"),
+                ".suffix" => Some(".{ext}"),
+                "suffix" => Some("{ext}"),
                 _ => None,
             },
         }
@@ -1289,6 +1627,124 @@ mod tests {
         let mut ids: Vec<&str> = parsed.destinations.iter().map(|candidate| candidate.review_id.as_str()).collect();
         ids.dedup();
         assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn picgo_github_imgur_and_piclist_local() {
+        let json = r#"
+        {
+          "uploader": {
+            "github": {"configList": [
+              {"_configName": "Docs", "repo": "me/images", "branch": "gh-pages", "token": "ghp_x", "path": "img/", "customUrl": "https://me.github.io/images/"},
+              {"_configName": "CDN", "repo": "me/cdn", "branch": "", "token": "", "path": ""},
+              {"_configName": "Broken", "repo": "me", "token": "t"}
+            ]},
+            "imgur": {"configList": [{"_configName": "Default", "clientId": "abc123", "proxy": "http://127.0.0.1:7890"}]},
+            "local": {"configList": [{"_configName": "Site", "path": "/var/www/img", "customUrl": "img.example.com/"}, {"_configName": "Empty", "path": ""}]}
+          }
+        }
+        "#;
+        let parsed = parse_json(json, "data.json").unwrap();
+        let names: Vec<&str> = parsed.skipped.iter().map(|skipped| skipped.name.as_str()).collect();
+        assert_eq!(names, ["github: Broken", "local: Empty"]);
+        let docs = parsed.destinations.iter().find(|candidate| candidate.config.name == "PicList: Docs").unwrap();
+        assert_eq!((docs.kind, docs.config.preset), (UploaderKind::Github, ProviderPreset::Github));
+        assert_eq!((docs.config.endpoint.as_str(), docs.config.bucket.as_str()), ("https://api.github.com", "me/images"));
+        assert_eq!(docs.config.github_branch.as_deref(), Some("gh-pages"));
+        assert_eq!(docs.config.object_path_template, "img/{filename}.{ext}");
+        assert_eq!(docs.config.public_base_url, "https://me.github.io/images");
+        assert_eq!(docs.secret, Secret::Known("ghp_x".into()));
+        assert_eq!(docs.access_key_id, "");
+        // jsDelivr without a custom URL, the token asked for in the review.
+        let cdn = parsed.destinations.iter().find(|candidate| candidate.config.name == "PicList: CDN").unwrap();
+        assert_eq!(cdn.config.public_base_url, "https://cdn.jsdelivr.net/gh/me/cdn@main");
+        assert!(cdn.needs_secret());
+        let imgur = parsed.destinations.iter().find(|candidate| candidate.kind == UploaderKind::Imgur).unwrap();
+        assert_eq!(imgur.config.upload_provider.as_deref(), Some("imgur"));
+        assert_eq!(imgur.secret, Secret::Known("abc123".into()));
+        assert_eq!(imgur.notes, ["Not imported: proxy."]);
+        let local = parsed.destinations.iter().find(|candidate| candidate.kind == UploaderKind::LocalFolder).unwrap();
+        assert_eq!((local.config.endpoint.as_str(), local.config.public_base_url.as_str()), ("/var/www/img", "https://img.example.com"));
+        assert!(!local.needs_secret());
+        // PicGo's old single config.
+        let old = parse_json(r#"{"picBed":{"current":"github","github":{"repo":"a/b","branch":"main","token":"t","path":"x"}}}"#, "config.json").unwrap();
+        assert_eq!(old.destinations[0].config.object_path_template, "x/{filename}.{ext}");
+    }
+
+    /// A uPic export: an array of host strings, each with `data` as a
+    /// JSON string (the Mac's CustomUploaderImportTests and MoreImportsTests).
+    fn upic_file(hosts: &[(&str, serde_json::Value, serde_json::Value)]) -> String {
+        let strings: Vec<String> = hosts
+            .iter()
+            .map(|(name, kind, data)| serde_json::json!({"id": name, "name": name, "type": kind, "data": data.to_string()}).to_string())
+            .collect();
+        serde_json::to_string(&strings).unwrap()
+    }
+
+    #[test]
+    fn upic_hosts() {
+        let custom = serde_json::json!({
+            "url": "https://u.example.com/upload", "method": "POST", "field": "file",
+            "headers": r#"[{"key":"Content-Type","value":"multipart/form-data"},{"key":"token","value":"abc"}]"#,
+            "bodys": r#"[{"key":"name","value":"{filename}{.suffix}"}]"#,
+            "resultPath": "['data','url']", "domain": "", "suffix": "",
+        });
+        let s3 = serde_json::json!({"bucket": "b", "accessKey": "k", "secretKey": "s", "region": "eu-west-1", "domain": "https://cdn.example.com", "saveKeyPath": "{year}/{filename}{.suffix}"});
+        let base64 = serde_json::json!({"url": "https://b.example.com/upload", "method": "POST", "field": "file", "headers": "[]"});
+        let file = upic_file(&[
+            ("Mine", "custom".into(), custom),
+            ("S3", "s3".into(), s3),
+            ("Base64", "custom".into(), base64),
+            ("Weibo", "weibo".into(), serde_json::json!({})),
+            ("Old", 9.into(), serde_json::json!({"bucket": "o", "accessKey": "k2", "customize": true, "endpoint": "s3.example.com", "saveKeyPath": "{since_second}{.suffix}"})),
+        ]);
+        let parsed = parse_json(&file, "uPic_hosts.json").unwrap();
+        let uploader = &parsed.uploaders[0];
+        assert_eq!((uploader.name.as_str(), uploader.review_id.as_str()), ("uPic: Mine", "uploader-0"));
+        assert_eq!(uploader.token, "abc");
+        assert_eq!(uploader.uploader.headers.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(), ["token"]);
+        assert_eq!(uploader.uploader.form_fields[0].value, "{filename}.{ext}");
+        assert_eq!(uploader.uploader.url, "{json:data.url}");
+        assert_eq!(uploader.uploader.source, Some(Source::Upic));
+        let s3 = &parsed.destinations[0];
+        assert_eq!(s3.config.object_path_template, "{year}/{filename}.{ext}");
+        assert_eq!(s3.config.public_base_url, "https://cdn.example.com");
+        assert_eq!((s3.config.endpoint.as_str(), s3.config.region.as_str()), ("https://s3.eu-west-1.amazonaws.com", "eu-west-1"));
+        assert_eq!((s3.access_key_id.as_str(), &s3.secret), ("k", &Secret::Known("s".into())));
+        // A numeric type (9: s3) from an old export; customize links
+        // through the endpoint, an unknown token keeps the default path.
+        let old = &parsed.destinations[1];
+        assert_eq!(old.config.public_base_url, "https://s3.example.com/o");
+        assert!(old.config.force_path_style);
+        assert_eq!(old.config.object_path_template, DEFAULT_OBJECT_PATH_TEMPLATE);
+        assert!(old.notes.iter().any(|note| note.contains("{since_second}")));
+        assert_eq!(parsed.skipped.iter().map(|skipped| skipped.name.as_str()).collect::<Vec<_>>(), ["Base64", "Weibo"]);
+        assert!(parsed.skipped[0].reason.contains("base64"));
+        assert!(parsed.skipped[1].reason.contains("weibo"));
+    }
+
+    #[test]
+    fn upic_github_and_imgur() {
+        let file = upic_file(&[
+            ("CDN", "github".into(), serde_json::json!({"owner": "octo", "repo": "pics", "branch": "main", "token": "t1", "domainType": "cdn", "saveKeyPath": "{year}/{month}/{filename}{.suffix}"})),
+            ("Raw", "github".into(), serde_json::json!({"owner": "octo", "repo": "pics", "branch": "dev", "token": "t2", "domainType": "raw"})),
+            ("Mine", "github".into(), serde_json::json!({"owner": "octo", "repo": "pics", "branch": "main", "token": "t3", "domainType": "custom", "domain": "pics.example.com"})),
+            ("Imgur", "imgur".into(), serde_json::json!({"clientId": "cid"})),
+        ]);
+        let parsed = parse_json(&file, "uPic_hosts.json").unwrap();
+        assert!(parsed.skipped.is_empty());
+        let github: Vec<&Candidate> = parsed.destinations.iter().filter(|candidate| candidate.kind == UploaderKind::Github).collect();
+        assert_eq!(
+            github.iter().map(|candidate| candidate.config.public_base_url.as_str()).collect::<Vec<_>>(),
+            ["https://cdn.jsdelivr.net/gh/octo/pics@main", "https://raw.githubusercontent.com/octo/pics/dev", "https://pics.example.com"]
+        );
+        assert_eq!(github[0].config.object_path_template, "{year}/{month}/{filename}.{ext}");
+        assert_eq!((github[1].config.bucket.as_str(), github[1].config.github_branch.as_deref()), ("octo/pics", Some("dev")));
+        assert_eq!(github.iter().map(|candidate| candidate.secret.clone()).collect::<Vec<_>>(), [Secret::Known("t1".into()), Secret::Known("t2".into()), Secret::Known("t3".into())]);
+        let imgur = parsed.destinations.iter().find(|candidate| candidate.kind == UploaderKind::Imgur).unwrap();
+        assert_eq!((imgur.config.upload_provider.as_deref(), &imgur.secret), (Some("imgur"), &Secret::Known("cid".into())));
+        // Not a uPic export.
+        assert!(parse_json("[1, 2]", "x.json").is_err());
     }
 
     #[test]

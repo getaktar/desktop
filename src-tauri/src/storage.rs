@@ -9,8 +9,18 @@
 //! itself, after checking the destination's capabilities.
 
 mod backend;
+pub mod ftp;
+pub mod github;
 pub mod http;
+pub mod immich;
+pub mod local;
+pub mod nextcloud;
+pub mod pcloud;
+mod rest;
+pub mod scp;
 pub mod sftp;
+#[cfg(test)]
+mod test_server;
 mod webdav;
 
 pub use backend::{backend, Backend};
@@ -75,6 +85,32 @@ pub struct ConnectionResult {
     /// (aktar-test.png) stays there.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub test_file_stays: bool,
+    /// More result lines, already worded: the server's version, a share
+    /// link, a warning about private links, test commits.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// Nextcloud: the user id the server reported, which the WebDAV path uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nextcloud_user_id: Option<String>,
+    /// GitHub: the repository's default branch, for a form without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    /// Immich: the External Domain set on the server, for the links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_domain: Option<String>,
+    /// FTPS: the server certificate's fingerprint (`SHA256:...`), which
+    /// saving the form keeps as `tlsCertFingerprint`: the one that passed,
+    /// or the one to trust when it didn't (`bucket_reachable` false).
+    #[serde(rename = "tlsCertFingerprint", skip_serializing_if = "Option::is_none")]
+    pub tls_cert_fingerprint: Option<String>,
+    /// FTPS: the saved fingerprint when the server showed another
+    /// certificate that the system doesn't trust either.
+    #[serde(rename = "previousTlsCertFingerprint", skip_serializing_if = "Option::is_none")]
+    pub previous_tls_cert_fingerprint: Option<String>,
+    /// SCP: whether the server runs shell commands, which saving the form
+    /// keeps as `scpCommands`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scp_commands: Option<bool>,
 }
 
 /// The outcome of opening a link the way someone it's shared with would.
@@ -124,6 +160,8 @@ pub struct UploadResult {
     pub deletion_url: Option<String>,
     /// Custom uploader: the server's own thumbnail, from the answer.
     pub thumbnail_url: Option<String>,
+    /// What the storage named the upload by (`history::RemoteIds`).
+    pub remote: Option<crate::history::RemoteIds>,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -403,6 +441,7 @@ impl S3Provider {
             byte_size: byte_size as i64,
             deletion_url: None,
             thumbnail_url: None,
+            remote: None,
         })
     }
 
@@ -1482,6 +1521,13 @@ mod tests {
             ssh_host_key: None,
             trash: None,
             http_uploader: None,
+            ftps_mode: None,
+            tls_cert_fingerprint: None,
+            scp_commands: None,
+            nextcloud: None,
+            github_branch: None,
+            immich_links: None,
+            upload_provider: None,
         }
     }
 
@@ -1620,6 +1666,13 @@ mod live_tests {
             ssh_host_key: None,
             trash: None,
             http_uploader: None,
+            ftps_mode: None,
+            tls_cert_fingerprint: None,
+            scp_commands: None,
+            nextcloud: None,
+            github_branch: None,
+            immich_links: None,
+            upload_provider: None,
         };
         // Moto takes any key unless it's started with authentication on.
         let credentials = StorageCredentials {

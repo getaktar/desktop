@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-06",
+  "providers": [
+    {
+      "id": "imgur",
+      "name": "Imgur",
+      "endpoint": "https://api.imgur.com/3/image",
+      "httpUploader": {
+        "method": "POST",
+        "body": "multipart",
+        "fileField": "image",
+        "headers": [{ "name": "Authorization", "value": "Client-ID {token}" }],
+        "url": "{json:data.link}",
+        "deletionURL": "https://api.imgur.com/3/image/{json:data.deletehash}",
+        "deleteMethod": "DELETE",
+        "errorMessage": "{json:data.error}",
+        "source": "manual"
+      },
+      "token": { "label": "Client ID", "required": true, "help": "https://api.imgur.com/oauth2/addclient" },
+      "accepts": ["image/*"],
+      "maxBytes": null,
+      "notes": ["Uploads are anonymous: they don't appear in your Imgur account."],
+      "docs": "https://apidocs.imgur.com/"
+    }
+  ]
+}

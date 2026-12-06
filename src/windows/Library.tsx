@@ -1,19 +1,46 @@
 import { Button, MessageBar, MessageBarActions, MessageBarBody, Text } from "@fluentui/react-components";
-import { ArrowDownloadRegular, DeleteRegular, DismissRegular, HistoryRegular, MailInboxArrowDownRegular } from "@fluentui/react-icons";
+import {
+  AddRegular,
+  ArrowDownloadRegular,
+  ChevronDownRegular,
+  ChevronRightRegular,
+  DataBarVerticalRegular,
+  DeleteRegular,
+  DismissRegular,
+  FolderListRegular,
+  HistoryRegular,
+  ImageMultipleRegular,
+  MailInboxArrowDownRegular,
+  StarRegular,
+  TagRegular,
+} from "@fluentui/react-icons";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ConfirmDialog, ContextMenu, PromptDialog, type ContextMenuState, type MenuEntry } from "../components/Dialogs";
 import { ProviderIcon } from "../components/FileVisuals";
-import { api, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
+import { api, errorMessage, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
 import { storageLocation } from "../lib/format";
-import { useDestinations } from "../lib/hooks";
+import { useDestinations, useHistory, useLibraryOverview } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
+import { libraryApi, libraryErrorMessage, tagColors, type CommandError, type Group } from "../lib/library";
 import { BucketView } from "./library/BucketView";
-import { HistoryView } from "./library/HistoryView";
+import { useBulkActions } from "./library/BulkActions";
+import { GalleriesView } from "./library/GalleriesView";
+import { HistoryView, type LibraryFilter } from "./library/HistoryView";
+import { tagColorName, tagColorValue } from "./library/LibraryBits";
 import { RequestsView } from "./library/RequestsView";
+import { StatisticsView } from "./library/StatisticsView";
 import { TrashView } from "./library/TrashView";
+import { SyncStatusButton } from "./library/SyncStatusButton";
 
-type Source = { kind: "history" } | { kind: "requests" } | { kind: "trash" } | { kind: "bucket"; id: string };
+type Source =
+  | { kind: "history"; filter: LibraryFilter | null }
+  | { kind: "requests" }
+  | { kind: "trash" }
+  | { kind: "galleries" }
+  | { kind: "statistics" }
+  | { kind: "bucket"; id: string };
 
 /** Uploads into a bucket view's open folder; resolves to how many files
  * were queued. */
@@ -34,7 +61,18 @@ export default function Library() {
   /** Only storage with keys can be browsed: a custom uploader's server
    * names its files and lists none. */
   const destinations = useMemo(() => allDestinations.filter(hasKeys), [allDestinations]);
-  const [source, setSource] = useState<Source>({ kind: "history" });
+  const [source, setSource] = useState<Source>({ kind: "history", filter: null });
+  const [overview] = useLibraryOverview();
+  const [records] = useHistory();
+  const bulk = useBulkActions();
+  const [tagsOpen, setTagsOpen] = useState(true);
+  const [selectRequest, setSelectRequest] = useState<string[] | null>(null);
+  const [groupMenu, setGroupMenu] = useState<ContextMenuState | null>(null);
+  const [renaming, setRenaming] = useState<Group | null>(null);
+  const [merging, setMerging] = useState<{ group: Group; name: string; into: string } | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<Group | null>(null);
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   // Buckets opened so far stay mounted (hidden), so switching back returns
   // to the folder you were in.
   const [visited, setVisited] = useState<string[]>([]);
@@ -46,6 +84,8 @@ export default function Library() {
   const tRef = useRef(t);
   tRef.current = t;
 
+  const clearSelectRequest = useCallback(() => setSelectRequest(null), []);
+
   const registerUpload = useCallback((id: string, upload: BucketUpload | null) => {
     if (upload) uploadTargets.current.set(id, upload);
     else uploadTargets.current.delete(id);
@@ -53,10 +93,10 @@ export default function Library() {
 
   useEffect(() => {
     if (source.kind === "bucket" && !destinations.some((destination) => destination.id === source.id)) {
-      setSource({ kind: "history" });
+      setSource({ kind: "history", filter: null });
     }
     if (source.kind === "trash" && !allDestinations.some(usesTrash)) {
-      setSource({ kind: "history" });
+      setSource({ kind: "history", filter: null });
     }
     setVisited((current) => current.filter((id) => destinations.some((destination) => destination.id === id)));
   }, [destinations, source]);
@@ -91,6 +131,79 @@ export default function Library() {
     };
   }, []);
 
+  // A tag or collection that was deleted (here or elsewhere) goes back to History.
+  useEffect(() => {
+    if (source.kind !== "history" || !source.filter || source.filter.kind === "starred") return;
+    const { kind, id } = source.filter;
+    const groups = kind === "tag" ? overview.tags : overview.collections;
+    if (overview.tags.length + overview.collections.length > 0 && !groups.some((group) => group.id === id)) {
+      setSource({ kind: "history", filter: null });
+    }
+  }, [overview, source]);
+
+  const isFilter = (filter: LibraryFilter | null) =>
+    source.kind === "history" && JSON.stringify(source.filter) === JSON.stringify(filter);
+
+  const openUploads = (ids: string[]) => {
+    setSource({ kind: "history", filter: null });
+    setSelectRequest(ids);
+  };
+
+  const membersOf = (group: Group) =>
+    records.filter((record) => (group.kind === "tag" ? record.tagIds ?? [] : record.collectionIds ?? []).includes(group.id)).map((record) => record.id);
+
+  const groupMenuItems = (group: Group): MenuEntry[] => [
+    { label: t("Rename…"), onClick: () => setRenaming(group) },
+    ...(group.kind === "tag"
+      ? [
+          {
+            submenu: t("Color"),
+            items: [
+              { label: t("None"), onClick: () => void libraryApi.setTagColor(group.id, null) },
+              ...tagColors.map((color) => ({ label: tagColorName(color, t), onClick: () => void libraryApi.setTagColor(group.id, color) })),
+            ],
+          } as MenuEntry,
+        ]
+      : [{ label: t("Share as Gallery…"), onClick: () => void bulk.start({ kind: "gallery", ids: membersOf(group) }) }]),
+    "divider",
+    { label: group.kind === "tag" ? t("Delete Tag…") : t("Delete Collection…"), destructive: true, onClick: () => setDeletingGroup(group) },
+  ];
+
+  const rename = async (group: Group, name: string, merge: boolean) => {
+    try {
+      await libraryApi.renameGroup(group.kind, group.id, name, merge);
+    } catch (error) {
+      const failure = error as CommandError;
+      if (!merge && failure?.existingName) {
+        setMerging({ group, name, into: failure.existingName });
+      } else {
+        setGroupError(libraryErrorMessage(error));
+      }
+    }
+  };
+
+  const groupButton = (group: Group, icon: React.ReactNode) => {
+    const filter: LibraryFilter = { kind: group.kind === "tag" ? "tag" : "collection", id: group.id };
+    return (
+      <button
+        type="button"
+        key={group.id}
+        title={group.name}
+        data-collection-drop={group.kind === "collection" ? group.id : undefined}
+        className={`source ${isFilter(filter) ? "source-selected" : ""}`}
+        onClick={() => setSource({ kind: "history", filter })}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setGroupMenu({ x: event.clientX, y: event.clientY, items: groupMenuItems(group) });
+        }}
+      >
+        {group.kind === "tag" && group.color ? <span className="tag-dot tag-dot-large" style={{ background: tagColorValue(group.color) }} /> : icon}
+        <span className="ellipsis source-name">{group.name}</span>
+        <span className="source-count">{group.count}</span>
+      </button>
+    );
+  };
+
   const openBucket = (id: string) => {
     setVisited((current) => (current.includes(id) ? current : [...current, id]));
     setSource({ kind: "bucket", id });
@@ -104,11 +217,20 @@ export default function Library() {
         </Text>
         <button
           type="button"
-          className={`source ${source.kind === "history" ? "source-selected" : ""}`}
-          onClick={() => setSource({ kind: "history" })}
+          className={`source ${isFilter(null) ? "source-selected" : ""}`}
+          onClick={() => setSource({ kind: "history", filter: null })}
         >
           <HistoryRegular fontSize={18} />
           <span className="ellipsis">{t("History")}</span>
+        </button>
+        <button
+          type="button"
+          className={`source ${isFilter({ kind: "starred" }) ? "source-selected" : ""}`}
+          onClick={() => setSource({ kind: "history", filter: { kind: "starred" } })}
+        >
+          <StarRegular fontSize={18} />
+          <span className="ellipsis source-name">{t("Starred")}</span>
+          <span className="source-count">{overview.starred}</span>
         </button>
         <button
           type="button"
@@ -128,6 +250,48 @@ export default function Library() {
             <span className="ellipsis">{t("Trash")}</span>
           </button>
         )}
+        {overview.galleries.length > 0 && (
+          <button
+            type="button"
+            className={`source ${source.kind === "galleries" ? "source-selected" : ""}`}
+            onClick={() => setSource({ kind: "galleries" })}
+          >
+            <ImageMultipleRegular fontSize={18} />
+            <span className="ellipsis source-name">{t("Galleries")}</span>
+            <span className="source-count">{overview.galleries.length}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className={`source ${source.kind === "statistics" ? "source-selected" : ""}`}
+          onClick={() => setSource({ kind: "statistics" })}
+        >
+          <DataBarVerticalRegular fontSize={18} />
+          <span className="ellipsis">{t("Statistics")}</span>
+        </button>
+        <div className="sources-heading sources-heading-row">
+          <Text size={200} weight="semibold" className="secondary">
+            {t("Collections")}
+          </Text>
+          <Button
+            size="small"
+            appearance="transparent"
+            icon={<AddRegular />}
+            aria-label={t("New Collection")}
+            title={t("New Collection")}
+            onClick={() => setCreatingCollection(true)}
+          />
+        </div>
+        {overview.collections.map((collection) => groupButton(collection, <FolderListRegular fontSize={18} />))}
+        {overview.tags.length > 0 && (
+          <button type="button" className="sources-heading sources-heading-row sources-toggle" onClick={() => setTagsOpen((open) => !open)}>
+            <Text size={200} weight="semibold" className="secondary">
+              {t("Tags")}
+            </Text>
+            {tagsOpen ? <ChevronDownRegular className="secondary" /> : <ChevronRightRegular className="secondary" />}
+          </button>
+        )}
+        {tagsOpen && overview.tags.map((tag) => groupButton(tag, <TagRegular fontSize={18} />))}
         {destinations.length > 0 && (
           <Text size={200} weight="semibold" className="secondary sources-heading">
             {t("Buckets")}
@@ -145,9 +309,19 @@ export default function Library() {
             <span className="ellipsis">{destination.name}</span>
           </button>
         ))}
+        <SyncStatusButton />
       </nav>
 
-      <HistoryView active={source.kind === "history"} />
+      <HistoryView
+        active={source.kind === "history"}
+        filter={source.kind === "history" ? source.filter : null}
+        onClearFilter={() => setSource({ kind: "history", filter: null })}
+        overview={overview}
+        selectRequest={selectRequest}
+        onSelectHandled={clearSelectRequest}
+      />
+      <GalleriesView active={source.kind === "galleries"} galleries={overview.galleries} onSelectUploads={openUploads} />
+      <StatisticsView active={source.kind === "statistics"} onOpenUpload={(id) => openUploads([id])} />
       <RequestsView active={source.kind === "requests"} />
       <TrashView active={source.kind === "trash"} />
       {visited.map((id) => {
@@ -163,6 +337,77 @@ export default function Library() {
         );
       })}
 
+      <ContextMenu state={groupMenu} onClose={() => setGroupMenu(null)} />
+      <PromptDialog
+        open={renaming !== null}
+        title={renaming?.kind === "tag" ? t("Rename Tag") : t("Rename Collection")}
+        label={t("Name")}
+        initialValue={renaming?.name ?? ""}
+        confirmLabel={t("Rename")}
+        onCancel={() => setRenaming(null)}
+        onConfirm={(name) => {
+          const group = renaming;
+          setRenaming(null);
+          if (group) void rename(group, name, false);
+        }}
+      />
+      <ConfirmDialog
+        open={merging !== null}
+        title={t("Merge “{0}” into “{1}”?", merging?.group.name ?? "", merging?.into ?? "")}
+        message={t("Every upload in “{0}” moves to “{1}”.", merging?.group.name ?? "", merging?.into ?? "")}
+        confirmLabel={t("Merge")}
+        onCancel={() => setMerging(null)}
+        onConfirm={() => {
+          const pending = merging;
+          setMerging(null);
+          if (pending) void rename(pending.group, pending.name, true);
+        }}
+      />
+      <ConfirmDialog
+        open={deletingGroup !== null}
+        title={deletingGroup?.kind === "tag" ? t("Delete the tag “{0}”?", deletingGroup?.name ?? "") : t("Delete the collection “{0}”?", deletingGroup?.name ?? "")}
+        message={
+          deletingGroup?.kind === "tag"
+            ? t("It’s removed from {0} uploads. The uploads themselves stay.", deletingGroup?.count ?? 0)
+            : t("The {0} uploads in it stay in your history and storage.", deletingGroup?.count ?? 0)
+        }
+        confirmLabel={deletingGroup?.kind === "tag" ? t("Delete Tag") : t("Delete Collection")}
+        destructive
+        onCancel={() => setDeletingGroup(null)}
+        onConfirm={() => {
+          const group = deletingGroup;
+          setDeletingGroup(null);
+          if (group) libraryApi.deleteGroup(group.kind, group.id).catch((error) => setGroupError(libraryErrorMessage(error)));
+        }}
+      />
+      <PromptDialog
+        open={creatingCollection}
+        title={t("New Collection")}
+        label={t("Name")}
+        initialValue=""
+        confirmLabel={t("Create")}
+        validate={async (name) => {
+          try {
+            await libraryApi.createGroup("collection", name);
+            return null;
+          } catch (error) {
+            return errorMessage(error);
+          }
+        }}
+        onCancel={() => setCreatingCollection(false)}
+        onConfirm={() => setCreatingCollection(false)}
+      />
+      {groupError && (
+        <div className="library-notice">
+          <MessageBar intent="error">
+            <MessageBarBody>{groupError}</MessageBarBody>
+            <MessageBarActions
+              containerAction={<Button appearance="transparent" icon={<DismissRegular />} aria-label={t("Close")} onClick={() => setGroupError(null)} />}
+            />
+          </MessageBar>
+        </div>
+      )}
+      {bulk.element}
       {notice && (
         <div className="library-notice">
           <MessageBar intent="info">

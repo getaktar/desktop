@@ -118,7 +118,7 @@ pub async fn for_record(core: &SharedCore, record_id: &str) -> bool {
     let store = &core.history.thumbnails;
     let Some(record) = core.history.get(record_id) else { return false };
     let Some(destination) = core.destinations.all().into_iter().find(|destination| destination.id == record.destination_id) else {
-        return false;
+        return synced_record(core, &record).await;
     };
     if destination.thumbnail_mode() == ThumbnailMode::Off
         || record.expires_at.is_some_and(|expires_at| expires_at <= crate::util::now_millis())
@@ -157,6 +157,77 @@ pub async fn for_record(core: &SharedCore, record_id: &str) -> bool {
         }
         Outcome::Failed => false,
     }
+}
+
+/// A record that came by history sync from a destination that isn't on
+/// this device (docs/history-sync.md, "Records whose destination isn't
+/// here"): an image or video that isn't encrypted is downloaded from its
+/// public link once (25 MB at most). One with the server's own thumbnail
+/// shows that instead, and an encrypted one never gets one.
+async fn synced_record(core: &SharedCore, record: &crate::history::UploadRecord) -> bool {
+    let store = &core.history.thumbnails;
+    let media = record.mime_type.starts_with("image/") || record.mime_type.starts_with("video/");
+    if record.origin.is_none() || record.encrypted || record.remote_thumbnail_url.is_some() || !media || store.path(&record.id).is_some() || store.is_unavailable(&record.id) {
+        return false;
+    }
+    if record.byte_size.max(0) as u64 > MAX_SOURCE_BYTES || !super::can_have_thumbnail(&record.local_filename) {
+        store.mark_unavailable(&record.id);
+        return false;
+    }
+    if !history_in_flight().lock().unwrap().insert(record.id.clone()) {
+        return false;
+    }
+    let _permit = limit().acquire().await;
+    let outcome = download_public(&record.public_url, &record.local_filename).await;
+    history_in_flight().lock().unwrap().remove(&record.id);
+    match outcome {
+        Outcome::Made(data) => {
+            store.store(&record.id, &data);
+            true
+        }
+        Outcome::Unavailable => {
+            store.mark_unavailable(&record.id);
+            false
+        }
+        Outcome::Failed => false,
+    }
+}
+
+async fn download_public(url: &str, name: &str) -> Outcome {
+    let Ok(client) = crate::http::client_builder().timeout(std::time::Duration::from_secs(60)).build() else { return Outcome::Failed };
+    let Ok(mut response) = client.get(url).send().await else { return Outcome::Failed };
+    if response.status() == reqwest::StatusCode::NOT_FOUND || response.status() == reqwest::StatusCode::GONE {
+        return Outcome::Unavailable;
+    }
+    if !response.status().is_success() {
+        return Outcome::Failed;
+    }
+    let mut data = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if data.len() as u64 + chunk.len() as u64 > MAX_SOURCE_BYTES {
+                    return Outcome::Unavailable;
+                }
+                data.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Outcome::Failed,
+        }
+    }
+    let folder = std::env::temp_dir().join("Aktar").join(format!("thumbnail-{}", crate::util::new_id()));
+    if std::fs::create_dir_all(&folder).is_err() {
+        return Outcome::Failed;
+    }
+    let outcome = match staged_file(&folder, name) {
+        Some(file) if std::fs::write(&file, &data).is_ok() => match super::generate(file).await {
+            Some(data) => Outcome::Made(data),
+            None => Outcome::Unavailable,
+        },
+        _ => Outcome::Failed,
+    };
+    let _ = std::fs::remove_dir_all(&folder);
+    outcome
 }
 
 // MARK: - Making one

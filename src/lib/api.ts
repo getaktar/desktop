@@ -24,7 +24,16 @@ export const events = {
   settingsRequest: "settings-request",
   /** Undo is offered for other uploads now, or no longer (`undoableUploads`). */
   undoChanged: "undo-changed",
+  /** pCloud's sign-in came back (`PcloudSignIn`). */
+  pcloudSignedIn: "pcloud-signed-in",
 } as const;
+
+/** The payload of `events.pcloudSignedIn`. */
+export interface PcloudSignIn {
+  accessToken: string;
+  /** The API host: api.pcloud.com or eapi.pcloud.com. */
+  hostname: string;
+}
 
 export type ProviderPreset =
   | "cloudflareR2"
@@ -35,11 +44,20 @@ export type ProviderPreset =
   | "customS3"
   | "webdav"
   | "sftp"
-  | "customHTTP";
+  | "customHTTP"
+  | "ftp"
+  | "ftps"
+  | "scp"
+  | "nextcloud"
+  | "github"
+  | "immich"
+  | "pcloud"
+  | "localFolder";
 
 /** The kind of storage a destination is, told by its preset. "http" is a
- * custom uploader (the Mac repo's docs/custom-uploaders.md). */
-export type StorageKind = "s3" | "webdav" | "sftp" | "http";
+ * custom uploader (the Mac repo's docs/custom-uploaders.md); Nextcloud is
+ * "webdav", FTPS "ftp", a local folder "local" (docs/more-destinations.md). */
+export type StorageKind = "s3" | "webdav" | "sftp" | "http" | "ftp" | "scp" | "github" | "immich" | "pcloud" | "local";
 
 /** A preset with its kind and what it can do (`storage_presets`), so the
  * destination form shows the fields and controls of the one being picked. */
@@ -51,15 +69,112 @@ export interface PresetInfo {
 
 /** The kind a preset is, for a destination that didn't come with its own
  * (`list_destinations` fills it in). */
-export const kindOfPreset = (preset: ProviderPreset): StorageKind =>
-  preset === "webdav" ? "webdav" : preset === "sftp" ? "sftp" : preset === "customHTTP" ? "http" : "s3";
+export function kindOfPreset(preset: ProviderPreset): StorageKind {
+  switch (preset) {
+    case "webdav":
+    case "nextcloud":
+      return "webdav";
+    case "sftp":
+      return "sftp";
+    case "customHTTP":
+      return "http";
+    case "ftp":
+    case "ftps":
+      return "ftp";
+    case "scp":
+      return "scp";
+    case "github":
+      return "github";
+    case "immich":
+      return "immich";
+    case "pcloud":
+      return "pcloud";
+    case "localFolder":
+      return "local";
+    default:
+      return "s3";
+  }
+}
+
+/** What a new destination of a preset can do, the same as
+ * `ProviderPreset::capabilities` in destinations.rs; for the moment before
+ * `storage_presets` answers. */
+export function presetCapabilities(preset: ProviderPreset): StorageCapabilities {
+  const kind = kindOfPreset(preset);
+  const s3 = kind === "s3";
+  const keys = kind !== "http" && kind !== "immich";
+  const keyLinks = keys && preset !== "nextcloud" && preset !== "pcloud" && preset !== "localFolder";
+  const scp = kind === "scp";
+  return {
+    keys,
+    upload: true,
+    delete: (keys && !scp) || kind === "immich",
+    exists: keys && !scp,
+    publicURL: keyLinks,
+    keyLinks,
+    list: keys && !scp,
+    copy: keys && !scp,
+    conditionalWrites: preset === "amazonS3" || preset === "cloudflareR2" || kind === "github" || kind === "local",
+    multipart: s3,
+    temporaryLinks: s3,
+    expiryRules: s3,
+    fileRequests: s3,
+    bucketThumbnails: keys,
+    sharePages: keyLinks && kind !== "github",
+    cloudflareSetup: preset === "cloudflareR2",
+  };
+}
+
+/** Whether a GitHub destination's links come from somewhere of the user's
+ * own (GitHub Pages, a CDN), which serves HTML as a page; jsDelivr and
+ * raw.githubusercontent.com serve it as text. */
+export function isCustomGithubLink(publicBaseURL: string): boolean {
+  const raw = publicBaseURL.trim();
+  if (!raw) return false;
+  try {
+    const host = new URL(raw.includes("://") ? raw : `https://${raw}`).hostname.toLowerCase();
+    return host !== "cdn.jsdelivr.net" && host !== "raw.githubusercontent.com";
+  } catch {
+    return false;
+  }
+}
+
+/** A preset's capabilities with what the destination's settings change,
+ * the same as `DestinationConfig::capabilities` in destinations.rs:
+ * Nextcloud's and a local folder's links come from the key only with a
+ * Public Base URL, GitHub serves pages only behind a custom one, SCP asks
+ * and deletes only with shell commands. */
+export function configCapabilities(
+  base: StorageCapabilities,
+  config: Pick<DestinationConfig, "preset" | "publicBaseURL" | "nextcloud" | "scpCommands">,
+): StorageCapabilities {
+  const hasBase = config.publicBaseURL.trim() !== "";
+  let keyLinks = base.keyLinks;
+  if (config.preset === "nextcloud") keyLinks = config.nextcloud?.links === "publicBaseURL" && hasBase;
+  if (config.preset === "localFolder") keyLinks = hasBase;
+  const next = { ...base, keyLinks, publicURL: keyLinks };
+  next.sharePages = keyLinks && (config.preset !== "github" || isCustomGithubLink(config.publicBaseURL));
+  if (config.preset === "scp" && config.scpCommands === true) {
+    next.exists = true;
+    next.delete = true;
+  }
+  return next;
+}
 
 /** Whether files of a destination have keys Aktar picks: false for a
- * custom uploader, whose server names them, so nothing can be deleted,
- * replaced, moved or listed by key. */
+ * custom uploader or Immich, whose servers name them, so nothing can be
+ * deleted, replaced, moved or listed by key. */
 export function hasKeys(destination: Pick<DestinationConfig, "preset" | "capabilities"> | null | undefined): boolean {
   if (!destination) return true;
-  return destination.capabilities ? destination.capabilities.keys : kindOfPreset(destination.preset) !== "http";
+  return destination.capabilities ? destination.capabilities.keys : presetCapabilities(destination.preset).keys;
+}
+
+/** Whether a file's link is made from its key (the Public Base URL and the
+ * key); false for Nextcloud's share links, pCloud, a local folder without
+ * a Public Base URL, and kinds without keys. */
+export function hasKeyLinks(destination: Pick<DestinationConfig, "preset" | "capabilities"> | null | undefined): boolean {
+  if (!destination) return true;
+  return destination.capabilities ? destination.capabilities.keyLinks : presetCapabilities(destination.preset).keyLinks;
 }
 
 /** The destination an upload went to, when it's still there. */
@@ -72,9 +187,15 @@ export function destinationOf<T extends Pick<DestinationConfig, "id">>(record: P
  * server gave. */
 export function canDeleteRemotely(
   destination: Pick<DestinationConfig, "preset" | "capabilities"> | null | undefined,
-  record: Pick<UploadRecord, "hasDeletionUrl">,
+  record: Pick<UploadRecord, "hasDeletionUrl" | "remote">,
 ): boolean {
-  return hasKeys(destination) || record.hasDeletionUrl === true;
+  if (!destination) return true;
+  const kind = kindOfPreset(destination.preset);
+  if (kind === "http") return record.hasDeletionUrl === true;
+  // Immich: through the asset and shared link its record keeps.
+  if (kind === "immich") return !!(record.remote?.id || record.remote?.linkId);
+  // SCP deletes only on a server that runs shell commands.
+  return destination.capabilities ? destination.capabilities.delete : presetCapabilities(destination.preset).delete;
 }
 
 /** Whether a destination can do what only some kinds of storage can
@@ -98,6 +219,10 @@ export interface StorageCapabilities {
   delete: boolean;
   exists: boolean;
   publicURL: boolean;
+  /** A file's link is the Public Base URL with its key, made with no
+   * request; without it share pages and galleries are off and the link is
+   * the one kept with the upload. */
+  keyLinks: boolean;
   list: boolean;
   copy: boolean;
   conditionalWrites: boolean;
@@ -187,6 +312,42 @@ export interface DestinationConfig {
   sshHostKeyFingerprint?: string;
   /** Custom uploader: how the file is sent and the link read back. */
   httpUploader?: HttpUploader | null;
+  /** FTPS: explicit (missing) or implicit TLS. */
+  ftpsMode?: FtpsMode | null;
+  /** FTPS: the server certificate trusted on first use (`SHA256:...`). */
+  tlsCertFingerprint?: string | null;
+  /** SCP: the server runs shell commands, so files can be deleted. */
+  scpCommands?: boolean | null;
+  /** Nextcloud: the server, user and folder, and where links come from. */
+  nextcloud?: NextcloudSettings | null;
+  /** GitHub: the branch files are committed to. */
+  githubBranch?: string | null;
+  /** Immich: share pages (missing) or the original files. */
+  immichLinks?: ImmichLinks | null;
+  /** A custom uploader filled in from the upload provider list ("imgur"). */
+  uploadProvider?: string | null;
+}
+
+export type FtpsMode = "explicit" | "implicit";
+export type NextcloudLinks = "page" | "download" | "publicBaseURL";
+export type ImmichLinks = "page" | "original";
+
+export interface NextcloudSettings {
+  /** `https://cloud.example.com`, maybe with a path. */
+  server: string;
+  /** From Test Connection; may differ from the login. */
+  userId: string;
+  /** Relative to the user's root, "Aktar" by default. */
+  folder: string;
+  links: NextcloudLinks;
+}
+
+/** What the storage named an upload by: GitHub's blob, Immich's asset and
+ * shared link, pCloud's file and link, Nextcloud's share. */
+export interface RemoteIds {
+  id?: string | null;
+  linkId?: string | null;
+  created?: boolean | null;
 }
 
 /** A name and value of a custom uploader's request, in order. */
@@ -445,6 +606,23 @@ export interface ConnectionResult {
   uploadedLink?: string;
   /** Custom uploader: there was no deletion link, so the test file stays. */
   testFileStays?: boolean;
+  /** More result lines (docs/more-destinations.md: the share link, the
+   * commits made, the server's version, what stays on the server). */
+  notes?: string[];
+  /** Nextcloud: the user id the server goes by, for the WebDAV address. */
+  nextcloudUserId?: string;
+  /** GitHub: the repository's default branch. */
+  defaultBranch?: string;
+  /** Immich: the External Domain shared links use. */
+  externalDomain?: string;
+  /** SCP: whether the server runs shell commands. */
+  scpCommands?: boolean;
+  /** FTPS: the server certificate's fingerprint, which saving keeps: the
+   * pinned one, or one the system doesn't trust (then `bucketReachable` is
+   * false and `notes` ask whether to trust it). */
+  tlsCertFingerprint?: string;
+  /** FTPS: the saved fingerprint, when the server showed another one. */
+  previousTlsCertFingerprint?: string;
 }
 
 export type PublicLinkCheck = { kind: "reachable" } | { kind: "status"; code: number } | { kind: "noResponse" };
@@ -522,6 +700,20 @@ export interface UploadRecord {
   hasDeletionUrl?: boolean;
   /** Custom uploader: the server's own thumbnail of the file. */
   remoteThumbnailURL?: string | null;
+  /** What the storage named the upload by. */
+  remote?: RemoteIds | null;
+  /** The Library (docs/library.md): when it was starred (null: not), its
+   * note, and its tags' and collections' ids. */
+  starredAt?: number | null;
+  note?: string | null;
+  tagIds?: string[];
+  collectionIds?: string[];
+  /** Delete After in app mode: Aktar deletes it when it's due. */
+  expiryByApp?: boolean;
+  /** History Sync: the device that made it and its name, when it's
+   * another device. */
+  origin?: string | null;
+  originName?: string | null;
 }
 
 // MARK: - Watched folders (src-tauri/src/watched/model.rs)
@@ -687,6 +879,10 @@ export interface Settings {
   /** "Delete after": one of `expiryDurations`, or 0 to keep uploads. It
    * only applies to a destination whose lifecycle rules are active. */
   deleteAfterDays: number;
+  /** Settings > General > Search Text in Images. */
+  searchTextInImages?: boolean;
+  /** Statistics' Set Price, by destination ID. */
+  statsPriceOverrides?: Record<string, { perGBMonth: number; currency: "USD" | "EUR"; baseMonthly: number | null }>;
   /** The last lifecycle rules check of each destination, by ID. Left out
    * when there are none. */
   expiryRules?: Record<string, ExpiryRulesCheck>;
@@ -743,6 +939,7 @@ export type SettingsPatch = Partial<
     | "autoCheckUpdates"
     | "autoInstallUpdates"
     | "deleteAfterDays"
+    | "searchTextInImages"
     | "captureTool"
   >
 > & {
@@ -990,6 +1187,8 @@ export interface TransferPayload {
   /** The app-level template, sent along with a destination that copies
    * with it. */
   customTemplate: string | null;
+  /** History Sync's group, epoch and key, when the sender included it. */
+  sync?: { id: string; epoch: number; key: string } | null;
 }
 
 /** "Set Up Cloudflare R2": a Cloudflare account or zone (domain). */
@@ -1096,7 +1295,9 @@ export const api = {
   duplicateDestination: (id: string) => invoke<DestinationConfig>("duplicate_destination", { id }),
   /** A fresh code and link with the destination's keys; rejects with the
    * usual message when its keys are missing. */
-  createTransfer: (destinationId: string) => invoke<TransferShare>("create_transfer", { destinationId }),
+  /** With `includeSync`, the sync destination's link also carries History
+   * Sync's key (never the passphrase). */
+  createTransfer: (destinationId: string, includeSync = false) => invoke<TransferShare>("create_transfer", { destinationId, includeSync }),
   checkTransferLink: (link: string) => invoke<void>("check_transfer_link", { link }),
   openTransfer: (link: string, code: string) => invoke<TransferPayload>("open_transfer", { link, code }),
   /** Saves an imported destination and its keys under its own ID, adding
@@ -1233,6 +1434,20 @@ export const api = {
   fetchObjectPreview: (destinationId: string, key: string) => invoke<ArrayBuffer>("fetch_object_preview", { destinationId, key }),
   /** "Choose Key File…": the private key's text, or null when cancelled. */
   readPrivateKeyFile: () => invoke<string | null>("read_private_key_file"),
+  /** pCloud: whether this build has Aktar's pCloud app registered. */
+  pcloudConfigured: () => invoke<boolean>("pcloud_configured"),
+  /** pCloud: opens the sign-in in the browser; the result comes back as
+   * `events.pcloudSignedIn`. */
+  pcloudSignIn: () => invoke<void>("pcloud_sign_in"),
+  /** The link of a file in the bucket browser where links aren't made from
+   * the key (a Nextcloud share, a pCloud link): a request. */
+  bucketLink: (destinationId: string, key: string) => invoke<string>("bucket_link", { destinationId, key }),
+  /** Why a folder can't be a Folder destination (inside or holding a
+   * watched folder, say), or null. */
+  localFolderProblem: (path: string, destinationId: string | null) =>
+    invoke<string | null>("local_folder_problem", { path, destinationId }),
+  /** "Choose Folder…" for a Folder destination: its path, or null. */
+  chooseLocalFolder: () => invoke<string | null>("choose_local_folder"),
 
   qrCode: (text: string) => invoke<QrMatrix>("qr_code", { text }),
   copyQrImage: (text: string) => invoke<void>("copy_qr_image", { text }),
@@ -1309,9 +1524,11 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
 };
 
-/** Errors from commands arrive as plain strings. */
+/** Errors from commands arrive as plain strings (the Library's as
+ * `{ message }`). */
 export function errorMessage(error: unknown): string {
   if (typeof error === "string") return error;
   if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) return String((error as { message: unknown }).message);
   return String(error);
 }

@@ -165,6 +165,13 @@ pub fn destination(name: &str, account: &str, bucket: &str, public_base_url: &st
         ssh_host_key: None,
         trash: None,
         http_uploader: None,
+        ftps_mode: None,
+        tls_cert_fingerprint: None,
+        scp_commands: None,
+        nextcloud: None,
+        github_branch: None,
+        immich_links: None,
+        upload_provider: None,
     }
 }
 

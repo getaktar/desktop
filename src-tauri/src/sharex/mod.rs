@@ -296,6 +296,18 @@ pub enum UploaderKind {
     OwnCloud,
     /// A WebDAV server from PicList (`custom_uploader::import`).
     Webdav,
+    /// An account in `FTPAccountList` with protocol FTP or FTPS.
+    Ftp,
+    /// The ownCloud / Nextcloud uploader with share links.
+    Nextcloud,
+    /// Imgur (the upload provider list's `imgur`): its secret is the
+    /// user's Client ID.
+    Imgur,
+    /// ShareX's "Shared folder" (`LocalhostAccountList`), PicList's local:
+    /// no credentials.
+    LocalFolder,
+    /// A GitHub repository (PicGo / PicList): its secret is the token.
+    Github,
 }
 
 /// A destination found in ShareX's settings, before the review.
@@ -317,6 +329,14 @@ pub struct Candidate {
     /// SFTP: ShareX's `Keypath`, the key file on this PC, read before the
     /// review (`commands::scan`) into `secret`.
     pub key_path: Option<String>,
+}
+
+impl Candidate {
+    /// The review asks for a secret: none was found, or it can't be read.
+    /// A local folder has none.
+    pub fn needs_secret(&self) -> bool {
+        self.kind != UploaderKind::LocalFolder && !matches!(self.secret, Secret::Known(_))
+    }
 }
 
 /// Something in ShareX's settings that isn't imported, and why.
@@ -363,10 +383,13 @@ pub fn parse_uploaders_config(text: &str, unprotect: &dyn Fn(&[u8]) -> Option<Ve
     if let Some(candidate) = owncloud_candidate(root, unprotect) {
         parsed.destinations.push(candidate);
     }
-    let not_storage = t!("Aktar uploads only to S3-compatible storage, WebDAV and SFTP.");
+    if let Some(candidate) = imgur_candidate(root) {
+        parsed.destinations.push(candidate);
+    }
+    localhost_candidates(root, &mut parsed);
+    let not_storage = t!("Aktar can’t upload there.");
     let configured = |key: &str| root.get(key).is_some_and(|value| value.is_object() || value.as_array().is_some_and(|list| !list.is_empty()));
     for (key, name) in [
-        ("ImgurOAuth2Info", "Imgur"),
         ("FlickrOAuthInfo", "Flickr"),
         ("GistOAuth2Info", "GitHub Gist"),
         ("DropboxOAuth2Info", "Dropbox"),
@@ -374,7 +397,6 @@ pub fn parse_uploaders_config(text: &str, unprotect: &dyn Fn(&[u8]) -> Option<Ve
         ("GoogleDriveOAuth2Info", "Google Drive"),
         ("BoxOAuth2Info", "Box"),
         ("GoogleCloudStorageOAuth2Info", "Google Cloud Storage"),
-        ("LocalhostAccountList", "Shared folder"),
     ] {
         if configured(key) {
             parsed.skipped.push(Skipped { name: name.into(), reason: not_storage.clone() });
@@ -529,6 +551,13 @@ pub(crate) fn new_destination(name: String, preset: ProviderPreset) -> Destinati
         ssh_host_key: None,
         trash: None,
         http_uploader: None,
+        ftps_mode: None,
+        tls_cert_fingerprint: None,
+        scp_commands: None,
+        nextcloud: None,
+        github_branch: None,
+        immich_links: None,
+        upload_provider: None,
     }
 }
 
@@ -693,44 +722,34 @@ pub(crate) fn sftp_endpoint(host: &str, port: u16) -> String {
     }
 }
 
-/// The accounts in `FTPAccountList`: SFTP ones become SFTP destinations
-/// (`FTPAccount.cs`), plain FTP and FTPS ones are listed as skipped.
+/// The accounts in `FTPAccountList`: SFTP ones become SFTP destinations,
+/// FTP and FTPS ones FTP and FTPS destinations (`FTPAccount.cs`).
 fn ftp_candidates(root: &serde_json::Map<String, Value>, unprotect: &dyn Fn(&[u8]) -> Option<Vec<u8>>, parsed: &mut Parsed) {
     let Some(accounts) = root.get("FTPAccountList").and_then(Value::as_array) else { return };
     for (index, account) in accounts.iter().enumerate() {
         let name = Some(text(account, "Name")).filter(|name| !name.is_empty()).map_or_else(|| t!("FTP account {0}", index + 1), str::to_string);
         let protocol = ftp_protocol(account);
-        if protocol != "SFTP" {
-            parsed.skipped.push(Skipped { name: format!("{name} ({protocol})"), reason: t!("Plain FTP and FTPS aren’t supported. Use SFTP.") });
-            continue;
-        }
-        match sftp_candidate(account, &name, index, unprotect) {
+        let candidate = if protocol == "SFTP" { sftp_candidate(account, &name, index, unprotect) } else { ftp_candidate(account, &name, index, protocol, unprotect) };
+        match candidate {
             Some(candidate) => parsed.destinations.push(candidate),
-            None => parsed.skipped.push(Skipped { name: format!("{name} (SFTP)"), reason: t!("It has no server or user name.") }),
+            None => parsed.skipped.push(Skipped { name: format!("{name} ({protocol})"), reason: t!("It has no server or user name.") }),
         }
     }
 }
 
-/// One SFTP account. The base folder and path follow
-/// `GetSubFolderPath` / `GetUriPath`: with "auto add sub folder path"
-/// (ShareX's default) the sub folder is part of each file's key, so links
-/// are the HTTP home path plus the key; without it the sub folder is the
-/// base folder, and links are the home path plus the name.
-fn sftp_candidate(account: &Value, name: &str, index: usize, unprotect: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Candidate> {
-    let host = text(account, "Host");
-    let user = text(account, "Username");
-    if host.is_empty() || user.is_empty() {
-        return None;
-    }
-    let port = account.get("Port").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()).filter(|port| *port > 0).unwrap_or(crate::storage::sftp::DEFAULT_PORT);
-    let mut notes = Vec::new();
-    let mut config = new_destination(format!("ShareX: {name}"), ProviderPreset::Sftp);
-    config.endpoint = sftp_endpoint(host, port);
+/// Where an account's files go and how they're linked to, as ShareX
+/// works it out (`GetSubFolderPath` / `GetUriPath`): with "auto add sub
+/// folder path" (ShareX's default) the sub folder is part of each file's
+/// key, so links are the HTTP home path plus the key; without it the sub
+/// folder is the base folder, and links are the home path plus the name.
+/// Returns the base folder (relative to the account's own) and ShareX's
+/// base URL, when it can be one.
+fn folder_and_links(account: &Value, host: &str, scheme: &str, config: &mut DestinationConfig, notes: &mut Vec<String>) -> (String, Option<String>) {
     let sub_folder = text(account, "SubFolderPath").replace("%host", host);
     let auto_add = account.get("HttpHomePathAutoAddSubFolderPath").and_then(Value::as_bool).unwrap_or(true);
-    if auto_add {
-        config.bucket = if sub_folder.starts_with('/') { "/".into() } else { String::new() };
-        config.object_path_template = template_with_notes(&sub_folder, &mut notes);
+    let folder = if auto_add {
+        config.object_path_template = template_with_notes(&sub_folder, notes);
+        if sub_folder.starts_with('/') { "/".into() } else { String::new() }
     } else {
         // The folder itself can't change from one upload to the next here.
         let fixed: Vec<&str> = sub_folder.split('/').take_while(|segment| !segment.contains('%')).collect();
@@ -738,18 +757,17 @@ fn sftp_candidate(account: &Value, name: &str, index: usize, unprotect: &dyn Fn(
         if fixed.len() < sub_folder.len() {
             notes.push(t!("ShareX’s folder {0} changes with each upload. Aktar uploads into {1}.", sub_folder.as_str(), if fixed.is_empty() { "~" } else { fixed.as_str() }));
         }
-        config.bucket = fixed.trim_end_matches('/').to_string();
         config.object_path_template = "{filename}.{ext}".into();
-    }
+        fixed.trim_end_matches('/').to_string()
+    };
 
     // `GetHttpHomePath`, and the host (without "ftp.") when it's empty.
-    let scheme = browser_scheme(account);
     let home = text(account, "HttpHomePath").replace("%host", host);
     let sharex_base_url = if !matches!(scheme, "http" | "https") {
         notes.push(t!("ShareX linked to these files with {0}://. Enter the web address they’re served from as the Public Base URL.", scheme));
         None
     } else if home.is_empty() {
-        Some(format!("{scheme}://{}", host.strip_prefix("ftp.").unwrap_or(host)))
+        (!host.is_empty()).then(|| format!("{scheme}://{}", host.strip_prefix("ftp.").unwrap_or(host)))
     } else if has_sharex_syntax(&home) || home.contains('%') || home.contains('?') {
         notes.push(t!("The custom domain {0} uses ShareX syntax. Enter the public URL in the destination’s settings.", home.as_str()));
         None
@@ -763,6 +781,26 @@ fn sftp_candidate(account: &Value, name: &str, index: usize, unprotect: &dyn Fn(
     if flag(account, "HttpHomePathNoExtension") {
         notes.push(t!("ShareX removed file extensions here; Aktar keeps them."));
     }
+    (folder, sharex_base_url)
+}
+
+fn account_port(account: &Value) -> Option<u16> {
+    account.get("Port").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()).filter(|port| *port > 0)
+}
+
+/// One SFTP account; see `folder_and_links`.
+fn sftp_candidate(account: &Value, name: &str, index: usize, unprotect: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Candidate> {
+    let host = text(account, "Host");
+    let user = text(account, "Username");
+    if host.is_empty() || user.is_empty() {
+        return None;
+    }
+    let port = account_port(account).unwrap_or(crate::storage::sftp::DEFAULT_PORT);
+    let mut notes = Vec::new();
+    let mut config = new_destination(format!("ShareX: {name}"), ProviderPreset::Sftp);
+    config.endpoint = sftp_endpoint(host, port);
+    let (folder, sharex_base_url) = folder_and_links(account, host, browser_scheme(account), &mut config, &mut notes);
+    config.bucket = folder;
 
     let key_path = Some(text(account, "Keypath")).filter(|path| !path.is_empty()).map(str::to_string);
     let secret = if key_path.is_some() { Secret::Missing } else { read_secret(account.get("Password"), unprotect) };
@@ -788,10 +826,183 @@ fn sftp_candidate(account: &Value, name: &str, index: usize, unprotect: &dyn Fn(
     })
 }
 
+/// `FTPSEncryption`: Explicit (0) or Implicit (1), a name or its number.
+fn ftps_implicit(account: &Value) -> bool {
+    match account.get("FTPSEncryption") {
+        Some(Value::String(name)) => name.eq_ignore_ascii_case("Implicit"),
+        Some(Value::Number(number)) => number.as_u64() == Some(1),
+        _ => false,
+    }
+}
+
+/// `host`, or `host:port` for a port other than `default` (`[v6]:port`
+/// for an IPv6 address).
+fn ftp_endpoint(host: &str, port: u16, default: u16) -> String {
+    if port == default {
+        host.to_string()
+    } else if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+/// One FTP or FTPS account (the Mac repo's docs/more-destinations.md,
+/// "Imports"): the same folder and link rules as SFTP. Aktar connects
+/// passively only; client certificates aren't supported.
+fn ftp_candidate(account: &Value, name: &str, index: usize, protocol: &str, unprotect: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Candidate> {
+    let host = text(account, "Host");
+    let user = text(account, "Username");
+    if host.is_empty() || user.is_empty() {
+        return None;
+    }
+    let ftps = protocol == "FTPS";
+    let implicit = ftps && ftps_implicit(account);
+    let default_port = if implicit { 990 } else { 21 };
+    let port = account_port(account).unwrap_or(default_port);
+    let mut notes = Vec::new();
+    let mut config = new_destination(format!("ShareX: {name}"), if ftps { ProviderPreset::Ftps } else { ProviderPreset::Ftp });
+    config.endpoint = ftp_endpoint(host, port, default_port);
+    if implicit {
+        config.ftps_mode = Some(crate::destinations::FtpsMode::Implicit);
+    }
+    let (folder, sharex_base_url) = folder_and_links(account, host, browser_scheme(account), &mut config, &mut notes);
+    config.bucket = folder;
+    if ftps && !text(account, "FTPSCertificateLocation").is_empty() {
+        notes.push(t!("Client certificates aren’t supported."));
+    }
+    if flag(account, "IsActive") {
+        notes.push(t!("Aktar uses passive mode."));
+    }
+    let secret = read_secret(account.get("Password"), unprotect);
+    password_notes(&secret, &mut notes);
+    Some(Candidate {
+        review_id: format!("ftp-{index}"),
+        kind: UploaderKind::Ftp,
+        config,
+        access_key_id: user.to_string(),
+        secret,
+        sharex_base_url,
+        notes,
+        key_passphrase: None,
+        key_path: None,
+    })
+}
+
+/// ShareX's "Shared folder" accounts (`LocalhostAccount.cs`): a folder on
+/// this PC (`LocalhostRoot`) with the same sub folder and link rules as
+/// FTP; without an HTTP home path ShareX linked with file://, which
+/// Aktar does too without a Public Base URL.
+fn localhost_candidates(root: &serde_json::Map<String, Value>, parsed: &mut Parsed) {
+    let Some(accounts) = root.get("LocalhostAccountList").and_then(Value::as_array) else { return };
+    for (index, account) in accounts.iter().enumerate() {
+        let name = Some(text(account, "Name")).filter(|name| !name.is_empty()).map_or_else(|| t!("Shared folder {0}", index + 1), str::to_string);
+        let root_folder = text(account, "LocalhostRoot");
+        if root_folder.is_empty() {
+            parsed.skipped.push(Skipped { name, reason: t!("It has no folder.") });
+            continue;
+        }
+        let mut notes = Vec::new();
+        let mut config = new_destination(format!("ShareX: {name}"), ProviderPreset::LocalFolder);
+        let has_home = !text(account, "HttpHomePath").is_empty();
+        let (folder, mut sharex_base_url) = if has_home {
+            folder_and_links(account, "", "https", &mut config, &mut notes)
+        } else {
+            // Only the folder rules; the links are file:// ones.
+            let mut ignored = Vec::new();
+            let (folder, _) = folder_and_links(account, "", "https", &mut config, &mut ignored);
+            notes.extend(ignored.into_iter().filter(|note| !note.contains("://")));
+            config.public_base_url.clear();
+            (folder, None)
+        };
+        // ShareX puts its port into the links' host.
+        if let (Some(port), Some(base)) = (account_port(account).filter(|port| *port != 80), sharex_base_url.as_mut()) {
+            if let Ok(mut url) = url::Url::parse(base) {
+                if url.port().is_none() && url.set_port(Some(port)).is_ok() {
+                    *base = url.as_str().trim_end_matches('/').to_string();
+                    config.public_base_url = base.clone();
+                }
+            }
+        }
+        let separator = if root_folder.contains('\\') { '\\' } else { '/' };
+        let folder = folder.trim_matches('/');
+        config.endpoint = if folder.is_empty() {
+            root_folder.to_string()
+        } else {
+            format!("{}{separator}{}", root_folder.trim_end_matches(['/', '\\']), folder.replace('/', &separator.to_string()))
+        };
+        parsed.destinations.push(Candidate {
+            review_id: format!("localhost-{index}"),
+            kind: UploaderKind::LocalFolder,
+            config,
+            access_key_id: String::new(),
+            secret: Secret::Missing,
+            sharex_base_url,
+            notes,
+            key_passphrase: None,
+            key_path: None,
+        });
+    }
+}
+
+/// An Imgur destination: a custom uploader from the upload provider list,
+/// with an empty Client ID until one is typed (ShareX's own Client ID is
+/// ShareX's, never taken).
+pub(crate) fn imgur_destination(name: String) -> DestinationConfig {
+    let (endpoint, uploader) = crate::upload_providers::imgur_destination_parts();
+    let mut config = new_destination(name, ProviderPreset::CustomHttp);
+    config.endpoint = endpoint;
+    config.object_path_template = "{filename}.{ext}".into();
+    config.http_uploader = Some(uploader);
+    config.upload_provider = Some("imgur".into());
+    config
+}
+
+/// ShareX's Imgur uploader (`ImgurAccountType` anonymous or user), as an
+/// Imgur destination with the user's own Client ID to enter.
+fn imgur_candidate(root: &serde_json::Map<String, Value>) -> Option<Candidate> {
+    let settings = Value::Object(root.clone());
+    let signed_in = root.get("ImgurOAuth2Info").is_some_and(Value::is_object);
+    let account_type = settings.get("ImgurAccountType");
+    if account_type.is_none() && !signed_in {
+        return None;
+    }
+    let user = match account_type {
+        Some(Value::String(name)) => name.eq_ignore_ascii_case("User"),
+        Some(Value::Number(number)) => number.as_u64() == Some(1),
+        _ => signed_in,
+    };
+    let mut notes = vec![t!("Enter your Imgur Client ID.")];
+    if user {
+        notes.push(t!("Uploads will be anonymous: they won’t appear in your Imgur account."));
+    }
+    if settings.get("ImgurDirectLink").and_then(Value::as_bool) == Some(false) {
+        notes.push(t!("ShareX copied Imgur’s page links; Aktar copies the image’s own link."));
+    }
+    if flag(&settings, "ImgurUploadSelectedAlbum") {
+        notes.push(t!("Albums aren’t imported."));
+    }
+    if settings.get("ImgurThumbnailType").is_some_and(|value| !value.is_null()) {
+        notes.push(t!("Imgur’s thumbnail type isn’t imported."));
+    }
+    Some(Candidate {
+        review_id: "imgur".into(),
+        kind: UploaderKind::Imgur,
+        config: imgur_destination("ShareX: Imgur".into()),
+        access_key_id: String::new(),
+        secret: Secret::Missing,
+        sharex_base_url: None,
+        notes,
+        key_passphrase: None,
+        key_path: None,
+    })
+}
+
 /// The ownCloud / Nextcloud uploader (`OwnCloud.cs`): WebDAV at
-/// `<host>/remote.php/webdav/<path>`. ShareX made a share link for each
-/// file; Aktar links to the folder's public address instead, which ShareX
-/// doesn't know.
+/// `<host>/remote.php/webdav/<path>`. With "create share" ShareX made a
+/// share link for each file, which a Nextcloud destination does too;
+/// without it, it's plain WebDAV, linked through the folder's public
+/// address, which ShareX doesn't know.
 fn owncloud_candidate(root: &serde_json::Map<String, Value>, unprotect: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Candidate> {
     let settings = Value::Object(root.clone());
     let host = text(&settings, "OwnCloudHost");
@@ -800,16 +1011,54 @@ fn owncloud_candidate(root: &serde_json::Map<String, Value>, unprotect: &dyn Fn(
         return None;
     }
     let mut notes = Vec::new();
-    let mut config = new_destination("ShareX: ownCloud / Nextcloud".into(), ProviderPreset::Webdav);
     let path = Some(text(&settings, "OwnCloudPath")).filter(|path| !path.is_empty()).unwrap_or("/");
     let server = with_scheme(host);
+    let secret = read_secret(settings.get("OwnCloudPassword"), unprotect);
+    if flag(&settings, "OwnCloudCreateShare") {
+        let server = server.trim_end_matches('/').to_string();
+        let folder = path.trim_matches('/').to_string();
+        let mut config = new_destination("ShareX: Nextcloud".into(), ProviderPreset::Nextcloud);
+        // The login is the user id until Test Connection asks the server.
+        config.endpoint = combine_url(&combine_url(&server, &format!("remote.php/dav/files/{user}")), &folder).trim_end_matches('/').to_string();
+        config.object_path_template = "{filename}.{ext}".into();
+        let links = if flag(&settings, "OwnCloudDirectLink") { crate::destinations::NextcloudLinks::Download } else { crate::destinations::NextcloudLinks::Page };
+        config.nextcloud = Some(crate::destinations::NextcloudSettings { server, user_id: String::new(), folder, links });
+        if crate::storage::webdav_base_url(&config.endpoint).is_err() {
+            notes.push(t!("The Server URL has to start with https://. Only localhost can use http://."));
+        }
+        let mut dropped = Vec::new();
+        if flag(&settings, "OwnCloudUsePreviewLinks") {
+            dropped.push("OwnCloudUsePreviewLinks");
+        }
+        if flag(&settings, "OwnCloudAutoExpire") {
+            dropped.push("OwnCloudAutoExpire / OwnCloudExpiryTime");
+        }
+        if flag(&settings, "OwnCloudAppendFileNameToURL") {
+            dropped.push("OwnCloudAppendFileNameToURL");
+        }
+        if !dropped.is_empty() {
+            notes.push(t!("Not imported: {0}.", dropped.join(", ")));
+        }
+        password_notes(&secret, &mut notes);
+        return Some(Candidate {
+            review_id: "owncloud".into(),
+            kind: UploaderKind::Nextcloud,
+            config,
+            access_key_id: user.to_string(),
+            secret,
+            sharex_base_url: None,
+            notes,
+            key_passphrase: None,
+            key_path: None,
+        });
+    }
+    let mut config = new_destination("ShareX: ownCloud / Nextcloud".into(), ProviderPreset::Webdav);
     config.endpoint = combine_url(&combine_url(&server, "remote.php/webdav"), path).trim_end_matches('/').to_string();
     config.object_path_template = "{filename}.{ext}".into();
     if crate::storage::webdav_base_url(&config.endpoint).is_err() {
         notes.push(t!("The Server URL has to start with https://. Only localhost can use http://."));
     }
-    notes.push(t!("ShareX made a share link for each file. Aktar links to files at the Public Base URL: enter the web address this folder is served from."));
-    let secret = read_secret(settings.get("OwnCloudPassword"), unprotect);
+    notes.push(t!("Enter the web address this folder is served from as the Public Base URL."));
     password_notes(&secret, &mut notes);
     Some(Candidate {
         review_id: "owncloud".into(),

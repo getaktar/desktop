@@ -35,6 +35,8 @@ import {
   api,
   errorMessage,
   kindOfPreset,
+  configCapabilities,
+  presetCapabilities,
   newHttpUploader,
   activeExpiryDurations,
   copiedLinkLabels,
@@ -65,9 +67,9 @@ import {
   type ImageProcessing,
   type OutputMode,
   type ProviderPreset,
-  type StorageCapabilities,
   type StorageKind,
   type HttpUploader,
+  type FtpsMode,
   type ThumbnailMode,
   type WatchHook,
   type Watermark,
@@ -97,37 +99,52 @@ import { ConfirmDialog } from "./Dialogs";
 import { HookEditor } from "./HookEditor";
 import { ShortcutRecorder } from "./ShortcutRecorder";
 import { ShortLinksFormSection } from "./ShortLinksFormSection";
+import {
+  MoreDestinationsFormSection,
+  UploadProviderFormSection,
+  defaultGithubTemplate,
+  defaultPcloudFolder,
+  githubApi,
+  githubPublicBaseURL,
+  isGithubRepo,
+  moreSettingsOf,
+  morePresets,
+  nextcloudEndpoint,
+  normalizedGithubRepo,
+  serverAddressProblem,
+  type MoreSettings,
+} from "./MoreDestinationsFormSection";
+import { findUploadProvider, uploadProviders } from "../lib/uploadProviders";
 import { isLinux } from "../lib/platform";
 
 /** Offered until `storage_presets` answers, in the same order. */
-const fallbackPresets: ProviderPreset[] = ["cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "sftp", "customHTTP"];
+const fallbackPresets: ProviderPreset[] = [
+  "cloudflareR2",
+  "amazonS3",
+  "minIO",
+  "backblazeB2",
+  "digitalOceanSpaces",
+  "customS3",
+  "webdav",
+  "nextcloud",
+  "sftp",
+  "ftp",
+  "ftps",
+  "scp",
+  "github",
+  "immich",
+  "localFolder",
+  "customHTTP",
+];
+
+/** The Provider list's value for a service of the upload provider list. */
+const providerOption = (id: string) => `provider:${id}`;
+
+/** The path template a new destination of a preset starts with. */
+const presetTemplate = (preset: ProviderPreset) =>
+  preset === "github" ? defaultGithubTemplate : preset === "immich" || preset === "customHTTP" ? "{filename}.{ext}" : defaultObjectPathTemplate;
 
 const defaultRegion = (preset: ProviderPreset) => (preset === "amazonS3" ? "us-east-1" : kindOfPreset(preset) === "s3" ? "auto" : "");
-
-/** What an S3 destination can do, for the moment before `storage_presets`
- * answers; WebDAV's are then the same minus S3's own. */
-function fallbackCapabilities(preset: ProviderPreset): StorageCapabilities {
-  const s3 = kindOfPreset(preset) === "s3";
-  // A custom uploader only uploads.
-  const keys = kindOfPreset(preset) !== "http";
-  return {
-    keys,
-    upload: true,
-    delete: keys,
-    exists: keys,
-    publicURL: keys,
-    list: keys,
-    copy: keys,
-    conditionalWrites: preset === "amazonS3" || preset === "cloudflareR2",
-    multipart: s3,
-    temporaryLinks: s3,
-    expiryRules: s3,
-    fileRequests: s3,
-    bucketThumbnails: keys,
-    sharePages: keys,
-    cloudflareSetup: preset === "cloudflareR2",
-  };
-}
 
 /** Why a WebDAV server URL can't be used, or null: it needs https, except
  * on this computer (docs/storage-backends.md). */
@@ -210,11 +227,18 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   /** The kind and capabilities of the preset being picked: the fields and
    * controls follow them, not the saved destination. */
   const kind: StorageKind = presetInfo?.kind ?? kindOfPreset(preset);
-  const capabilities = presetInfo?.capabilities ?? fallbackCapabilities(preset);
   const isS3 = kind === "s3";
-  const isSftp = kind === "sftp";
+  /** SFTP and SCP: the same server, folder, sign-in and host key fields. */
+  const isSsh = kind === "sftp" || kind === "scp";
+  /** FTP and FTPS: server, folder, user name and password. */
+  const isFtp = kind === "ftp";
   /** A custom uploader: its server names files and gives the links. */
   const isHttp = kind === "http";
+  /** Nextcloud, GitHub, Immich, pCloud and a local folder have their own
+   * fields (MoreDestinationsFormSection). */
+  const isMore = morePresets.includes(preset);
+  /** Signed in with a token alone. */
+  const tokenOnly = kind === "github" || kind === "immich" || kind === "pcloud";
   const presets = presetInfos.length > 0 ? presetInfos.map((info) => info.preset) : fallbackPresets;
   const [name, setName] = useState("");
   const [accountID, setAccountID] = useState("");
@@ -234,6 +258,24 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   const [httpUploader, setHttpUploader] = useState<HttpUploader>(newHttpUploader);
   const [httpToken, setHttpToken] = useState("");
   const [httpProblem, setHttpProblem] = useState<string | null>(null);
+  /** A custom uploader from the upload provider list ("imgur"), which only
+   * asks for its token; null is a custom uploader of the user's own. */
+  const [uploadProvider, setUploadProvider] = useState<string | null>(null);
+  const pickedUploadProvider = isHttp ? findUploadProvider(uploadProvider) : undefined;
+  /** FTPS: explicit or implicit TLS, and the certificate trusted on first
+   * use (Test Connection fills it in). */
+  const [ftpsMode, setFtpsMode] = useState<FtpsMode>("explicit");
+  const [tlsCertFingerprint, setTlsCertFingerprint] = useState<string | null>(null);
+  /** SCP: whether the server runs shell commands (Test Connection finds out). */
+  const [scpCommands, setScpCommands] = useState<boolean | null>(null);
+  /** Nextcloud, GitHub and Immich settings. */
+  const [more, setMore] = useState<MoreSettings>(() => moreSettingsOf(null));
+  const changeMore = (patch: Partial<MoreSettings>) => {
+    setMore((current) => ({ ...current, ...patch }));
+    connectionEdited();
+  };
+  /** Why the local folder can't be a destination, as the Rust side sees it. */
+  const [localProblem, setLocalProblem] = useState<string | null>(null);
   const [bucket, setBucket] = useState("");
   const [publicBaseURL, setPublicBaseURL] = useState("");
   const [objectPathTemplate, setObjectPathTemplate] = useState(defaultObjectPathTemplate);
@@ -342,6 +384,12 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setKeyFileError(null);
     setSshHostKey(initial?.sshHostKey ?? null);
     setHttpUploader(initial?.httpUploader ?? newHttpUploader());
+    setUploadProvider(initial?.preset === "customHTTP" ? (initial.uploadProvider ?? null) : null);
+    setFtpsMode(initial?.ftpsMode ?? "explicit");
+    setTlsCertFingerprint(initial?.tlsCertFingerprint ?? null);
+    setScpCommands(initial?.scpCommands ?? null);
+    setMore(moreSettingsOf(initial));
+    setLocalProblem(null);
     setHttpToken(existing ? "" : (prefilled?.token ?? ""));
     setBucket(initial?.bucket ?? "");
     setPublicBaseURL(initial?.publicBaseURL ?? "");
@@ -415,21 +463,81 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     };
   }, [isHttp, endpoint, httpUploader]);
 
+  // A local folder inside (or holding) a watched folder, or one that can't
+  // be written, as the Rust side sees it.
+  useEffect(() => {
+    if (preset !== "localFolder" || endpoint.trim() === "") {
+      setLocalProblem(null);
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      api
+        .localFolderProblem(endpoint.trim(), existing?.id ?? null)
+        .then((problem) => current && setLocalProblem(problem))
+        .catch(() => current && setLocalProblem(null));
+    }, 300);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [preset, endpoint, existing]);
+
+  const githubRepo = normalizedGithubRepo(bucket);
+  /** The Public Base URL saved: GitHub's comes from its link style, and
+   * Nextcloud, pCloud and custom uploaders have none of their own. */
+  const effectivePublicBaseURL =
+    preset === "github"
+      ? githubPublicBaseURL(more.githubLinks, githubRepo, more.githubBranch, publicBaseURL)
+      : isHttp || preset === "pcloud" || (preset === "nextcloud" && more.nextcloudLinks !== "publicBaseURL")
+        ? ""
+        : publicBaseURL.trim();
+  /** What the destination as filled in can do: the preset's capabilities
+   * with what its settings change (links, SCP's commands). */
+  const capabilities = configCapabilities(presetInfo?.capabilities ?? presetCapabilities(preset), {
+    preset,
+    publicBaseURL: effectivePublicBaseURL,
+    nextcloud: { server: more.nextcloudServer, userId: more.nextcloudUserId, folder: more.nextcloudFolder, links: more.nextcloudLinks },
+    scpCommands,
+  });
+  /** Nextcloud's user id: the one Test Connection found, else the login. */
+  const nextcloudUserId = more.nextcloudUserId || accessKeyId.trim();
+  /** Kinds whose links need a Public Base URL. */
+  const needsPublicBase =
+    isS3 || (kind === "webdav" && preset !== "nextcloud") || isSsh || isFtp || (preset === "nextcloud" && more.nextcloudLinks === "publicBaseURL") || (preset === "github" && more.githubLinks === "custom");
+
   /** The public links' host when it's a domain of the user's own and the
    * path has no {short} yet, so a note can suggest it; null otherwise. */
   const cleanURLSuggestionHost =
     cleanURLSuggestionDismissed || usesShortCode(objectPathTemplate) ? null : ownDomainHost(publicBaseURL, endpoint);
-  const hasNewCredentials = accessKeyId.trim() !== "" && secretAccessKey !== "";
-  const endpointProblem = kind === "webdav" ? serverURLProblem(endpoint, t) : isSftp ? sftpServerProblem(endpoint, t) : null;
+  const hasNewCredentials = tokenOnly ? secretAccessKey.trim() !== "" : accessKeyId.trim() !== "" && secretAccessKey !== "";
+  /** New credentials, or the saved ones; a local folder has none. */
+  const hasCredentials = kind === "local" || existing !== null || hasNewCredentials;
+  const endpointProblem =
+    preset === "nextcloud"
+      ? serverAddressProblem(more.nextcloudServer, t)
+      : kind === "immich"
+        ? serverAddressProblem(endpoint, t)
+        : kind === "webdav"
+          ? serverURLProblem(endpoint, t)
+          : isSsh || isFtp
+            ? sftpServerProblem(endpoint, t)
+            : kind === "local"
+              ? localProblem
+              : null;
   const keyProblem =
-    isSftp && sftpAuth === "key" && secretAccessKey.trim() !== "" && !isPrivateKey(secretAccessKey)
+    isSsh && sftpAuth === "key" && secretAccessKey.trim() !== "" && !isPrivateKey(secretAccessKey)
       ? t("Paste the private key itself, starting with -----BEGIN, or choose its file.")
       : null;
-  /** Only S3 needs a bucket; SFTP's folder may be empty (the login folder). */
-  const hasBucket = !isS3 || bucket.trim() !== "";
+  /** Only S3 needs a bucket (SFTP's folder may be empty: the login
+   * folder), GitHub its repository and branch. */
+  const hasBucket = isS3 ? bucket.trim() !== "" : kind === "github" ? isGithubRepo(githubRepo) && more.githubBranch.trim() !== "" : true;
+  /** Where it connects: Nextcloud's server, pCloud's API host (from
+   * signing in), GitHub's API (filled in), or the endpoint field. */
+  const hasEndpoint = preset === "nextcloud" ? more.nextcloudServer.trim() !== "" : kind === "github" ? true : endpoint.trim() !== "";
   const canTest = isHttp
     ? endpoint.trim() !== "" && httpProblem === null
-    : endpoint.trim() !== "" && endpointProblem === null && keyProblem === null && hasBucket && (hasNewCredentials || existing !== null);
+    : hasEndpoint && endpointProblem === null && keyProblem === null && hasBucket && hasCredentials;
   const prefixProblem = thumbnailMode === "bucket" ? thumbnailPrefixProblem(thumbnailPrefix, t) : null;
   const invalidExtensions = parseExtensions(useForExtensions).invalid;
   const extensionsProblem =
@@ -441,28 +549,36 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     shortLinks.providerId !== null &&
     (shortLinkProviders === null ||
       formProblem(shortLinks, shortLinkProviders, savedShortLinkProvider !== null && savedShortLinkProvider === shortLinks.providerId, t) !== null);
+  /** A provider's token (Imgur's Client ID) is required for a new one. */
+  const providerTokenMissing = pickedUploadProvider !== undefined && pickedUploadProvider.token.required && existing === null && httpToken.trim() === "";
   const canSave =
     name.trim() !== "" &&
     extensionsProblem === null &&
     zoneProblem === null &&
     !shortLinksProblem &&
     hasBucket &&
-    endpoint.trim() !== "" &&
+    (isHttp ? endpoint.trim() !== "" : hasEndpoint) &&
     endpointProblem === null &&
     keyProblem === null &&
     prefixProblem === null &&
-    (isHttp ? httpProblem === null : publicBaseURL.trim() !== "" && (existing !== null || hasNewCredentials));
+    (isHttp ? httpProblem === null && !providerTokenMissing : (!needsPublicBase || effectivePublicBaseURL !== "") && hasCredentials);
 
   const currentConfig = (): DestinationConfig => ({
     id: existing?.id ?? "",
     name: name.trim(),
     preset,
     accountID: preset === "cloudflareR2" ? accountID.trim() : null,
-    endpoint: endpoint.trim(),
-    // WebDAV keeps these fields, empty; SFTP's folder is in `bucket`.
+    endpoint:
+      preset === "nextcloud"
+        ? nextcloudEndpoint(more.nextcloudServer, nextcloudUserId, more.nextcloudFolder) || more.nextcloudServer.trim()
+        : kind === "github"
+          ? endpoint.trim() || githubApi
+          : endpoint.trim(),
+    // WebDAV keeps these fields, empty; SFTP, SCP, FTP and pCloud keep
+    // their folder in `bucket`, GitHub its owner/repo.
     region: isS3 ? region.trim() : "",
-    bucket: isS3 || isSftp ? bucket.trim() : "",
-    publicBaseURL: isHttp ? "" : publicBaseURL.trim(),
+    bucket: isS3 || isSsh || isFtp || kind === "pcloud" ? bucket.trim() : kind === "github" ? githubRepo : "",
+    publicBaseURL: effectivePublicBaseURL,
     objectPathTemplate: objectPathTemplate.trim() || defaultObjectPathTemplate,
     forcePathStyle: isS3 && forcePathStyle,
     s3Provider: preset === "customS3" ? (pickedProvider?.id ?? null) : null,
@@ -482,13 +598,23 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     cloudflareZoneId: isZoneId(cloudflareZoneId) ? cloudflareZoneId.trim().toLowerCase() : null,
     hooks: hooks.length > 0 ? hooks : null,
     shortLinks: formSettings(shortLinks, shortLinkProviders, t),
-    sharePage: sharePage || null,
-    encryption,
+    sharePage: (sharePage && capabilities.sharePages) || null,
+    encryption: capabilities.sharePages ? encryption : null,
     // Set up again by the next request when the origin changes.
     requestCorsOrigin: existing?.requestCorsOrigin ?? null,
-    sshHostKey: isSftp ? sshHostKey : null,
+    sshHostKey: isSsh ? sshHostKey : null,
     trash: trash ? null : false,
     httpUploader: isHttp ? httpUploader : null,
+    uploadProvider: isHttp ? uploadProvider : null,
+    ftpsMode: preset === "ftps" ? ftpsMode : null,
+    tlsCertFingerprint: preset === "ftps" ? tlsCertFingerprint : null,
+    scpCommands: kind === "scp" ? scpCommands : null,
+    nextcloud:
+      preset === "nextcloud"
+        ? { server: more.nextcloudServer.trim().replace(/\/+$/, ""), userId: nextcloudUserId, folder: more.nextcloudFolder.trim(), links: more.nextcloudLinks }
+        : null,
+    githubBranch: kind === "github" ? more.githubBranch.trim() || null : null,
+    immichLinks: kind === "immich" && more.immichLinks !== "page" ? more.immichLinks : null,
   });
 
   /** Null when it claims nothing, so uploads only come here when picked. */
@@ -583,14 +709,17 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
       ? httpToken !== "" || existing === null
         ? { accessKeyId: "", secretAccessKey: httpToken.trim(), sessionToken: null, keyPassphrase: null }
         : null
-      : hasNewCredentials
-      ? {
-          accessKeyId,
-          secretAccessKey,
-          sessionToken: null,
-          keyPassphrase: isSftp && sftpAuth === "key" && keyPassphrase !== "" ? keyPassphrase : null,
-        }
-      : null;
+      : kind === "local"
+        ? null
+        : hasNewCredentials
+          ? {
+              // GitHub, Immich and pCloud have a token alone.
+              accessKeyId: tokenOnly ? "" : accessKeyId,
+              secretAccessKey: tokenOnly ? secretAccessKey.trim() : secretAccessKey,
+              sessionToken: null,
+              keyPassphrase: isSsh && sftpAuth === "key" && keyPassphrase !== "" ? keyPassphrase : null,
+            }
+          : null;
 
   /** "Choose Key File…": its text goes in the field; the file isn't kept. */
   const chooseKeyFile = async () => {
@@ -674,6 +803,29 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     await applyRules();
   };
 
+  /** A preset, or a service of the upload provider list (a custom
+   * uploader with its request filled in). Fields only a new destination
+   * has yet get the kind's defaults. */
+  const pickPreset = (value: string) => {
+    const service = value.startsWith("provider:") ? findUploadProvider(value.slice("provider:".length)) : undefined;
+    const next: ProviderPreset = service ? "customHTTP" : (value as ProviderPreset);
+    const templateUntouched = [defaultObjectPathTemplate, defaultGithubTemplate, "{filename}.{ext}", ""].includes(objectPathTemplate.trim());
+    setPreset(next);
+    setRegion(defaultRegion(next));
+    setForcePathStyle(defaultForcePathStyle(next));
+    setUploadProvider(service?.id ?? null);
+    if (service) {
+      setEndpoint(service.endpoint);
+      setHttpUploader(service.httpUploader);
+    }
+    if (!existing && templateUntouched) setObjectPathTemplate(presetTemplate(next));
+    if (next === "github" && endpoint.trim() === "") setEndpoint(githubApi);
+    if (next !== "github" && endpoint.trim() === githubApi) setEndpoint("");
+    if (next === "pcloud" && bucket.trim() === "") setBucket(defaultPcloudFolder);
+    if (next !== "pcloud" && bucket.trim() === defaultPcloudFolder) setBucket("");
+    connectionEdited();
+  };
+
   const test = async () => {
     setIsTesting(true);
     setTestResult(null);
@@ -681,8 +833,15 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     try {
       const result = await api.testConnection(currentConfig(), credentials());
       // The key the server showed is the one saving keeps, a changed one
-      // too: testing again then signs in with it.
+      // too: testing again then signs in with it. The same for an FTPS
+      // server's certificate.
       if (result.hostKey) setSshHostKey(result.hostKey);
+      if (result.tlsCertFingerprint) setTlsCertFingerprint(result.tlsCertFingerprint);
+      if (result.scpCommands !== undefined) setScpCommands(result.scpCommands);
+      // What the server says about itself fills in what's still empty.
+      if (result.nextcloudUserId) setMore((current) => ({ ...current, nextcloudUserId: result.nextcloudUserId ?? "" }));
+      if (result.defaultBranch) setMore((current) => (current.githubBranch.trim() ? current : { ...current, githubBranch: result.defaultBranch ?? "" }));
+      if (result.externalDomain && kind === "immich" && publicBaseURL.trim() === "") setPublicBaseURL(result.externalDomain);
       setTestResult(result);
     } catch (error) {
       setTestError(errorMessage(error));
@@ -775,20 +934,23 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
               <div className="form-group">
                 <Field label={t("Provider")}>
                   <Select
-                    value={preset}
-                    onChange={(_, data) => {
-                      const next = data.value as ProviderPreset;
-                      setPreset(next);
-                      setRegion(defaultRegion(next));
-                      setForcePathStyle(defaultForcePathStyle(next));
-                      connectionEdited();
-                    }}
+                    value={pickedUploadProvider ? providerOption(pickedUploadProvider.id) : preset}
+                    onChange={(_, data) => pickPreset(data.value)}
                   >
                     {presets.map((value) => (
                       <option key={value} value={value}>
                         {providerName(value, t)}
                       </option>
                     ))}
+                    {uploadProviders.length > 0 && (
+                      <optgroup label={t("From a service")}>
+                        {uploadProviders.map((provider) => (
+                          <option key={provider.id} value={providerOption(provider.id)}>
+                            {provider.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </Select>
                 </Field>
                 <Field label={t("Profile Name")} required>
@@ -796,7 +958,52 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                 </Field>
               </div>
 
-              {isHttp ? (
+              {pickedUploadProvider ? (
+                <UploadProviderFormSection
+                  provider={pickedUploadProvider}
+                  token={httpToken}
+                  onTokenChange={(next) => {
+                    setHttpToken(next);
+                    connectionEdited();
+                  }}
+                  hasSavedToken={existing?.preset === "customHTTP"}
+                  onEditAsCustom={() => setUploadProvider(null)}
+                />
+              ) : isMore ? (
+                <MoreDestinationsFormSection
+                  preset={preset}
+                  existing={existing?.preset === preset ? existing : null}
+                  endpoint={endpoint}
+                  onEndpointChange={(next) => {
+                    setEndpoint(next);
+                    connectionEdited();
+                  }}
+                  bucket={bucket}
+                  onBucketChange={(next) => {
+                    setBucket(next);
+                    connectionEdited();
+                  }}
+                  publicBaseURL={publicBaseURL}
+                  onPublicBaseURLChange={(next) => {
+                    setPublicBaseURL(next);
+                    setTestResult(null);
+                    setTestError(null);
+                  }}
+                  login={accessKeyId}
+                  onLoginChange={(next) => {
+                    setAccessKeyId(next);
+                    connectionEdited();
+                  }}
+                  secret={secretAccessKey}
+                  onSecretChange={(next) => {
+                    setSecretAccessKey(next);
+                    connectionEdited();
+                  }}
+                  more={more}
+                  onMoreChange={changeMore}
+                  problem={endpointProblem}
+                />
+              ) : isHttp ? (
                 <CustomUploaderFormSection
                   uploader={httpUploader}
                   onChange={(next) => {
@@ -914,13 +1121,19 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                     </Field>
                   )}
                 </div>
-              ) : isSftp ? (
+              ) : isSsh || isFtp ? (
                 <div className="form-group">
                   <Field
                     label={t("Server")}
                     required
                     validationMessage={endpointProblem ?? undefined}
-                    hint={t("The host name, with :port when it isn’t 22.")}
+                    hint={
+                      isFtp
+                        ? preset === "ftps" && ftpsMode === "implicit"
+                          ? t("The host name, with :port when it isn’t 990.")
+                          : t("The host name, with :port when it isn’t 21.")
+                        : t("The host name, with :port when it isn’t 22.")
+                    }
                   >
                     <Input
                       value={endpoint}
@@ -928,8 +1141,10 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                       spellCheck={false}
                       onChange={(_, data) => {
                         setEndpoint(data.value);
-                        // Another server has another key.
+                        // Another server has another key and certificate.
                         setSshHostKey(null);
+                        setTlsCertFingerprint(null);
+                        setScpCommands(null);
                         connectionEdited();
                       }}
                     />
@@ -948,7 +1163,34 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                       }}
                     />
                   </Field>
-                  {sshHostKey && (
+                  {preset === "ftps" && (
+                    <Field label={t("Encryption")}>
+                      <RadioGroup
+                        layout="horizontal"
+                        value={ftpsMode}
+                        onChange={(_, data) => {
+                          setFtpsMode(data.value as FtpsMode);
+                          connectionEdited();
+                        }}
+                      >
+                        <Radio value="explicit" label={t("Explicit")} />
+                        <Radio value="implicit" label={t("Implicit")} />
+                      </RadioGroup>
+                    </Field>
+                  )}
+                  {preset === "ftps" && tlsCertFingerprint && (
+                    <Field label={t("Server Certificate")}>
+                      <Text size={200} className="mono selectable break">
+                        {tlsCertFingerprint}
+                      </Text>
+                    </Field>
+                  )}
+                  {kind === "scp" && scpCommands === false && (
+                    <Text size={200} className="secondary">
+                      {t("This server doesn’t run commands, so Aktar can’t delete uploads here.")}
+                    </Text>
+                  )}
+                  {isSsh && sshHostKey && (
                     <Field label={t("Server Key")}>
                       <Text size={200} className="mono selectable break">
                         {sshHostKey === existing?.sshHostKey && existing.sshHostKeyFingerprint
@@ -992,7 +1234,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                     onChange={(_, data) => setAccessKeyId(data.value)}
                   />
                 </Field>
-                {isSftp && (
+                {isSsh && (
                   <Field label={t("Sign In With")}>
                     <RadioGroup
                       layout="horizontal"
@@ -1011,7 +1253,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                     </RadioGroup>
                   </Field>
                 )}
-                {isSftp && sftpAuth === "key" ? (
+                {isSsh && sftpAuth === "key" ? (
                   <>
                     <Field
                       label={t("Private Key")}
@@ -1061,6 +1303,11 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                     />
                   </Field>
                 )}
+                {preset === "ftp" && (
+                  <Text size={200} className="secondary">
+                    {t("FTP sends your password and files unencrypted. Use FTPS or SFTP if the server offers them.")}
+                  </Text>
+                )}
               </div>
 
               <Text weight="semibold" className="form-heading">
@@ -1085,8 +1332,10 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   hint={
                     isS3
                       ? t("The domain files are served from, for example a custom domain or CDN in front of the bucket.")
-                      : isSftp
+                      : kind === "sftp"
                         ? t("The web address a web server serves this folder from: SFTP itself has no links. A file’s path in the folder is added to it for its link.")
+                        : isSsh || isFtp
+                          ? t("The web address a web server serves this folder from: {0} itself has no links. A file’s path in the folder is added to it for its link.", providerName(preset, t))
                         : t("The web address this folder is served from. A file’s path in the folder is added to it for its link.")
                   }
                 >
@@ -1107,11 +1356,11 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
               )}
 
               <Text weight="semibold" className="form-heading">
-                {isHttp ? t("File Name") : t("Object Path")}
+                {isHttp || kind === "immich" ? t("File Name") : t("Object Path")}
               </Text>
               <div className="form-group">
                 <Field
-                  label={isHttp ? t("File Name") : t("Object Path")}
+                  label={isHttp || kind === "immich" ? t("File Name") : t("Object Path")}
                   hint={
                     <>
                       {t("Variables: {year} {month} {day} {date} {time} {filename} {uuid} {random} {short} {ext} {md5} {sha256} {folder} {subpath}")}
@@ -1344,7 +1593,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               </>
               )}
-              {capabilities.keys && (
+              {capabilities.keys && capabilities.copy && (
               <>
               <Text weight="semibold" className="form-heading">
                 {t("Trash")}

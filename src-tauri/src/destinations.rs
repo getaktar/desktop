@@ -45,6 +45,40 @@ pub enum ProviderPreset {
     /// the token is kept as the secret.
     #[serde(rename = "customHTTP")]
     CustomHttp,
+    /// Any FTP server (the Mac repo's docs/more-destinations.md, "FTP and
+    /// FTPS"): `endpoint` is `host` or `host:port`, `bucket` the folder,
+    /// the user name and password the access key ID and secret.
+    #[serde(rename = "ftp")]
+    Ftp,
+    /// FTP over TLS, explicit (`AUTH TLS`) or implicit (`ftps_mode`).
+    #[serde(rename = "ftps")]
+    Ftps,
+    /// An SSH server with `scp` but maybe not SFTP: the same fields as SFTP.
+    #[serde(rename = "scp")]
+    Scp,
+    /// WebDAV for the files, Nextcloud's share API for the links
+    /// (`nextcloud`). Its own preset so an older version doesn't take it
+    /// for plain WebDAV and make links from an empty Public Base URL.
+    #[serde(rename = "nextcloud")]
+    Nextcloud,
+    /// A GitHub repository (`bucket` is `owner/repo`, `github_branch` the
+    /// branch), linked through jsDelivr, raw.githubusercontent.com or a
+    /// custom Public Base URL. The token is the secret.
+    #[serde(rename = "github")]
+    Github,
+    /// A self-hosted Immich library, linked through Immich's shared links.
+    /// The API key is the secret.
+    #[serde(rename = "immich")]
+    Immich,
+    /// pCloud through its API, signed in with OAuth: `endpoint` is the API
+    /// host, `bucket` the folder, the access token the secret.
+    #[serde(rename = "pcloud")]
+    Pcloud,
+    /// A folder on this computer (`endpoint` is its path): a folder a web
+    /// server serves, a synced folder, a mounted NAS share. Never sent to
+    /// another device.
+    #[serde(rename = "localFolder")]
+    LocalFolder,
 }
 
 /// The kind of storage a destination is, told by its preset rather than a
@@ -59,6 +93,89 @@ pub enum StorageKind {
     Webdav,
     Sftp,
     Http,
+    Ftp,
+    Scp,
+    Github,
+    Immich,
+    Pcloud,
+    Local,
+}
+
+impl StorageKind {
+    /// What a destination of this kind keeps in its credentials: S3, WebDAV,
+    /// SFTP, FTP and SCP a user name (or key ID) and a secret; a custom
+    /// uploader, GitHub, Immich and pCloud only a token; a local folder
+    /// nothing.
+    pub fn credentials(self) -> CredentialStyle {
+        match self {
+            StorageKind::S3 | StorageKind::Webdav | StorageKind::Sftp | StorageKind::Ftp | StorageKind::Scp => CredentialStyle::UserAndSecret,
+            // A custom uploader may need no token at all.
+            StorageKind::Http => CredentialStyle::Token { required: false },
+            StorageKind::Github | StorageKind::Immich | StorageKind::Pcloud => CredentialStyle::Token { required: true },
+            StorageKind::Local => CredentialStyle::None,
+        }
+    }
+}
+
+/// See `StorageKind::credentials`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialStyle {
+    UserAndSecret,
+    Token { required: bool },
+    None,
+}
+
+/// FTPS: `AUTH TLS` on the normal port, or TLS from the first byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FtpsMode {
+    #[default]
+    Explicit,
+    Implicit,
+}
+
+/// Where a Nextcloud destination's links come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NextcloudLinks {
+    /// The share page (`https://host/s/<token>`).
+    #[default]
+    Page,
+    /// The share page's `/download`.
+    Download,
+    /// The Public Base URL with the key, as for WebDAV.
+    #[serde(rename = "publicBaseURL")]
+    PublicBaseUrl,
+}
+
+/// A Nextcloud destination's server and folder (the WebDAV endpoint is
+/// built from them).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextcloudSettings {
+    /// `https://cloud.example.com`, maybe with a path.
+    pub server: String,
+    /// From `/ocs/v2.php/cloud/user`; may differ from the login.
+    #[serde(default)]
+    pub user_id: String,
+    /// Relative to the user's root, "Aktar" by default.
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default, deserialize_with = "lenient_links")]
+    pub links: NextcloudLinks,
+}
+
+fn lenient_links<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<NextcloudLinks, D::Error> {
+    Ok(lenient::<D, NextcloudLinks>(deserializer)?.unwrap_or_default())
+}
+
+/// Immich: a link to its share page, or to the file itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImmichLinks {
+    #[default]
+    Page,
+    Original,
 }
 
 /// What a destination's storage can do. Code asks the destination, not the
@@ -76,6 +193,12 @@ pub struct Capabilities {
     pub exists: bool,
     #[serde(rename = "publicURL")]
     pub public_url: bool,
+    /// A file's link is the Public Base URL with its key, made with no
+    /// request. Without it the link is the one kept with the upload (or one
+    /// the storage makes on request), and share pages, galleries,
+    /// encrypted links and text pages are off: a page links to the files
+    /// next to it.
+    pub key_links: bool,
     /// Listing a folder: bucket browser, library, file requests'
     /// collection, thumbnail cleanup.
     pub list: bool,
@@ -114,31 +237,50 @@ impl ProviderPreset {
             | ProviderPreset::BackblazeB2
             | ProviderPreset::DigitalOceanSpaces
             | ProviderPreset::CustomS3 => StorageKind::S3,
-            ProviderPreset::Webdav => StorageKind::Webdav,
+            ProviderPreset::Webdav | ProviderPreset::Nextcloud => StorageKind::Webdav,
             ProviderPreset::Sftp => StorageKind::Sftp,
             ProviderPreset::CustomHttp => StorageKind::Http,
+            ProviderPreset::Ftp | ProviderPreset::Ftps => StorageKind::Ftp,
+            ProviderPreset::Scp => StorageKind::Scp,
+            ProviderPreset::Github => StorageKind::Github,
+            ProviderPreset::Immich => StorageKind::Immich,
+            ProviderPreset::Pcloud => StorageKind::Pcloud,
+            ProviderPreset::LocalFolder => StorageKind::Local,
         }
     }
 
-    /// What a destination with this preset can do (see `Capabilities`).
+    /// What a destination with this preset can do (see `Capabilities`), as
+    /// far as the preset tells: some depend on its settings too
+    /// (`DestinationConfig::capabilities`), and these are the ones of a
+    /// new destination of the preset.
     pub fn capabilities(self) -> Capabilities {
-        let s3 = self.kind() == StorageKind::S3;
-        let keys = self.kind() != StorageKind::Http;
+        let kind = self.kind();
+        let s3 = kind == StorageKind::S3;
+        let keys = !matches!(kind, StorageKind::Http | StorageKind::Immich);
+        // Links made from the key alone: not Nextcloud's share links (its
+        // default), pCloud's public links or a server's own answer.
+        let key_links = keys && !matches!(self, ProviderPreset::Nextcloud | ProviderPreset::Pcloud | ProviderPreset::LocalFolder);
+        // SCP lists, copies and renames nothing, and without shell
+        // commands (a new one's) can't ask or delete either.
+        let scp = kind == StorageKind::Scp;
         Capabilities {
             keys,
             upload: true,
-            delete: keys,
-            exists: keys,
-            public_url: keys,
-            list: keys,
-            copy: keys,
-            conditional_writes: s3 && self.supports_conditional_writes(),
+            // Immich deletes by its upload's record (`remote`).
+            delete: (keys && !scp) || kind == StorageKind::Immich,
+            exists: keys && !scp,
+            public_url: key_links,
+            key_links,
+            list: keys && !scp,
+            copy: keys && !scp,
+            conditional_writes: (s3 && self.supports_conditional_writes()) || matches!(kind, StorageKind::Github | StorageKind::Local),
             multipart: s3,
             temporary_links: s3,
             expiry_rules: s3,
             file_requests: s3,
             bucket_thumbnails: keys,
-            share_pages: keys,
+            // GitHub's default links (jsDelivr) serve HTML as text.
+            share_pages: key_links && kind != StorageKind::Github,
             cloudflare_setup: self == ProviderPreset::CloudflareR2,
         }
     }
@@ -155,6 +297,14 @@ impl ProviderPreset {
             ProviderPreset::Webdav => "webdav",
             ProviderPreset::Sftp => "sftp",
             ProviderPreset::CustomHttp => "customHTTP",
+            ProviderPreset::Ftp => "ftp",
+            ProviderPreset::Ftps => "ftps",
+            ProviderPreset::Scp => "scp",
+            ProviderPreset::Nextcloud => "nextcloud",
+            ProviderPreset::Github => "github",
+            ProviderPreset::Immich => "immich",
+            ProviderPreset::Pcloud => "pcloud",
+            ProviderPreset::LocalFolder => "localFolder",
         }
     }
 
@@ -169,12 +319,20 @@ impl ProviderPreset {
             ProviderPreset::Webdav => "WebDAV".into(),
             ProviderPreset::Sftp => "SFTP".into(),
             ProviderPreset::CustomHttp => t!("Custom Uploader"),
+            ProviderPreset::Ftp => "FTP".into(),
+            ProviderPreset::Ftps => "FTPS".into(),
+            ProviderPreset::Scp => "SCP".into(),
+            ProviderPreset::Nextcloud => "Nextcloud".into(),
+            ProviderPreset::Github => t!("GitHub Repository"),
+            ProviderPreset::Immich => "Immich".into(),
+            ProviderPreset::Pcloud => "pCloud".into(),
+            ProviderPreset::LocalFolder => t!("Folder"),
         }
     }
 }
 
 /// Every preset, in the order the destination form offers them.
-pub const PRESETS: [ProviderPreset; 9] = [
+pub const PRESETS: [ProviderPreset; 17] = [
     ProviderPreset::CloudflareR2,
     ProviderPreset::AmazonS3,
     ProviderPreset::MinIO,
@@ -182,7 +340,15 @@ pub const PRESETS: [ProviderPreset; 9] = [
     ProviderPreset::DigitalOceanSpaces,
     ProviderPreset::CustomS3,
     ProviderPreset::Webdav,
+    ProviderPreset::Nextcloud,
     ProviderPreset::Sftp,
+    ProviderPreset::Ftp,
+    ProviderPreset::Ftps,
+    ProviderPreset::Scp,
+    ProviderPreset::Github,
+    ProviderPreset::Immich,
+    ProviderPreset::Pcloud,
+    ProviderPreset::LocalFolder,
     ProviderPreset::CustomHttp,
 ];
 
@@ -197,7 +363,8 @@ pub struct PresetInfo {
 }
 
 pub fn preset_infos() -> Vec<PresetInfo> {
-    PRESETS.iter().map(|&preset| PresetInfo { preset, kind: preset.kind(), capabilities: preset.capabilities() }).collect()
+    // pCloud only once this build has its app registration (storage::pcloud::CLIENT_ID).
+    PRESETS.iter().filter(|&&preset| preset != ProviderPreset::Pcloud || crate::storage::pcloud::is_configured()).map(|&preset| PresetInfo { preset, kind: preset.kind(), capabilities: preset.capabilities() }).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,6 +479,30 @@ pub struct DestinationConfig {
     /// (`custom_uploader::HttpUploader`). None for other kinds.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub http_uploader: Option<crate::custom_uploader::HttpUploader>,
+    /// FTPS: explicit (none) or implicit TLS.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub ftps_mode: Option<FtpsMode>,
+    /// FTPS: the server certificate trusted on first use, `SHA256:...` of
+    /// its DER. Not a secret: it travels in QR transfers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_cert_fingerprint: Option<String>,
+    /// SCP: the server runs `rm`, `mv`, `stat` and `mkdir` (set by Test
+    /// Connection). None is false.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub scp_commands: Option<bool>,
+    /// Nextcloud: the server, user and folder, and where links come from.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub nextcloud: Option<NextcloudSettings>,
+    /// GitHub: the branch files are committed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_branch: Option<String>,
+    /// Immich: share pages (none) or the original files.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub immich_links: Option<ImmichLinks>,
+    /// A custom uploader filled in from the upload provider list
+    /// (`upload_providers`, "imgur"); dropped by "Edit as Custom Uploader".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_provider: Option<String>,
 }
 
 /// A destination as the windows get it: its settings, plus its kind and
@@ -451,8 +642,58 @@ impl DestinationConfig {
         self.preset.kind()
     }
 
+    /// The preset's capabilities with what this destination's settings
+    /// change: Nextcloud's and a local folder's links come from the key only
+    /// with a Public Base URL, GitHub serves pages only behind a custom
+    /// one, and SCP asks and deletes only with shell commands.
     pub fn capabilities(&self) -> Capabilities {
-        self.preset.capabilities()
+        let mut capabilities = self.preset.capabilities();
+        let has_base = !self.public_base_url.trim().is_empty();
+        let key_links = match self.preset {
+            ProviderPreset::Nextcloud => self.nextcloud_links() == NextcloudLinks::PublicBaseUrl && has_base,
+            ProviderPreset::LocalFolder => has_base,
+            _ => capabilities.key_links,
+        };
+        capabilities.key_links = key_links;
+        capabilities.public_url = key_links;
+        capabilities.share_pages = key_links
+            && match self.preset {
+                ProviderPreset::Github => crate::storage::github::is_custom_link(&self.public_base_url),
+                _ => true,
+            };
+        if self.preset == ProviderPreset::Scp && self.scp_commands == Some(true) {
+            capabilities.exists = true;
+            capabilities.delete = true;
+        }
+        capabilities
+    }
+
+    /// Whether a file of this name can go here: Immich takes photos and
+    /// videos, a service from the upload provider list its own types
+    /// (Imgur: images); everything else takes anything.
+    pub fn takes(&self, filename: &str) -> bool {
+        let mime = crate::output::content_type(filename);
+        match self.kind() {
+            StorageKind::Immich => crate::storage::immich::takes(filename, &mime),
+            StorageKind::Http => self.upload_provider.as_deref().and_then(crate::upload_providers::find).is_none_or(|provider| provider.accepts(&mime)),
+            _ => true,
+        }
+    }
+
+    /// Nextcloud: where links come from (share pages by default).
+    pub fn nextcloud_links(&self) -> NextcloudLinks {
+        self.nextcloud.as_ref().map(|settings| settings.links).unwrap_or_default()
+    }
+
+    /// Whether an upload here can be deleted from its storage: by key,
+    /// or a custom uploader's through its deletion link and Immich's
+    /// through its record.
+    pub fn can_delete(&self, deletion_url: bool, remote: Option<&crate::history::RemoteIds>) -> bool {
+        match self.kind() {
+            StorageKind::Http => deletion_url,
+            StorageKind::Immich => remote.is_some_and(|remote| remote.id.is_some() || remote.link_id.is_some()),
+            _ => self.capabilities().delete,
+        }
     }
 
     /// `temporary_link` when this destination's kind can make temporary
@@ -480,7 +721,9 @@ impl DestinationConfig {
 
     /// Whether deletes here go to the bucket's trash first.
     pub fn uses_trash(&self) -> bool {
-        self.trash != Some(false) && self.capabilities().keys
+        // The trash is a move: storage that can't copy or rename (SCP)
+        // deletes for good.
+        self.trash != Some(false) && self.capabilities().keys && self.capabilities().copy
     }
 
     /// The hooks that run after an upload or replace here.
@@ -497,18 +740,20 @@ impl DestinationConfig {
     /// version) are dropped, so they fall back to the defaults.
     pub(crate) fn sanitize(&mut self) {
         // Only S3 has buckets, regions and path styles; the file keeps
-        // the fields, empty (docs/storage-backends.md).
-        // SFTP keeps its folder in `bucket`.
-        if self.kind() != StorageKind::S3 {
-            if self.kind() != StorageKind::Sftp {
+        // the fields, empty (docs/storage-backends.md). SFTP, SCP, FTP and
+        // pCloud keep their folder in `bucket`, GitHub its `owner/repo`.
+        let kind = self.kind();
+        if kind != StorageKind::S3 {
+            if matches!(kind, StorageKind::Sftp | StorageKind::Scp | StorageKind::Ftp | StorageKind::Github | StorageKind::Pcloud) {
+                self.bucket = self.bucket.trim().to_string();
+            } else {
                 self.bucket.clear();
             }
             self.region.clear();
             self.force_path_style = false;
             self.account_id = None;
         }
-        if self.kind() == StorageKind::Sftp {
-            self.bucket = self.bucket.trim().to_string();
+        if matches!(kind, StorageKind::Sftp | StorageKind::Scp) {
             // Written the one way (no comment), but one this version can't
             // read is kept as it is: dropping it would trust any server.
             self.ssh_host_key = self.ssh_host_key.take().map(|key| key.trim().to_string()).filter(|key| !key.is_empty()).map(|key| {
@@ -516,6 +761,51 @@ impl DestinationConfig {
             });
         } else {
             self.ssh_host_key = None;
+        }
+        if self.preset == ProviderPreset::Ftps {
+            // Explicit is written as nothing.
+            if self.ftps_mode == Some(FtpsMode::Explicit) {
+                self.ftps_mode = None;
+            }
+            self.tls_cert_fingerprint = self.tls_cert_fingerprint.take().map(|print| print.trim().to_string()).filter(|print| !print.is_empty());
+        } else {
+            self.ftps_mode = None;
+            self.tls_cert_fingerprint = None;
+        }
+        if kind != StorageKind::Scp {
+            self.scp_commands = None;
+        }
+        if self.preset == ProviderPreset::Nextcloud {
+            if let Some(settings) = &mut self.nextcloud {
+                settings.server = settings.server.trim().trim_end_matches('/').to_string();
+                settings.user_id = settings.user_id.trim().to_string();
+                settings.folder = settings.folder.trim().trim_matches('/').to_string();
+                if let Some(endpoint) = crate::storage::nextcloud::webdav_endpoint(settings) {
+                    self.endpoint = endpoint;
+                }
+            }
+            if self.nextcloud_links() != NextcloudLinks::PublicBaseUrl {
+                self.public_base_url.clear();
+            }
+        } else {
+            self.nextcloud = None;
+        }
+        if kind == StorageKind::Github {
+            self.github_branch = self.github_branch.take().map(|branch| branch.trim().to_string()).filter(|branch| !branch.is_empty());
+        } else {
+            self.github_branch = None;
+        }
+        if kind != StorageKind::Immich || self.immich_links == Some(ImmichLinks::Page) {
+            self.immich_links = None;
+        }
+        if kind == StorageKind::Pcloud {
+            self.public_base_url.clear();
+        }
+        if kind == StorageKind::Local {
+            self.endpoint = self.endpoint.trim().to_string();
+        }
+        if kind != StorageKind::Http {
+            self.upload_provider = None;
         }
         if self.expiry_days.is_some_and(|days| days != 0 && !crate::expiry::is_valid(days)) {
             self.expiry_days = None;
@@ -825,7 +1115,22 @@ mod tests {
         assert_eq!(ProviderPreset::CustomHttp.kind(), StorageKind::Http);
         assert_eq!(serde_json::from_str::<ProviderPreset>(r#""customHTTP""#).unwrap(), ProviderPreset::CustomHttp);
         assert_eq!(serde_json::to_value(StorageKind::Http).unwrap(), "http");
-        assert_eq!(PRESETS.len(), S3_PRESETS.len() + 3);
+        assert_eq!(PRESETS.len(), S3_PRESETS.len() + 11);
+        let more = [
+            (ProviderPreset::Ftp, "ftp", StorageKind::Ftp),
+            (ProviderPreset::Ftps, "ftps", StorageKind::Ftp),
+            (ProviderPreset::Scp, "scp", StorageKind::Scp),
+            (ProviderPreset::Nextcloud, "nextcloud", StorageKind::Webdav),
+            (ProviderPreset::Github, "github", StorageKind::Github),
+            (ProviderPreset::Immich, "immich", StorageKind::Immich),
+            (ProviderPreset::Pcloud, "pcloud", StorageKind::Pcloud),
+            (ProviderPreset::LocalFolder, "localFolder", StorageKind::Local),
+        ];
+        for (preset, raw, kind) in more {
+            assert_eq!((preset.raw_value(), preset.kind()), (raw, kind));
+            assert_eq!(serde_json::from_value::<ProviderPreset>(raw.into()).unwrap(), preset);
+        }
+        assert_eq!(serde_json::to_value(StorageKind::Local).unwrap(), "local");
         for preset in PRESETS {
             assert_eq!(serde_json::to_value(preset).unwrap(), preset.raw_value());
         }
@@ -860,6 +1165,92 @@ mod tests {
         assert!(http.upload && !http.keys);
         assert!(!http.delete && !http.exists && !http.public_url && !http.list && !http.copy && !http.bucket_thumbnails && !http.share_pages);
         assert!(!http.multipart && !http.temporary_links && !http.expiry_rules && !http.file_requests && !http.cloudflare_setup);
+    }
+
+    fn destination(preset: &str, extra: serde_json::Value) -> DestinationConfig {
+        let mut value = serde_json::json!({
+            "id": "M", "name": "N", "preset": preset, "endpoint": "e.example.com", "region": "auto", "bucket": " folder ",
+            "publicBaseURL": "https://files.example.com", "objectPathTemplate": "{filename}.{ext}", "forcePathStyle": true,
+        });
+        for (key, field) in extra.as_object().unwrap() {
+            value[key] = field.clone();
+        }
+        let mut destination: DestinationConfig = serde_json::from_value(value).unwrap();
+        destination.sanitize();
+        destination
+    }
+
+    #[test]
+    fn newer_kinds_say_what_they_can_do() {
+        // FTP: as WebDAV.
+        let ftp = destination("ftps", serde_json::json!({"ftpsMode": "implicit", "tlsCertFingerprint": " SHA256:x "}));
+        assert_eq!((ftp.bucket.as_str(), ftp.region.as_str(), ftp.force_path_style), ("folder", "", false));
+        assert_eq!((ftp.ftps_mode, ftp.tls_cert_fingerprint.as_deref()), (Some(FtpsMode::Implicit), Some("SHA256:x")));
+        let capabilities = ftp.capabilities();
+        assert!(capabilities.key_links && capabilities.list && capabilities.copy && capabilities.share_pages && !capabilities.conditional_writes);
+        // Plain FTP keeps no FTPS settings; explicit is written as nothing.
+        assert_eq!(destination("ftp", serde_json::json!({"ftpsMode": "implicit"})).ftps_mode, None);
+        assert_eq!(destination("ftps", serde_json::json!({"ftpsMode": "explicit"})).ftps_mode, None);
+        // SCP asks and deletes only with shell commands; never lists.
+        let scp = destination("scp", serde_json::json!({}));
+        assert!(!scp.capabilities().exists && !scp.capabilities().delete && !scp.capabilities().list && !scp.uses_trash());
+        let commands = destination("scp", serde_json::json!({"scpCommands": true}));
+        assert!(commands.capabilities().exists && commands.capabilities().delete && !commands.capabilities().copy);
+        assert!(commands.can_delete(false, None) && !scp.can_delete(false, None));
+        // Nextcloud: share links aren't made from the key.
+        let nextcloud = destination("nextcloud", serde_json::json!({"nextcloud": {"server": "https://cloud.example.com/", "userId": "me", "folder": "/Aktar/", "links": "page"}}));
+        assert_eq!(nextcloud.endpoint, "https://cloud.example.com/remote.php/dav/files/me/Aktar");
+        assert_eq!(nextcloud.public_base_url, "");
+        assert!(!nextcloud.capabilities().key_links && !nextcloud.capabilities().share_pages && nextcloud.capabilities().list);
+        let base = destination("nextcloud", serde_json::json!({"nextcloud": {"server": "https://c.example.com", "userId": "me", "folder": "A", "links": "publicBaseURL"}}));
+        assert!(base.capabilities().key_links && base.capabilities().share_pages);
+        // A links value from a newer version is the default.
+        let odd = destination("nextcloud", serde_json::json!({"nextcloud": {"server": "https://c.example.com", "links": "someday"}}));
+        assert_eq!(odd.nextcloud_links(), NextcloudLinks::Page);
+        // GitHub: conditional writes; pages only behind a custom link.
+        let github = destination("github", serde_json::json!({"githubBranch": " main ", "publicBaseURL": "https://cdn.jsdelivr.net/gh/me/r@main"}));
+        assert_eq!((github.bucket.as_str(), github.github_branch.as_deref()), ("folder", Some("main")));
+        assert!(github.capabilities().conditional_writes && !github.capabilities().share_pages);
+        // Immich: no keys, deleted by its record.
+        let immich = destination("immich", serde_json::json!({"immichLinks": "page"}));
+        assert_eq!((immich.immich_links, immich.bucket.as_str()), (None, ""));
+        assert!(!immich.capabilities().keys && !immich.uses_trash());
+        let remote = crate::history::RemoteIds { id: Some("a".into()), ..Default::default() };
+        assert!(immich.can_delete(false, Some(&remote)) && !immich.can_delete(false, None));
+        // pCloud: links are requests; no Public Base URL.
+        let pcloud = destination("pcloud", serde_json::json!({}));
+        assert_eq!(pcloud.public_base_url, "");
+        assert!(pcloud.capabilities().keys && !pcloud.capabilities().key_links && pcloud.uses_trash());
+        // A folder: links from the key only with a Public Base URL.
+        let local = destination("localFolder", serde_json::json!({"endpoint": " /srv/files "}));
+        assert_eq!(local.endpoint, "/srv/files");
+        assert!(local.capabilities().key_links && local.capabilities().conditional_writes);
+        assert!(!destination("localFolder", serde_json::json!({"publicBaseURL": ""})).capabilities().share_pages);
+        // Imgur is a custom uploader with a provider id; others drop it.
+        assert_eq!(destination("customHTTP", serde_json::json!({"uploadProvider": "imgur"})).upload_provider.as_deref(), Some("imgur"));
+        assert_eq!(destination("webdav", serde_json::json!({"uploadProvider": "imgur"})).upload_provider, None);
+    }
+
+    #[test]
+    fn newer_kinds_round_trip_and_unknown_presets_are_kept() {
+        let github = destination("github", serde_json::json!({"githubBranch": "main"}));
+        let written = serde_json::to_value(&github).unwrap();
+        assert_eq!((written["preset"].as_str(), written["githubBranch"].as_str()), (Some("github"), Some("main")));
+        assert!(written.get("nextcloud").is_none() && written.get("scpCommands").is_none());
+        assert_eq!(serde_json::from_value::<DestinationConfig>(written).unwrap(), github);
+        let nextcloud = destination("nextcloud", serde_json::json!({"nextcloud": {"server": "https://c.example.com", "userId": "u", "folder": "A", "links": "download"}}));
+        let written = serde_json::to_value(&nextcloud).unwrap();
+        assert_eq!(written["nextcloud"]["links"], "download");
+        assert_eq!(written["nextcloud"]["userId"], "u");
+        assert_eq!(serde_json::from_value::<DestinationConfig>(written).unwrap(), nextcloud);
+        // A preset from a version after this one: kept as it is.
+        let stored = Stored {
+            destinations: vec![serde_json::json!({"id": "Z", "name": "Box", "preset": "dropbox", "endpoint": "", "region": "", "bucket": "", "publicBaseURL": "", "objectPathTemplate": "", "forcePathStyle": false})],
+            default_id: None,
+        };
+        let wrapper = Wrapper::from_stored(stored);
+        assert!(wrapper.destinations.is_empty());
+        assert_eq!(wrapper.stored().destinations[0]["preset"], "dropbox");
     }
 
     #[test]
@@ -919,7 +1310,8 @@ mod tests {
     fn the_form_gets_each_presets_capabilities() {
         let infos = serde_json::to_value(preset_infos()).unwrap();
         let infos = infos.as_array().unwrap();
-        assert_eq!(infos.len(), PRESETS.len());
+        let hidden = usize::from(!crate::storage::pcloud::is_configured());
+        assert_eq!(infos.len(), PRESETS.len() - hidden);
         let webdav = infos.iter().find(|info| info["preset"] == "webdav").unwrap();
         assert_eq!(webdav["kind"], "webdav");
         assert_eq!(webdav["capabilities"]["temporaryLinks"], false);

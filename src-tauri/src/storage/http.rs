@@ -127,6 +127,17 @@ impl HttpUploaderProvider {
         if let Some(problem) = definition.endpoint_problem(&self.config.endpoint) {
             return Err(StorageError::Unknown(problem));
         }
+        // A service from the upload provider list takes only some types
+        // (Imgur: images), checked before anything is sent.
+        if let Some(provider) = self.config.upload_provider.as_deref().and_then(crate::upload_providers::find) {
+            if !provider.accepts(content_type) {
+                return Err(StorageError::Unknown(provider.refusal()));
+            }
+            let size = tokio::fs::metadata(path).await.map(|metadata| metadata.len()).unwrap_or_default();
+            if provider.max_bytes.is_some_and(|max| size > max) {
+                return Err(StorageError::Unknown(t!("The file is too big for this server (413).")));
+            }
+        }
         let byte_size = tokio::fs::metadata(path).await.map_err(|error| StorageError::Unknown(error.to_string()))?.len();
         let filename = crate::util::last_component(object_key).to_string();
         let file = FileInfo { filename: filename.clone(), mime: content_type.to_string() };
@@ -400,6 +411,7 @@ pub fn result(answer: &Answer, definition: &HttpUploader, byte_size: i64, token:
         byte_size,
         deletion_url: optional(&definition.deletion_url),
         thumbnail_url: optional(&definition.thumbnail_url),
+        remote: None,
     })
 }
 

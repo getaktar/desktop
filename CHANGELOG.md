@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-07
+
+### Added
+
+- History Sync (Settings > Sync): upload history, stars, notes, tags,
+  collections and short links stay the same on all your devices through a
+  storage you already use (S3, WebDAV, SFTP, FTP/FTPS or a folder),
+  encrypted with a key made from a passphrase only you know. Devices list,
+  Change Passphrase, Remove a device, Turn Off and Delete Sync Data; the
+  Library greys uploads whose destination isn't on this PC and can show
+  only the destinations here or one device's uploads. Share to Another
+  Device can include History Sync, so the other device joins without the
+  passphrase.
+- Library: star an upload, give it a note, tags (with colors) and
+  collections, from the details pane, the row's menu or many at once.
+  Starred, Collections, Tags, Galleries and Statistics in the Library's
+  sidebar; drop rows on a collection to add them.
+- Search syntax: `tag:`, `in:`, `is:starred`, `has:note`, `has:tag`,
+  `has:text`, `type:`, `dest:`, `after:`, `before:`, `-word` and quoted
+  phrases, with a `?` that explains them and completion for tag and
+  collection names.
+- Bulk actions on a selection in History and the bucket browser: Copy
+  Temporary Links, Download as ZIP (streamed, ZIP64), Share as Gallery from
+  existing uploads, Move to Folder, Delete After (moved into the bucket's
+  expiring folder, or deleted by Aktar itself when the bucket has no rule
+  for it), star, tags and collections, with a result sheet (Retry Failed,
+  Copy Report) and Undo.
+- Statistics: uploads, what's stored now, by month, type and source, the
+  largest files, and an estimated monthly cost per destination from list
+  prices (or your own), with Count Everything in the Bucket.
+- Search Text in Images: uploaded images are read on this PC (Windows OCR,
+  or Tesseract on Linux) in the background, so search finds the text in
+  screenshots. The text never leaves this device. Index Older Uploads,
+  Rebuild Index and Clear Index in Settings > General.
+- FTP and FTPS destinations (explicit or implicit TLS, passive mode, a
+  part file renamed into place), on the FTP core shared with the Mac and
+  the iPhone. FTPS checks the server's certificate and trusts one that
+  fails the check only by its SHA-256 fingerprint, after Test Connection
+  asks; a changed certificate that fails the check is refused. Plain FTP
+  shows that it sends passwords unencrypted.
+- SCP destinations for SSH servers without the SFTP subsystem, with the
+  SFTP destination's sign-in and host key check. Where the server runs
+  shell commands, uploads go through a part file and Delete and Undo work;
+  where it doesn't, Aktar says the file stays on the server.
+- Nextcloud destinations: files go over WebDAV and the link is a public
+  share made by Nextcloud (share page or direct download, or your own
+  Public Base URL). Deleting removes the share too.
+- GitHub Repository destinations: each upload is a commit to a branch,
+  made with a fine-grained token, and links go through jsDelivr,
+  raw.githubusercontent.com or your own URL (GitHub Pages). Files over
+  50 MB are refused.
+- Immich destinations: photos and videos go to your Immich library and
+  the link is an Immich shared link (share page or the original file).
+  Deleting removes the link and moves the asset to Immich's trash, and
+  never deletes a photo the library already had.
+- Imgur destinations with your own Client ID, as a ready-made custom
+  uploader (Edit as Custom Uploader opens the full form). Only images.
+- Folder destinations: a folder on this computer, such as one a web
+  server serves, a OneDrive or Dropbox folder or a mounted NAS share,
+  picked or typed. With a Public Base URL links work as for any
+  destination; without one the file's path is copied. A folder
+  destination stays on this computer (it isn't sent with Share to Another
+  Device).
+- Share to Another Device sends the new destinations as transfer format 4
+  (older versions say they need a newer Aktar). The local API reports the
+  kinds `ftp`, `scp`, `github`, `immich` and `local`, and `uploadProvider`
+  for Imgur.
+- Import from ShareX brings in FTP and FTPS accounts (no longer skipped),
+  ownCloud / Nextcloud with share links as Nextcloud, Imgur (enter your
+  own Client ID) and local folders. Import from PicGo / PicList brings in
+  `github`, `imgur` and `local` uploaders.
+- Import from uPic (`uPic_hosts.json`, exported from uPic on a Mac): its
+  S3, custom, GitHub and Imgur hosts become destinations.
+- Local API: uploads have `starred`, `note`, `tags` and `collections`;
+  `query` takes the search syntax and finds text in images
+  (`textMatch`); `tag`, `collectionId` and `starred=1` filters;
+  `PATCH /v1/uploads/{id}`, `GET /v1/tags` and `GET /v1/collections`.
+  Destinations have `capabilities` (keys, list, copy, rename, temporary
+  links, expiry rules, file requests, share pages, key links, exists,
+  delete), so clients can hide what a destination can't do.
+
 ## [0.21.0] - 2026-12-05
 
 ### Added

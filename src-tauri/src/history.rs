@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::destinations::DestinationConfig;
 use crate::output::resolve_public_url;
@@ -84,9 +84,107 @@ pub struct UploadRecord {
     /// A custom uploader's own thumbnail of the file.
     #[serde(rename = "remoteThumbnailURL")]
     pub remote_thumbnail_url: Option<String>,
+    /// What the storage named the upload by (the Mac repo's
+    /// docs/more-destinations.md, "Shared changes"): GitHub's blob sha,
+    /// Immich's asset and shared link, pCloud's file and link, Nextcloud's
+    /// share. Kept in the `remote` column as JSON.
+    pub remote: Option<RemoteIds>,
+    /// The Library (docs/library.md in the Mac repo): when it was starred
+    /// (none: not starred), its note, and its tags' and collections' ids.
+    pub starred_at: Option<i64>,
+    pub note: Option<String>,
+    pub tag_ids: Vec<String>,
+    pub collection_ids: Vec<String>,
+    /// Delete After in app mode (library.md, 3.6): `expires_at` is kept by
+    /// Aktar, which deletes the file itself when it's due, whatever the
+    /// bucket's rules are.
+    pub expiry_by_app: bool,
+    /// History sync (docs/history-sync.md): the device that made the
+    /// upload and its name, when it's another device.
+    pub origin: Option<String>,
+    pub origin_name: Option<String>,
+}
+
+/// See `UploadRecord::remote`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteIds {
+    /// GitHub blob sha, Immich asset id, pCloud file id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Nextcloud share id, Immich shared link id, pCloud link id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_id: Option<String>,
+    /// Immich: false when the server had the asset already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<bool>,
+}
+
+impl RemoteIds {
+    pub fn is_empty(&self) -> bool {
+        self.id.is_none() && self.link_id.is_none() && self.created.is_none()
+    }
+
+    /// Stored as JSON; None when there's nothing.
+    fn stored(remote: Option<&RemoteIds>) -> Option<String> {
+        remote.filter(|remote| !remote.is_empty()).and_then(|remote| serde_json::to_string(remote).ok())
+    }
+
+    /// One a newer version wrote that this one can't read is none.
+    fn read(text: Option<String>) -> Option<RemoteIds> {
+        text.and_then(|text| serde_json::from_str::<RemoteIds>(&text).ok()).filter(|remote| !remote.is_empty())
+    }
 }
 
 impl UploadRecord {
+    /// A bucket object that isn't in the history, as a record that's only
+    /// in memory (never stored): what a gallery made from the bucket
+    /// browser needs of it.
+    pub fn from_object(destination: &DestinationConfig, key: &str, size: u64) -> UploadRecord {
+        let filename = key.rsplit('/').next().unwrap_or(key).to_string();
+        UploadRecord {
+            id: String::new(),
+            mime_type: crate::output::content_type(&filename),
+            local_filename: filename,
+            object_key: key.to_string(),
+            public_url: resolve_public_url(&destination.public_base_url, key),
+            destination_id: destination.id.clone(),
+            destination_name: destination.name.clone(),
+            byte_size: size.min(i64::MAX as u64) as i64,
+            created_at: 0,
+            expires_at: None,
+            content_hash: None,
+            source: None,
+            source_name: None,
+            request_note: None,
+            replaced_at: None,
+            has_thumbnail: false,
+            thumbnail_path: None,
+            short_url: None,
+            short_link_id: None,
+            short_provider: None,
+            share_page_key: None,
+            share_page_closed: false,
+            encryption_key: None,
+            encryption_salt: None,
+            share_url: None,
+            encrypted: false,
+            trashed_at: None,
+            trash_key: None,
+            deletion_url: None,
+            has_deletion_url: false,
+            remote_thumbnail_url: None,
+            remote: None,
+            starred_at: None,
+            note: None,
+            tag_ids: Vec::new(),
+            collection_ids: Vec::new(),
+            expiry_by_app: false,
+            origin: None,
+            origin_name: None,
+        }
+    }
+
     /// Unix milliseconds of the last write to its key: the replace, or the
     /// upload. What a bucket object's date is compared with.
     pub fn last_write(&self) -> i64 {
@@ -137,12 +235,13 @@ pub struct History {
 
 macro_rules! columns {
     () => {
-        "id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at, expires_at, content_hash, source, source_name, replaced_at, share_page_key, encryption_key, encryption_salt, request_note, share_page_closed, trashed_at, trash_key, deletion_url, thumbnail_url"
+        "id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at, expires_at, content_hash, source, source_name, replaced_at, share_page_key, encryption_key, encryption_salt, request_note, share_page_closed, trashed_at, trash_key, deletion_url, thumbnail_url, remote"
     };
 }
 const COLUMNS: &str = columns!();
-/// `COLUMNS` and the upload's active short link, for reading.
-const SELECT_COLUMNS: &str = concat!(columns!(), ", ", crate::short_links::store::active_column!());
+/// `COLUMNS`, the upload's active short link, and the Library's columns
+/// (`library::store`), for reading.
+const SELECT_COLUMNS: &str = concat!(columns!(), ", ", crate::short_links::store::active_column!(), ", starred_at, note, expiry_by_app");
 
 /// The share page's link for an upload whose page is at `page_key`: its
 /// public URL sits where the file's does, with the key in the fragment
@@ -188,7 +287,7 @@ impl History {
     fn record_from_row(&self, row: &Row) -> rusqlite::Result<UploadRecord> {
         let id: String = row.get(0)?;
         let thumbnail_path = self.thumbnails.path(&id).map(|path| path.to_string_lossy().into_owned());
-        let short = crate::short_links::store::split_active(row.get(23)?);
+        let short = crate::short_links::store::split_active(row.get(24)?);
         let deletion_url: Option<String> = row.get(21)?;
         let share_page_key: Option<String> = row.get(14)?;
         let encryption_key: Option<String> = row.get(15)?;
@@ -228,7 +327,62 @@ impl History {
             has_deletion_url: deletion_url.is_some(),
             deletion_url,
             remote_thumbnail_url: row.get(22)?,
+            remote: RemoteIds::read(row.get(23)?),
+            starred_at: row.get(25)?,
+            note: row.get(26)?,
+            tag_ids: Vec::new(),
+            collection_ids: Vec::new(),
+            expiry_by_app: row.get::<_, Option<bool>>(27)?.unwrap_or(false),
+            origin: None,
+            origin_name: None,
         })
+    }
+
+    /// The Library's tables, in this database.
+    pub fn library(&self) -> crate::library::store::LibraryStore {
+        crate::library::store::LibraryStore::new(self.connection.clone())
+    }
+
+    /// History sync's tables, in this database.
+    pub fn sync_store(&self) -> crate::sync::store::SyncStore {
+        crate::sync::store::SyncStore::new(self.connection.clone())
+    }
+
+    /// How many records there are, the trash included.
+    pub fn count(&self) -> usize {
+        self.connection.lock().unwrap().query_row("SELECT COUNT(*) FROM uploads", [], |row| row.get::<_, i64>(0)).map(|count| count as usize).unwrap_or(0)
+    }
+
+    /// A history on a database the tests set up.
+    #[cfg(test)]
+    pub(crate) fn for_tests(connection: Arc<Mutex<Connection>>) -> History {
+        History { connection, thumbnails: LocalStore::open(std::env::temp_dir().join(format!("aktar-history-test-{}", crate::util::new_id())), None) }
+    }
+
+    /// The text found in images, in this database.
+    pub fn text_index(&self) -> crate::library::text_index::TextIndex {
+        crate::library::text_index::TextIndex::new(self.connection.clone())
+    }
+
+    /// Fills in the records' tags and collections.
+    fn with_memberships(&self, mut records: Vec<UploadRecord>) -> Vec<UploadRecord> {
+        let ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
+        let only = (ids.len() <= 50).then_some(ids.as_slice());
+        let origins = crate::sync::store::origin_names(&self.connection.lock().unwrap(), only);
+        for record in &mut records {
+            if let Some((id, name)) = origins.get(&record.id) {
+                record.origin = Some(id.clone());
+                record.origin_name = Some(name.clone());
+            }
+        }
+        let mut memberships = self.library().memberships();
+        for record in &mut records {
+            if let Some((tags, collections)) = memberships.remove(&record.id) {
+                record.tag_ids = tags;
+                record.collection_ids = collections;
+            }
+        }
+        records
     }
 
     pub fn insert(&self, record: NewRecord) -> UploadRecord {
@@ -270,10 +424,18 @@ impl History {
             deletion_url: None,
             has_deletion_url: false,
             remote_thumbnail_url: None,
+            remote: None,
+            starred_at: None,
+            note: None,
+            tag_ids: Vec::new(),
+            collection_ids: Vec::new(),
+            expiry_by_app: false,
+            origin: None,
+            origin_name: None,
         };
         let connection = self.connection.lock().unwrap();
         let result = connection.execute(
-            &format!("INSERT INTO uploads ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"),
+            &format!("INSERT INTO uploads ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)"),
             params![
                 stored.id,
                 stored.local_filename,
@@ -297,7 +459,8 @@ impl History {
                 stored.trashed_at,
                 stored.trash_key,
                 stored.deletion_url,
-                stored.remote_thumbnail_url
+                stored.remote_thumbnail_url,
+                RemoteIds::stored(stored.remote.as_ref())
             ],
         );
         if let Err(error) = result {
@@ -306,16 +469,20 @@ impl History {
         stored
     }
 
-    /// Newest first, without the ones in the trash.
+    /// Newest first, without the ones in the trash, with their tags and
+    /// collections.
     pub fn all(&self) -> Vec<UploadRecord> {
-        let connection = self.connection.lock().unwrap();
-        let Ok(mut statement) = connection.prepare(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE trashed_at IS NULL ORDER BY created_at DESC")) else {
-            return Vec::new();
+        let records: Vec<UploadRecord> = {
+            let connection = self.connection.lock().unwrap();
+            let Ok(mut statement) = connection.prepare(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE trashed_at IS NULL ORDER BY created_at DESC")) else {
+                return Vec::new();
+            };
+            statement
+                .query_map([], |row| self.record_from_row(row))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default()
         };
-        statement
-            .query_map([], |row| self.record_from_row(row))
-            .map(|rows| rows.filter_map(Result::ok).collect())
-            .unwrap_or_default()
+        self.with_memberships(records)
     }
 
     /// Expiring uploads whose time is up at `now`, oldest first. One in the
@@ -363,14 +530,18 @@ impl History {
             .unwrap_or_default()
     }
 
-    /// The record with this ID, in the trash or not (see `get_listed`).
+    /// The record with this ID, in the trash or not (see `get_listed`),
+    /// with its tags and collections.
     pub fn get(&self, id: &str) -> Option<UploadRecord> {
-        let connection = self.connection.lock().unwrap();
-        connection
-            .query_row(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE id = ?1 COLLATE NOCASE"), [id], |row| self.record_from_row(row))
-            .optional()
-            .ok()
-            .flatten()
+        let record = {
+            let connection = self.connection.lock().unwrap();
+            connection
+                .query_row(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE id = ?1 COLLATE NOCASE"), [id], |row| self.record_from_row(row))
+                .optional()
+                .ok()
+                .flatten()?
+        };
+        self.with_memberships(vec![record]).pop()
     }
 
     /// `get`, but not one in the trash: what the local API finds by ID.
@@ -406,6 +577,32 @@ impl History {
         record.deletion_url = deletion_url.map(str::to_string);
         record.has_deletion_url = deletion_url.is_some();
         record.remote_thumbnail_url = thumbnail_url.map(str::to_string);
+    }
+
+    /// What the storage named an upload by (`UploadRecord::remote`); a
+    /// replace sets it again (GitHub's new blob, say).
+    pub fn set_remote(&self, record: &mut UploadRecord, remote: Option<&RemoteIds>) {
+        let stored = RemoteIds::stored(remote);
+        if stored.is_none() && record.remote.is_none() {
+            return;
+        }
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET remote = ?2 WHERE id = ?1", params![record.id, stored]) {
+            log::error!("Could not save upload history: {error}");
+            return;
+        }
+        record.remote = remote.filter(|remote| !remote.is_empty()).cloned();
+    }
+
+    /// A replaced upload's new link, where links aren't made from the key
+    /// (pCloud's link went with the old file).
+    pub fn set_public_url(&self, record: &mut UploadRecord, public_url: &str) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET public_url = ?2 WHERE id = ?1", params![record.id, public_url]) {
+            log::error!("Could not save upload history: {error}");
+            return;
+        }
+        record.public_url = public_url.to_string();
     }
 
     /// The upload moved to the trash at `trash_key`.
@@ -451,11 +648,28 @@ impl History {
         self.get(id)
     }
 
+    /// Removes the record (its star and note go with it): its tag and
+    /// collection memberships are removed (tombstoned) and its text in the
+    /// index is deleted.
     pub fn delete(&self, id: &str) {
         let connection = self.connection.lock().unwrap();
         let _ = connection.execute("DELETE FROM uploads WHERE id = ?1", [id]);
         drop(connection);
+        self.library().record_removed(id, crate::util::now_millis());
+        self.text_index().delete(id);
         self.thumbnails.remove(id);
+    }
+
+    /// Delete After in app mode (library.md, 3.6): `expires_at` kept by
+    /// Aktar (`by_app`), or cleared with Never.
+    pub fn set_app_expiry(&self, id: &str, expires_at: Option<i64>, by_app: bool) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute(
+            "UPDATE uploads SET expires_at = ?2, expiry_by_app = ?3 WHERE id = ?1",
+            params![id, expires_at, by_app.then_some(true)],
+        ) {
+            log::error!("Could not update upload history: {error}");
+        }
     }
 
     /// Turning a destination's thumbnails off removes the ones made for it.
@@ -492,6 +706,7 @@ impl History {
         let connection = self.connection.lock().unwrap();
         let old_days = crate::expiry::days_in_key(old_key);
         let new_days = crate::expiry::days_in_key(new_key);
+        // A move ends app-mode expiry: the key's own folder decides again.
         let result = if new_days.is_some() && new_days == old_days {
             connection.execute(
                 "UPDATE uploads SET object_key = ?1, public_url = ?2 WHERE object_key = ?3 AND destination_id = ?4 AND trashed_at IS NULL",
@@ -502,7 +717,7 @@ impl History {
                 .filter(|_| rules_active)
                 .map(|days| crate::expiry::expires_at(crate::util::now_millis(), days));
             connection.execute(
-                "UPDATE uploads SET object_key = ?1, public_url = ?2, expires_at = ?5 WHERE object_key = ?3 AND destination_id = ?4 AND trashed_at IS NULL",
+                "UPDATE uploads SET object_key = ?1, public_url = ?2, expires_at = ?5, expiry_by_app = NULL WHERE object_key = ?3 AND destination_id = ?4 AND trashed_at IS NULL",
                 params![new_key, url, old_key, destination.id, expires_at],
             )
         };
@@ -513,11 +728,12 @@ impl History {
 
     /// Uploads to `destination_id` stop expiring: its bucket no longer has
     /// Aktar's rules, so those files stay for good, and neither the history
-    /// nor Aktar's own sweep may treat them as due.
+    /// nor Aktar's own sweep may treat them as due. Ones Aktar deletes
+    /// itself (`expiry_by_app`) don't depend on the rules and keep theirs.
     pub fn clear_expiry(&self, destination_id: &str) {
         let connection = self.connection.lock().unwrap();
         if let Err(error) = connection.execute(
-            "UPDATE uploads SET expires_at = NULL WHERE destination_id = ?1 AND expires_at IS NOT NULL",
+            "UPDATE uploads SET expires_at = NULL WHERE destination_id = ?1 AND expires_at IS NOT NULL AND expiry_by_app IS NULL",
             [destination_id],
         ) {
             log::error!("Could not update upload history: {error}");
@@ -659,10 +875,67 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "uploads", "deletion_url")? {
         connection.execute_batch("ALTER TABLE uploads ADD COLUMN deletion_url TEXT; ALTER TABLE uploads ADD COLUMN thumbnail_url TEXT;")?;
     }
-    crate::short_links::store::prepare(connection)
+    if !has_column(connection, "uploads", "remote")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN remote TEXT;")?;
+    }
+    crate::short_links::store::prepare(connection)?;
+    crate::sync::store::prepare(connection)?;
+    crate::library::store::prepare(connection)
 }
 
-fn has_column(connection: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+/// `prepare`, for the Library's tests.
+#[cfg(test)]
+pub(crate) fn prepare_for_tests(connection: &Connection) {
+    prepare(connection).unwrap();
+}
+
+/// A record that's only in memory, for tests elsewhere.
+#[cfg(test)]
+pub(crate) fn test_record(filename: &str, mime_type: &str) -> UploadRecord {
+    UploadRecord {
+        id: crate::util::new_id(),
+        local_filename: filename.into(),
+        object_key: filename.into(),
+        public_url: format!("https://img.example.com/{filename}"),
+        destination_id: "D1".into(),
+        destination_name: "Test".into(),
+        mime_type: mime_type.into(),
+        byte_size: 5,
+        created_at: 1_000,
+        expires_at: None,
+        content_hash: None,
+        source: None,
+        source_name: None,
+        request_note: None,
+        replaced_at: None,
+        has_thumbnail: false,
+        thumbnail_path: None,
+        short_url: None,
+        short_link_id: None,
+        short_provider: None,
+        share_page_key: None,
+        share_page_closed: false,
+        encryption_key: None,
+        encryption_salt: None,
+        share_url: None,
+        encrypted: false,
+        trashed_at: None,
+        trash_key: None,
+        deletion_url: None,
+        has_deletion_url: false,
+        remote_thumbnail_url: None,
+        remote: None,
+        starred_at: None,
+        note: None,
+        tag_ids: Vec::new(),
+        collection_ids: Vec::new(),
+        expiry_by_app: false,
+            origin: None,
+            origin_name: None,
+    }
+}
+
+pub(crate) fn has_column(connection: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
     let names = statement.query_map([], |row| row.get::<_, String>(1))?;
     for name in names {
@@ -713,6 +986,13 @@ mod tests {
             ssh_host_key: None,
             trash: None,
             http_uploader: None,
+            ftps_mode: None,
+            tls_cert_fingerprint: None,
+            scp_commands: None,
+            nextcloud: None,
+            github_branch: None,
+            immich_links: None,
+            upload_provider: None,
         }
     }
 
@@ -739,6 +1019,15 @@ mod tests {
         assert!(has_column(&connection, "uploads", "request_note").unwrap());
         assert!(has_column(&connection, "uploads", "share_page_closed").unwrap());
         assert!(has_column(&connection, "uploads", "trash_key").unwrap());
+        assert!(has_column(&connection, "uploads", "remote").unwrap());
+        // The Library's columns and tables (docs/library.md).
+        for column in ["starred_at", "star_updated_at", "note", "note_updated_at", "expiry_by_app"] {
+            assert!(has_column(&connection, "uploads", column).unwrap(), "{column}");
+        }
+        for table in ["tags", "collections", "memberships", "galleries", "upload_text", "upload_text_fts"] {
+            let count: i64 = connection.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = ?1", [table], |row| row.get(0)).unwrap();
+            assert_eq!(count, 1, "{table}");
+        }
 
         let thumbnails = LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None);
         let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails };
@@ -748,7 +1037,85 @@ mod tests {
         assert_eq!(old.content_hash, None);
         assert_eq!(old.source, None);
         assert!(!old.share_page_closed);
+        assert_eq!((old.starred_at, old.note.as_deref(), old.expiry_by_app), (None, None, false));
+        assert!(old.tag_ids.is_empty() && old.collection_ids.is_empty());
         assert!(history.expired(i64::MAX).is_empty());
+    }
+
+    #[test]
+    fn removing_a_record_removes_its_memberships_and_text() {
+        let connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let destination = destination();
+        let record = history.insert(NewRecord {
+            local_filename: "a.png",
+            object_key: "a.png",
+            public_url: "https://img.example.com/a.png",
+            destination: &destination,
+            mime_type: "image/png",
+            byte_size: 5,
+            expire_after_days: None,
+            content_hash: None,
+            watched_folder: None,
+            source: None,
+            request_note: None,
+            created_at: None,
+            share_page_key: None,
+            encryption: None,
+        });
+        let library = history.library();
+        let tag = library.create(crate::library::store::GroupKind::Tag, "Bug", None, 1).unwrap();
+        library.add_members(crate::library::store::GroupKind::Tag, &tag.id, std::slice::from_ref(&record.id), 1).unwrap();
+        library.set_starred(std::slice::from_ref(&record.id), true, 2).unwrap();
+        history.text_index().store(&record.id, "Invoice 4471", "test", 3);
+        let stored = history.get(&record.id).unwrap();
+        assert_eq!((stored.tag_ids.clone(), stored.starred_at), (vec![tag.id.clone()], Some(2)));
+        assert_eq!(history.all()[0].tag_ids, vec![tag.id.clone()]);
+        // In the trash, it keeps them; the tag's count leaves it out.
+        history.set_trashed(&record.id, 5, ".aktar-trash/x/a.png");
+        assert_eq!(history.get(&record.id).unwrap().tag_ids, vec![tag.id.clone()]);
+        assert_eq!(library.group(crate::library::store::GroupKind::Tag, &tag.id).unwrap().count, 0);
+        history.restored(&record.id, None);
+        assert_eq!(library.group(crate::library::store::GroupKind::Tag, &tag.id).unwrap().count, 1);
+        history.delete(&record.id);
+        assert!(library.memberships().is_empty());
+        assert!(history.text_index().matching("4471").is_empty());
+    }
+
+    #[test]
+    fn app_mode_expiry_survives_clear_expiry() {
+        let connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let destination = destination();
+        let new = |key: &'static str| NewRecord {
+            local_filename: "a.png",
+            object_key: key,
+            public_url: "",
+            destination: &destination,
+            mime_type: "image/png",
+            byte_size: 5,
+            expire_after_days: None,
+            content_hash: None,
+            watched_folder: None,
+            source: None,
+            request_note: None,
+            created_at: None,
+            share_page_key: None,
+            encryption: None,
+        };
+        let by_app = history.insert(new("a.png"));
+        let by_rule = history.insert(NewRecord { expire_after_days: Some(7), ..new("tmp/7d/b.png") });
+        history.set_app_expiry(&by_app.id, Some(5_000), true);
+        history.clear_expiry(&destination.id);
+        assert_eq!(history.get(&by_app.id).unwrap().expires_at, Some(5_000));
+        assert!(history.get(&by_app.id).unwrap().expiry_by_app);
+        assert_eq!(history.get(&by_rule.id).unwrap().expires_at, None);
+        // Never clears it.
+        history.set_app_expiry(&by_app.id, None, false);
+        let cleared = history.get(&by_app.id).unwrap();
+        assert_eq!((cleared.expires_at, cleared.expiry_by_app), (None, false));
     }
 
     #[test]

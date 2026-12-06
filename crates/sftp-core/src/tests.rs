@@ -758,3 +758,351 @@ mod live {
         big_files_reuse_and_cancel(Kind::OpenSsh).await;
     }
 }
+
+// MARK: - SCP
+
+mod scp_unit {
+    use crate::scp::*;
+    use crate::Error;
+
+    #[test]
+    fn quotes_for_the_shell() {
+        assert_eq!(shell_quote("/var/www/files"), "'/var/www/files'");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote("çay $(rm -rf ~) `x`"), "'çay $(rm -rf ~) `x`'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn frames_uploads() {
+        let (folders, file, closing) = upload_records("2026/12/a b.png", "a b.png", 1234).unwrap();
+        assert_eq!(folders, vec!["D0755 0 2026\n", "D0755 0 12\n"]);
+        assert_eq!(file, "C0644 1234 a b.png\n");
+        assert_eq!(closing, 2);
+        let (folders, file, closing) = upload_records("çay'ın.png", ".çay'ın.png.aktar-part", 0).unwrap();
+        assert!(folders.is_empty());
+        assert_eq!(file, "C0644 0 .çay'ın.png.aktar-part\n");
+        assert_eq!(closing, 0);
+        assert_eq!(upload_records("/a//./b.txt", "b.txt", 1).unwrap().0, vec!["D0755 0 a\n"]);
+        for (key, name) in [("a\nb.txt", "b.txt"), ("a/b.txt", "b\n.txt"), ("../b.txt", "b.txt"), ("", "x"), ("a/b", "a/b"), ("a\rb", "x")] {
+            assert!(matches!(upload_records(key, name, 1), Err(Error::InvalidName(_))), "{key:?} {name:?}");
+        }
+    }
+
+    #[test]
+    fn reads_file_records() {
+        assert_eq!(parse_file_record("C0644 1234 a b.png"), Some((0o644, 1234, "a b.png".into())));
+        assert_eq!(parse_file_record("C0600 0 x\n"), Some((0o600, 0, "x".into())));
+        assert_eq!(parse_file_record("D0755 0 x"), None);
+        assert_eq!(parse_file_record("C06x4 1 x"), None);
+        assert_eq!(parse_file_record("C0644 -1 x"), None);
+    }
+
+    #[test]
+    fn refuses_names_scp_cant_carry() {
+        assert_eq!(scp_path("/srv", "a b/c.png").unwrap(), "/srv/a b/c.png");
+        assert_eq!(scp_path("", "c.png").unwrap(), "c.png");
+        assert!(matches!(scp_path("/srv", "a\nb"), Err(Error::InvalidName(_))));
+        assert!(matches!(scp_path("/srv", "../b"), Err(Error::InvalidName(_))));
+    }
+
+    #[test]
+    fn sorts_scp_errors() {
+        assert!(!Error::NoScp.is_retryable());
+        assert!(!Error::NoCommands.is_retryable());
+        assert!(!Error::ScpAnswered("x".into()).is_retryable());
+        assert!(!Error::ScpFolderRefused("x".into()).is_retryable());
+    }
+}
+
+/// SCP against OpenSSH's own `sshd` (run as the user on a free port, keys
+/// only), ignored by default. `rclone serve sftp` runs no commands (it
+/// answers `"scp -t /" not implemented`), so it's only the SFTP side of
+/// the pool here. Two servers: one with a shell and SFTP, one whose
+/// `ForceCommand` only lets `scp -t` / `scp -f` through and has no SFTP.
+mod scp_live {
+    use super::*;
+    use crate::scp::*;
+    use std::path::PathBuf;
+
+    struct Sshd {
+        child: std::process::Child,
+        port: u16,
+        directory: PathBuf,
+        local: PathBuf,
+        host_key: String,
+        client_key: String,
+    }
+
+    impl Drop for Sshd {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    const SCP_ONLY: &str = r#"#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+  "scp -t "*|"scp -r -t "*|"scp -r -d -t "*|"scp -f "*) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
+  *) echo "This account only runs scp." >&2; exit 1 ;;
+esac
+"#;
+
+    async fn start(restricted: bool) -> Option<Sshd> {
+        let sshd = ["/usr/sbin/sshd", "/usr/bin/sshd"].into_iter().find(|path| Path::new(path).exists());
+        let (Some(sshd), Some((host_private, host_public)), Some((client_private, client_public))) = (sshd, keygen("ed25519", None, ""), keygen("ed25519", None, "")) else {
+            eprintln!("sshd or ssh-keygen isn't installed; skipped");
+            return None;
+        };
+        let directory = std::env::temp_dir().join(format!("aktar-scp-live-{}", new_id()));
+        std::fs::create_dir_all(directory.join("served/base")).unwrap();
+        let directory = directory.canonicalize().unwrap();
+        let host_key_path = directory.join("host_key");
+        std::fs::write(&host_key_path, host_private).unwrap();
+        let wrapper = directory.join("scp-only.sh");
+        std::fs::write(&wrapper, SCP_ONLY).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&host_key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let authorized = directory.join("authorized_keys");
+        std::fs::write(&authorized, client_public).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut config = format!(
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\n",
+            host_key_path.display(),
+            directory.join("sshd.pid").display(),
+            authorized.display()
+        );
+        if restricted {
+            config.push_str(&format!("ForceCommand {}\n", wrapper.display()));
+        } else {
+            config.push_str("Subsystem sftp internal-sftp\n");
+        }
+        let config_path = directory.join("sshd_config");
+        std::fs::write(&config_path, config).unwrap();
+        let child = std::process::Command::new(sshd)
+            .args(["-D", "-e", "-f"])
+            .arg(&config_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut up = false;
+        for _ in 0..100 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+                up = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(up, "sshd didn't start on {port}");
+        let host_key = host_key_text(&parse_host_key(&host_public).unwrap());
+        Some(Sshd { child, port, local: directory.join("served/base"), directory, host_key, client_key: client_private })
+    }
+
+    impl Sshd {
+        fn config(&self, host_key: Option<&str>) -> ClientConfig {
+            ClientConfig {
+                endpoint: format!("127.0.0.1:{}", self.port),
+                folder: self.local.display().to_string(),
+                user: std::env::var("USER").unwrap_or_default(),
+                secret: self.client_key.clone(),
+                key_passphrase: None,
+                host_key: host_key.map(str::to_string),
+                trust_id: format!("SCP-TEST-{}", new_id()),
+            }
+        }
+
+        fn client(&self, commands: bool) -> ScpClient {
+            ScpClient::new(self.config(Some(&self.host_key)), commands).unwrap()
+        }
+    }
+
+    #[derive(Default)]
+    struct Counted(std::sync::atomic::AtomicU64);
+
+    impl Progress for Counted {
+        fn start(&self, _total: u64) {
+            self.0.store(0, Ordering::SeqCst);
+        }
+
+        fn advance(&self, bytes: u64) {
+            self.0.fetch_add(bytes, Ordering::SeqCst);
+        }
+    }
+
+    fn files_in(folder: &Path) -> Vec<String> {
+        let mut found = Vec::new();
+        fn walk(folder: &Path, base: &Path, found: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(folder) else { return };
+            for entry in entries {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, base, found);
+                } else {
+                    found.push(path.strip_prefix(base).unwrap().display().to_string());
+                }
+            }
+        }
+        walk(folder, folder, &mut found);
+        found.sort();
+        found
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn openssh_scp_with_commands() {
+        let Some(server) = start(false).await else { return };
+        let probe = server.client(false);
+        let ScpTestOutcome::Connected(session) = probe.test_connection().await.unwrap() else { panic!("host key") };
+        assert!(session.sftp_offered);
+        assert!(session.writable, "{:?}", session.write_error);
+        assert_eq!(session.fingerprint, fingerprint_of(&server.host_key).unwrap());
+        let test_file = server.local.join(&session.test_key);
+        assert_eq!(std::fs::read(&test_file).unwrap(), b"aktar connection test");
+        // `rm` runs: commands on, and the test file is gone.
+        assert!(session.finish().await);
+        assert!(!test_file.exists());
+
+        let client = server.client(true);
+        let local = server.directory.join("photo.png");
+        let content: Vec<u8> = (0..900_000u32).map(|index| (index % 253) as u8).collect();
+        std::fs::write(&local, &content).unwrap();
+        let progress = Arc::new(Counted::default());
+        let key = "2026/12/it's çay & şeker.png";
+        assert_eq!(client.upload(&local, key, Some(progress.clone()), false, None).await.unwrap(), 900_000);
+        assert_eq!(progress.0.load(Ordering::SeqCst), 900_000);
+        assert_eq!(std::fs::read(server.local.join(key)).unwrap(), content);
+        let info = client.info(key).await.unwrap().unwrap();
+        assert_eq!(info.size, 900_000);
+        assert!(info.last_modified.is_some());
+        assert_eq!(client.info("2026/none.png").await.unwrap(), None);
+        assert_eq!(client.info("2026/12/").await.unwrap(), None);
+
+        assert_eq!(client.upload(&local, key, None, true, None).await, Err(Error::AlreadyExists));
+        client.put_bytes(key, b"replaced").await.unwrap();
+        assert_eq!(std::fs::read(server.local.join(key)).unwrap(), b"replaced");
+        client.put_bytes("pages/index.html", b"<p>hi</p>\n").await.unwrap();
+
+        assert_eq!(client.get_small("pages/index.html", 1024).await.unwrap().unwrap(), b"<p>hi</p>\n");
+        assert_eq!(client.get_small("pages/none.html", 1024).await.unwrap(), None);
+        assert_eq!(client.get_small(key, 3).await, Err(Error::TooLarge));
+        let downloaded = server.directory.join("down.bin");
+        assert!(client.download(key, &downloaded, u64::MAX, None).await.unwrap());
+        assert_eq!(std::fs::read(&downloaded).unwrap(), b"replaced");
+
+        client.create_folder("made/deep").await.unwrap();
+        assert!(server.local.join("made/deep").is_dir());
+        client.delete(key).await.unwrap();
+        assert!(!server.local.join(key).exists());
+        client.delete(key).await.unwrap();
+        client.delete("made/").await.unwrap();
+        assert!(server.local.join("made").is_dir());
+        client.delete("made/deep/").await.unwrap();
+        assert!(!server.local.join("made/deep").exists());
+        assert!(files_in(&server.local).iter().all(|name| !name.ends_with(".aktar-part")), "{:?}", files_in(&server.local));
+
+        // A cancelled upload leaves no part file.
+        let big = server.directory.join("big.bin");
+        std::fs::write(&big, vec![1u8; 150 * 1024 * 1024]).unwrap();
+        let token = Arc::new(CancelToken::new());
+        let cancelling = token.clone();
+        let progress = Arc::new(Counted::default());
+        let watched = progress.clone();
+        tokio::spawn(async move {
+            while watched.0.load(Ordering::SeqCst) < 4 * 1024 * 1024 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            cancelling.cancel();
+        });
+        assert_eq!(client.upload(&big, "big/big.bin", Some(progress), false, Some(&token)).await, Err(Error::Cancelled));
+        let mut clean = false;
+        for _ in 0..100 {
+            if files_in(&server.local.join("big")).is_empty() {
+                clean = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(clean, "{:?}", files_in(&server.local.join("big")));
+
+        // The SFTP client on the same server and account shares the connection.
+        let sftp = Client::new(server.config(Some(&server.host_key))).unwrap();
+        assert_eq!(sftp.pool_key(), client.client().pool_key());
+        sftp.put_bytes("from-sftp.txt", b"sftp").await.unwrap();
+        assert_eq!(client.get_small("from-sftp.txt", 100).await.unwrap().unwrap(), b"sftp");
+
+        // A missing folder.
+        let missing = ScpClient::new(ClientConfig { folder: server.directory.join("nope").display().to_string(), ..server.config(Some(&server.host_key)) }, true).unwrap();
+        assert!(matches!(missing.test_connection().await, Err(Error::FolderNotFound(_))));
+        // Nothing was made in its place.
+        assert!(!server.directory.join("nope").exists());
+        assert!(missing.put_bytes("x/y.txt", b"x").await.is_err());
+        assert!(!server.directory.join("nope").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn openssh_scp_only_without_commands() {
+        let Some(server) = start(true).await else { return };
+        let client = server.client(false);
+        let ScpTestOutcome::Connected(session) = client.test_connection().await.unwrap() else { panic!("host key") };
+        assert!(!session.sftp_offered);
+        assert!(session.writable, "{:?}", session.write_error);
+        let test_file = server.local.join(&session.test_key);
+        // `rm` doesn't run: commands off, the test file stays.
+        assert!(!session.finish().await);
+        assert!(test_file.exists());
+        std::fs::remove_file(&test_file).unwrap();
+
+        let local = server.directory.join("a.txt");
+        std::fs::write(&local, b"in place").unwrap();
+        client.upload(&local, "x/y z/a.txt", None, false, None).await.unwrap();
+        assert_eq!(std::fs::read(server.local.join("x/y z/a.txt")).unwrap(), b"in place");
+        // Written in place: no part file was ever used.
+        assert_eq!(files_in(&server.local), vec!["x/y z/a.txt"]);
+        client.put_bytes("x/y z/a.txt", b"again").await.unwrap();
+        assert_eq!(std::fs::read(server.local.join("x/y z/a.txt")).unwrap(), b"again");
+        assert_eq!(client.get_small("x/y z/a.txt", 100).await.unwrap().unwrap(), b"again");
+        assert_eq!(client.delete("x/y z/a.txt").await, Err(Error::NoCommands));
+        assert_eq!(client.info("x/y z/a.txt").await, Err(Error::NoCommands));
+        assert_eq!(client.upload(&local, "new.txt", None, true, None).await, Err(Error::NoCommands));
+        // A client that wrongly thinks commands run gets the server's refusal.
+        let wrong = server.client(true);
+        assert!(wrong.delete("x/y z/a.txt").await.is_err());
+        assert!(server.local.join("x/y z/a.txt").exists());
+
+        // SFTP isn't there.
+        let sftp = Client::new(server.config(Some(&server.host_key))).unwrap();
+        assert_eq!(sftp.info("x/y z/a.txt").await, Err(Error::NoSftp));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn openssh_scp_host_key_trust() {
+        let Some(server) = start(false).await else { return };
+        // Another key stored: nothing is sent.
+        let other = keygen("ed25519", None, "").map(|(_, public)| public).unwrap();
+        let changed = ScpClient::new(server.config(Some(&other)), true).unwrap();
+        match changed.test_connection().await.unwrap() {
+            ScpTestOutcome::HostKeyChanged { stored, seen } => {
+                assert!(same_host_key_text(stored.as_deref().unwrap(), &other));
+                assert!(same_host_key_text(seen.as_deref().unwrap(), &server.host_key));
+            }
+            ScpTestOutcome::Connected(_) => panic!("took a changed key"),
+        }
+        assert!(matches!(changed.put_bytes("a.txt", b"x").await, Err(Error::HostKeyChanged { .. })));
+        assert!(files_in(&server.local).is_empty());
+        // None stored: the first upload trusts and tells.
+        let learned = Arc::new(Mutex::new(None));
+        let told = learned.clone();
+        let first = ScpClient::new(server.config(None), true).unwrap().with_host_key_listener(move |key| *told.lock().unwrap() = Some(key.to_string()));
+        first.put_bytes("a.txt", b"x").await.unwrap();
+        assert!(same_host_key_text(learned.lock().unwrap().as_deref().unwrap(), &server.host_key));
+    }
+}

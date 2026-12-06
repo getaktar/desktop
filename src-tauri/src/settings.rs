@@ -93,6 +93,16 @@ pub struct Settings {
     /// (or the import was opened another way).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sharex_offer_answered: bool,
+    /// Settings > General > Search Text in Images (docs/library.md, part 5).
+    pub search_text_in_images: bool,
+    /// Statistics' Count Everything in the Bucket results, by destination
+    /// ID (`library::stats`).
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub stats_bucket_counts: HashMap<String, crate::library::stats::BucketCount>,
+    /// Statistics' Set Price, by destination ID; on this device only, never
+    /// in a transfer.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub stats_price_overrides: HashMap<String, crate::library::stats::PriceOverride>,
 }
 
 impl Default for Settings {
@@ -127,6 +137,9 @@ impl Default for Settings {
             trash_rules: BTreeSet::new(),
             quiet_next_launch: false,
             sharex_offer_answered: false,
+            search_text_in_images: true,
+            stats_bucket_counts: HashMap::new(),
+            stats_price_overrides: HashMap::new(),
         }
     }
 }
@@ -146,6 +159,7 @@ pub struct SettingsPatch {
     pub auto_check_updates: Option<bool>,
     pub auto_install_updates: Option<bool>,
     pub delete_after_days: Option<u32>,
+    pub search_text_in_images: Option<bool>,
     pub capture_tool: Option<crate::capture_tools::CaptureTool>,
     /// An empty string goes back to the tool's own folder.
     pub capture_folder: Option<String>,
@@ -219,6 +233,9 @@ impl SettingsStore {
             }
             if let Some(value) = patch.capture_folder {
                 settings.capture_folder = Some(value).filter(|folder| !folder.trim().is_empty());
+            }
+            if let Some(value) = patch.search_text_in_images {
+                settings.search_text_in_images = value;
             }
             if let Some(value) = patch.delete_after_days.filter(|days| *days == 0 || crate::expiry::is_valid(*days)) {
                 settings.delete_after_days = value;

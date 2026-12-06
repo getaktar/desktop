@@ -27,6 +27,7 @@ mod hotkey;
 mod http;
 mod i18n;
 mod image_metadata;
+mod library;
 mod image_processing;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -43,6 +44,7 @@ mod remote_download;
 mod request_webhook;
 mod routing;
 mod s3_providers;
+mod upload_providers;
 mod settings;
 mod share_page;
 mod sharex;
@@ -50,6 +52,7 @@ mod shell;
 mod short_keys;
 mod short_links;
 mod storage;
+mod sync;
 mod system;
 mod thumbnails;
 mod transfer;
@@ -146,6 +149,11 @@ pub fn run() {
             commands::app_info,
             commands::list_destinations,
             commands::storage_presets,
+            commands::local_folder_problem,
+            commands::choose_local_folder,
+            commands::pcloud_configured,
+            commands::pcloud_sign_in,
+            commands::bucket_link,
             commands::read_private_key_file,
             commands::pick_watermark_logo,
             commands::watermark_logo,
@@ -217,6 +225,59 @@ pub fn run() {
             commands::cancel_job,
             commands::dismiss_job,
             commands::list_history,
+            sync::commands::sync_status,
+            sync::commands::sync_destinations,
+            sync::commands::sync_suggest_passphrase,
+            sync::commands::sync_passphrase_length,
+            sync::commands::sync_inspect,
+            sync::commands::sync_start,
+            sync::commands::sync_join,
+            sync::commands::sync_join_with_grant,
+            sync::commands::sync_enter_passphrase,
+            sync::commands::sync_now,
+            sync::commands::sync_change_passphrase,
+            sync::commands::sync_remove_device,
+            sync::commands::sync_turn_off,
+            sync::commands::sync_reset,
+            sync::commands::sync_devices,
+            sync::commands::sync_holds,
+            library::commands::library_overview,
+            library::commands::library_create_group,
+            library::commands::library_rename_group,
+            library::commands::library_set_tag_color,
+            library::commands::library_delete_group,
+            library::commands::library_add_members,
+            library::commands::library_add_tags,
+            library::commands::library_remove_members,
+            library::commands::library_set_starred,
+            library::commands::library_restore_stars,
+            library::commands::library_set_note,
+            library::commands::library_search,
+            library::commands::bulk_split,
+            library::commands::bulk_temporary_links,
+            library::commands::bulk_move,
+            library::commands::bulk_delete_after,
+            library::commands::bulk_delete,
+            library::commands::bulk_undo,
+            library::commands::bulk_cancel,
+            library::commands::bulk_zip,
+            library::commands::bulk_gallery_hosts,
+            library::commands::bulk_share_gallery,
+            library::commands::gallery_set_closed,
+            library::commands::gallery_delete,
+            library::commands::gallery_link,
+            library::commands::bucket_move_split,
+            library::commands::bucket_move_many,
+            library::commands::bucket_temporary_links,
+            library::commands::bucket_share_gallery,
+            library::commands::library_statistics,
+            library::commands::stats_count_bucket,
+            library::commands::stats_set_price,
+            library::commands::text_index_status,
+            library::commands::text_index_older_uploads,
+            library::commands::text_index_index_older,
+            library::commands::text_index_rebuild,
+            library::commands::text_index_clear,
             commands::bucket_thumbnail,
             commands::load_record_thumbnail,
             commands::thumbnail_usage,
@@ -357,6 +418,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     updater::schedule(&core);
     expiry::schedule_sweep(&core);
     trash::schedule(&core);
+    library::purge_at_launch(&core);
+    sync::schedule(&core);
+    library::text_index::start(&core);
     multipart::clean_up(&core);
     watched::start(&core);
     // Uploads whose link was copied before Aktar last quit go on, and

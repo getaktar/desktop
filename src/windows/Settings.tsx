@@ -39,6 +39,7 @@ import {
   CloudAddRegular,
   QrCodeRegular,
   ArrowImportRegular,
+  ArrowSyncRegular,
 } from "@fluentui/react-icons";
 import { message } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactElement } from "react";
@@ -54,15 +55,18 @@ import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
 import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings } from "../lib/api";
 import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
-import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useUpdateStatus } from "../lib/hooks";
+import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useTextIndexStatus, useUpdateStatus } from "../lib/hooks";
+import { libraryApi, type OlderUploads } from "../lib/library";
 import { useI18n, websiteURL } from "../lib/i18n";
 import { links } from "../lib/links";
 import { sharex, type PrefilledUploader, type ShareXStatus } from "../lib/sharex";
 import appIcon from "../../src-tauri/icons/128x128.png";
 import { WatchedFoldersSettings } from "./settings/WatchedFolders";
+import { SyncSettings } from "./settings/Sync";
+import { useSyncStatus } from "../lib/sync";
 import { isLinux } from "../lib/platform";
 
-type TabName = "general" | "destinations" | "watched" | "output" | "integrations" | "about";
+type TabName = "general" | "destinations" | "watched" | "sync" | "output" | "integrations" | "about";
 
 export default function SettingsWindow() {
   const { t, info } = useI18n();
@@ -98,6 +102,7 @@ export default function SettingsWindow() {
     { name: "general", title: t("General"), icon: <SettingsRegular /> },
     { name: "destinations", title: t("Destinations"), icon: <CloudRegular /> },
     { name: "watched", title: t("Watched Folders"), icon: <EyeRegular /> },
+    { name: "sync", title: t("Sync"), icon: <ArrowSyncRegular /> },
     { name: "output", title: t("Output"), icon: <DocumentCopyRegular /> },
     { name: "integrations", title: t("Integrations"), icon: <PuzzlePieceRegular /> },
     { name: "about", title: t("About"), icon: <InfoRegular /> },
@@ -134,6 +139,7 @@ export default function SettingsWindow() {
           />
         )}
         {tab === "watched" && <WatchedFoldersSettings pendingPath={watchPath} onPendingHandled={() => setWatchPath(null)} />}
+        {tab === "sync" && <SyncSettings />}
         {tab === "output" && <OutputSettings />}
         {tab === "integrations" && <IntegrationsSettings />}
         {tab === "about" && <AboutSettings />}
@@ -310,6 +316,7 @@ function GeneralSettings() {
           </CardRow>
         </Card>
       </SettingsSection>
+      <TextInImagesSection settings={settings} />
       <ThumbnailsSection />
     </SettingsPage>
   );
@@ -378,6 +385,82 @@ function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], ca
   ];
 }
 
+/** Search Text in Images (the Mac repo's docs/library.md, part 5): the
+ * setting, how many images are indexed, Index Older Uploads, Rebuild and
+ * Clear. */
+function TextInImagesSection({ settings }: { settings: Settings }) {
+  const { t, locale } = useI18n();
+  const [status] = useTextIndexStatus();
+  const [older, setOlder] = useState<OlderUploads | null>(null);
+  const [confirming, setConfirming] = useState<"rebuild" | "clear" | null>(null);
+  const enabled = settings.searchTextInImages ?? true;
+  return (
+    <SettingsSection title={t("Text in images")}>
+      <Card>
+        <ToggleRow
+          title={t("Search Text in Images")}
+          subtitle={t("Reads the text in images you upload, on this device, so search finds them. The text never leaves this device.")}
+          checked={enabled}
+          onChange={(value) => api.updateSettings({ searchTextInImages: value })}
+        />
+        <CardRow
+          title={status ? t("{0} images indexed", status.indexed.toLocaleString(locale)) : "\u00a0"}
+          subtitle={
+            status?.unavailable ??
+            (status && status.pending > 0
+              ? status.pausedForPower
+                ? t("{0} waiting, paused to save power", status.pending.toLocaleString(locale))
+                : enabled
+                  ? t("{0} waiting", status.pending.toLocaleString(locale))
+                  : t("{0} waiting, paused while the setting is off", status.pending.toLocaleString(locale))
+              : "\u00a0")
+          }
+        >
+          <span className="button-row">
+            <Button onClick={() => void libraryApi.olderUploads().then(setOlder)}>{t("Index Older Uploads…")}</Button>
+            <Button onClick={() => setConfirming("rebuild")}>{t("Rebuild Index")}</Button>
+            <Button disabled={!status || status.indexed + status.pending === 0} onClick={() => setConfirming("clear")}>
+              {t("Clear Index")}
+            </Button>
+          </span>
+        </CardRow>
+      </Card>
+      <ConfirmDialog
+        open={older !== null}
+        title={t("Index older uploads?")}
+        message={
+          older && older.count > 0
+            ? t("{0} images, about {1} to download. Each is read on this PC, then dropped.", older.count.toLocaleString(locale), formatBytes(older.bytes, locale))
+            : t("All your images are indexed or queued.")
+        }
+        confirmLabel={t("Index")}
+        onCancel={() => setOlder(null)}
+        onConfirm={() => {
+          setOlder(null);
+          void libraryApi.indexOlder();
+        }}
+      />
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming === "clear" ? t("Clear the index?") : t("Rebuild the index?")}
+        message={
+          confirming === "clear"
+            ? t("The text found in your images is deleted from this PC. Search won’t find it until the images are read again.")
+            : t("Every image upload that still exists is read again, downloading it from its destination.")
+        }
+        confirmLabel={confirming === "clear" ? t("Clear Index") : t("Rebuild Index")}
+        destructive={confirming === "clear"}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          const action = confirming;
+          setConfirming(null);
+          void (action === "clear" ? libraryApi.clearIndex() : libraryApi.rebuildIndex());
+        }}
+      />
+    </SettingsSection>
+  );
+}
+
 /** How much space thumbnails take on this PC, and Clear. */
 function ThumbnailsSection() {
   const { t, locale } = useI18n();
@@ -439,6 +522,7 @@ function DestinationsSettings({
   /** A new destination filled in from an uploader file. */
   const [prefilled, setPrefilled] = useState<PrefilledUploader | null>(null);
   const [removing, setRemoving] = useState<DestinationConfig | null>(null);
+  const [syncStatus] = useSyncStatus();
   const [sharing, setSharing] = useState<ShareRequest | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [cloudflareOpen, setCloudflareOpen] = useState(false);
@@ -509,10 +593,19 @@ function DestinationsSettings({
 
   // The keys come from Credential Manager; without them it fails like
   // Duplicate does.
-  const share = (destination: DestinationConfig) =>
+  const share = (destination: DestinationConfig, includeSync = false) =>
     api
-      .createTransfer(destination.id)
-      .then((transfer) => setSharing({ ...transfer, name: destination.name }))
+      .createTransfer(destination.id, includeSync)
+      .then((transfer) =>
+        setSharing({
+          ...transfer,
+          name: destination.name,
+          destinationId: destination.id,
+          // Include History Sync is offered for the sync destination only.
+          syncOffered: syncStatus.enabled && !syncStatus.pause && syncStatus.destinationId === destination.id,
+          includeSync,
+        }),
+      )
       .catch((error) => message(errorMessage(error), { kind: "error" }));
 
   return (
@@ -579,7 +672,14 @@ function DestinationsSettings({
                         >
                           {t("Duplicate")}
                         </MenuItem>
-                        <MenuItem onClick={() => share(destination)}>{t("Share to Another Device…")}</MenuItem>
+                        {destination.preset === "localFolder" ? (
+                          // Its folder means nothing on another device.
+                          <MenuItem disabled title={t("A folder destination stays on this computer.")}>
+                            {t("Share to Another Device…")}
+                          </MenuItem>
+                        ) : (
+                          <MenuItem onClick={() => share(destination)}>{t("Share to Another Device…")}</MenuItem>
+                        )}
                         <MenuDivider />
                         <MenuItem className="menu-destructive" onClick={() => setRemoving(destination)}>
                           {t("Remove")}
@@ -614,7 +714,14 @@ function DestinationsSettings({
         onCancel={() => setFormOpen(false)}
         onSaved={() => setFormOpen(false)}
       />
-      <ShareDestinationDialog share={sharing} onClose={() => setSharing(null)} />
+      <ShareDestinationDialog
+        share={sharing}
+        onClose={() => setSharing(null)}
+        onIncludeSync={(include) => {
+          const destination = destinations.find((candidate) => candidate.id === sharing?.destinationId);
+          if (destination) share(destination, include);
+        }}
+      />
       <ShareXImportDialog
         open={shareXImport !== null}
         source={shareXImport ?? "sharex"}
@@ -648,7 +755,11 @@ function DestinationsSettings({
       <ConfirmDialog
         open={removing !== null}
         title={t("Remove “{0}”?", removing?.name ?? "")}
-        message={t("Aktar forgets this destination and its keys. Files already in the bucket aren’t touched.")}
+        message={
+          removing && syncStatus.enabled && syncStatus.destinationId === removing.id
+            ? `${t("{0} holds History Sync. Deleting it turns sync off on this device.", removing.name)} ${t("Aktar forgets this destination and its keys. Files already in the bucket aren’t touched.")}`
+            : t("Aktar forgets this destination and its keys. Files already in the bucket aren’t touched.")
+        }
         confirmLabel={t("Remove")}
         destructive
         onCancel={() => setRemoving(null)}

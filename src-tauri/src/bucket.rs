@@ -21,6 +21,7 @@ pub fn normalized_folder(raw: &str) -> String {
 /// path separators and drives, wherever a key's name becomes a file), and no
 /// control characters. A trailing "/" (a folder) is fine.
 pub fn check_key(key: &str) -> Result<(), String> {
+    check_not_sync(key)?;
     let segments: Vec<&str> = key.split('/').collect();
     let last = segments.len() - 1;
     let valid = !key.starts_with('/')
@@ -33,6 +34,17 @@ pub fn check_key(key: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(t!("“{0}” can’t be used as a name in the bucket. Leave out a “/” at the start, “.” and “..” as folder names, empty folder names (“//”), “\\” and “:”, and control characters.", key))
+    }
+}
+
+/// History sync's folder (`.aktar/sync/`) is Aktar's own: nothing is
+/// uploaded, renamed, moved or deleted there by key (docs/history-sync.md,
+/// "Hiding and protecting .aktar/sync/").
+pub fn check_not_sync(key: &str) -> Result<(), String> {
+    if crate::sync::format::is_sync_key(key) {
+        Err(t!("That folder holds History Sync’s data. Pick another one."))
+    } else {
+        Ok(())
     }
 }
 
@@ -49,6 +61,7 @@ pub fn has_dot_segment(key: &str) -> bool {
 /// refused: "." and ".." segments, and control characters (in the Mac
 /// app's words).
 pub fn check_existing_key(key: &str) -> Result<(), String> {
+    check_not_sync(key)?;
     if key.chars().any(char::is_control) {
         Err(t!("A name or path can’t contain control characters."))
     } else if has_dot_segment(key) {
@@ -158,11 +171,13 @@ pub async fn move_object(storage: &Backend, from: &str, new_key: &str, prefixes:
     Ok(())
 }
 
-/// A whole move where the storage moves files by itself (SFTP's
-/// rename), without copying the bytes: the object renamed, its thumbnails
+/// A whole move where the storage moves files by itself (SFTP's rename,
+/// a commit on GitHub, pCloud's renamefile, a local rename), without
+/// copying the bytes: the object renamed, its thumbnails
 /// copied and deleted. False where it can't, and nothing was done.
 pub async fn rename_for_move(storage: &Backend, from: &str, new_key: &str, prefixes: &[String]) -> Result<bool, MoveError> {
-    if storage.config().kind() != crate::destinations::StorageKind::Sftp {
+    use crate::destinations::StorageKind;
+    if !matches!(storage.config().kind(), StorageKind::Sftp | StorageKind::Ftp | StorageKind::Github | StorageKind::Pcloud | StorageKind::Local) {
         return Ok(false);
     }
     if crate::thumbnails::is_thumbnail(new_key, prefixes) {
@@ -258,5 +273,14 @@ mod tests {
         assert_eq!(suffixed_key("", "a.tar.gz", "1a2b"), "a.tar 1a2b.gz");
         assert_eq!(split_key("a/b/c.png"), ("a/b/", "c.png"));
         assert_eq!(split_key("c.png"), ("", "c.png"));
+    }
+
+    #[test]
+    fn refuses_history_sync_keys() {
+        assert!(check_key(".aktar/sync/x.png").is_err());
+        assert!(check_key(".aktar/sync/").is_err());
+        assert!(checked_folder(".aktar/sync").is_err());
+        assert!(check_existing_key(".aktar/sync/sync.json").is_err());
+        assert!(check_key(".aktar/thumbnails/x.webp").is_ok());
     }
 }

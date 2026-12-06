@@ -17,6 +17,13 @@ import {
   VideoRegular,
   BoxRegular,
   WindowConsoleRegular,
+  ArrowSwapRegular,
+  BranchRegular,
+  CloudSyncRegular,
+  FolderRegular,
+  ImageMultipleRegular,
+  LockClosedRegular,
+  ServerMultipleRegular,
 } from "@fluentui/react-icons";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -69,6 +76,22 @@ export function ProviderIcon({ preset, size = 20 }: { preset: ProviderPreset; si
       return <WindowConsoleRegular style={style} />;
     case "customHTTP":
       return <CloudArrowUpRegular style={style} />;
+    case "ftp":
+      return <ArrowSwapRegular style={style} />;
+    case "ftps":
+      return <LockClosedRegular style={style} />;
+    case "scp":
+      return <WindowConsoleRegular style={style} />;
+    case "nextcloud":
+      return <CloudSyncRegular style={style} />;
+    case "github":
+      return <BranchRegular style={style} />;
+    case "immich":
+      return <ImageMultipleRegular style={style} />;
+    case "pcloud":
+      return <ServerMultipleRegular style={style} />;
+    case "localFolder":
+      return <FolderRegular style={style} />;
   }
 }
 
