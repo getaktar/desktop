@@ -125,6 +125,11 @@ jobs:
       - name: FTP core
         working-directory: crates/ftp-core
         run: |
+          # Ubuntu's rclone is too old for the live FTP server's flags; a
+          # pinned release, checked against its published SHA-256.
+          curl -fsSL -o rclone.deb https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-linux-amd64.deb
+          echo "9db7ee9b725bce7cdd195b9183449a4c6fb93cad3e6578e70b87c0bc7f6062e9  rclone.deb" | sha256sum -c -
+          sudo dpkg -i rclone.deb && rm rclone.deb
           cargo clippy --all-targets -- -D warnings
           cargo test
           cargo test -- --ignored ftp_
