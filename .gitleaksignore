@@ -9,3 +9,7 @@
 # key detection tests.
 8de18298532176215d5f7ebd7a82fc7ecd3ea65d:crates/sftp-core/src/tests.rs:private-key:109
 8de18298532176215d5f7ebd7a82fc7ecd3ea65d:crates/sftp-core/src/tests.rs:private-key:128
+# Not secrets: the History Sync test vectors (a copy of the Mac repo's docs/sync/vectors.json).
+48b1b5bea718df9e970e6f17815af5f1455b4908:docs/sync-vectors.json:generic-api-key:10
+48b1b5bea718df9e970e6f17815af5f1455b4908:docs/sync-vectors.json:generic-api-key:11
+48b1b5bea718df9e970e6f17815af5f1455b4908:docs/sync-vectors.json:generic-api-key:24
