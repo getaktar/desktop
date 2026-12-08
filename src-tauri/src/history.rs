@@ -815,6 +815,29 @@ impl History {
         }
     }
 
+    /// Edit Gallery...: files taken off a gallery made at upload lose its
+    /// page (the uploads stay).
+    pub fn clear_share_page(&self, ids: &[String]) {
+        let connection = self.connection.lock().unwrap();
+        for id in ids {
+            if let Err(error) = connection.execute("UPDATE uploads SET share_page_key = NULL, share_page_closed = NULL WHERE id = ?1", params![id]) {
+                log::error!("Could not update upload history: {error}");
+            }
+        }
+    }
+
+    /// The uploads of a gallery made at upload: every record (not in the
+    /// trash) whose page is `page_key`, oldest first.
+    pub fn with_page(&self, destination_id: &str, page_key: &str) -> Vec<UploadRecord> {
+        let mut records: Vec<UploadRecord> = self
+            .all()
+            .into_iter()
+            .filter(|record| record.destination_id == destination_id && record.share_page_key.as_deref() == Some(page_key) && record.trashed_at.is_none())
+            .collect();
+        records.sort_by_key(|record| record.created_at);
+        records
+    }
+
     fn ids_for(&self, key: &str, destination_id: &str) -> Vec<String> {
         let connection = self.connection.lock().unwrap();
         let Ok(mut statement) = connection.prepare("SELECT id FROM uploads WHERE object_key = ?1 AND destination_id = ?2 AND trashed_at IS NULL") else {
@@ -993,6 +1016,7 @@ mod tests {
             github_branch: None,
             immich_links: None,
             upload_provider: None,
+            page_theme: None,
         }
     }
 

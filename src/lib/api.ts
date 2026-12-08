@@ -24,6 +24,8 @@ export const events = {
   settingsRequest: "settings-request",
   /** Undo is offered for other uploads now, or no longer (`undoableUploads`). */
   undoChanged: "undo-changed",
+  /** The tray asked for Share Text Once (`takeShareOnceRequest`). */
+  shareOnceRequested: "share-once-requested",
   /** pCloud's sign-in came back (`PcloudSignIn`). */
   pcloudSignedIn: "pcloud-signed-in",
 } as const;
@@ -326,6 +328,25 @@ export interface DestinationConfig {
   immichLinks?: ImmichLinks | null;
   /** A custom uploader filled in from the upload provider list ("imgur"). */
   uploadProvider?: string | null;
+  /** The look of every page written for this destination; missing is the
+   * default look (docs/share-pages.md, "Page look per destination"). */
+  pageTheme?: PageTheme | null;
+}
+
+/** The presets a page look can start from; "" is the default. */
+export const pageThemePresets = ["light", "dark", "paper", "mono", "night", "ocean"] as const;
+export type PageThemePreset = (typeof pageThemePresets)[number];
+
+export interface PageTheme {
+  preset?: PageThemePreset | null;
+  /** `#rrggbb`. */
+  accent?: string | null;
+  name?: string | null;
+  logo?: string | null;
+  footer?: string | null;
+  favicon?: string | null;
+  /** Hide "Shared with Aktar". */
+  hideBrand?: boolean | null;
 }
 
 export type FtpsMode = "explicit" | "implicit";
@@ -881,6 +902,9 @@ export interface Settings {
   deleteAfterDays: number;
   /** Settings > General > Search Text in Images. */
   searchTextInImages?: boolean;
+  /** Settings > General > Requests: received files are looked up on
+   * VirusTotal (the API key is in the credential store). */
+  checkReceivedWithVirusTotal?: boolean;
   /** What Copy Text from Screen copies (the Mac repo's
    * docs/text-from-screen.md, "Formats"); missing is plain text. */
   textFormat?: TextFormat;
@@ -943,6 +967,7 @@ export type SettingsPatch = Partial<
     | "autoInstallUpdates"
     | "deleteAfterDays"
     | "searchTextInImages"
+    | "checkReceivedWithVirusTotal"
     | "textFormat"
     | "captureTool"
   >
@@ -1133,6 +1158,28 @@ export interface FileRequest {
   accept?: string[] | null;
   /** Where Aktar posts when files arrive; none for none. */
   webhook?: string | null;
+}
+
+/** Share Text Once's choices: 1 hour, 1 day, 7 days. */
+export const shareOnceDurations = [3600, 86_400, 604_800] as const;
+
+export interface NewShareOnce {
+  text: string;
+  seconds: number;
+  destinationId: string | null;
+}
+
+export interface ShareOnceMade {
+  /** The page's link with the key in its fragment; copied already. */
+  link: string;
+  /** ISO 8601 UTC. */
+  expiresAt: string;
+}
+
+/** Whether a destination can hold a Share Once message: S3 with pages. */
+export function canShareOnce(destination: Pick<DestinationConfig, "preset" | "capabilities">) {
+  const capabilities = destination.capabilities ?? presetCapabilities(destination.preset);
+  return kindOfPreset(destination.preset) === "s3" && capabilities.temporaryLinks && capabilities.sharePages;
 }
 
 export interface NewFileRequest {
@@ -1381,6 +1428,16 @@ export const api = {
   /** Rejects with a `RequestError`. */
   createRequest: (request: NewFileRequest) => invoke<FileRequest>("create_request", { request }),
   checkRequests: () => invoke<void>("check_requests"),
+  /** Share Text Once; rejects with a `RequestError` (a CORS rule to add). */
+  shareOnce: (request: NewShareOnce) => invoke<ShareOnceMade>("share_once", { request }),
+  /** Whether the tray asked for Share Text Once since the panel last looked. */
+  takeShareOnceRequest: () => invoke<boolean>("take_share_once_request"),
+  /** The clipboard's text, or null when it has none. */
+  clipboardText: () => invoke<string | null>("clipboard_text"),
+  /** Whether a VirusTotal API key is saved (the key never comes back). */
+  hasVirusTotalKey: () => invoke<boolean>("has_virus_total_key"),
+  /** Saves the VirusTotal API key; an empty one removes it. */
+  setVirusTotalKey: (key: string) => invoke<void>("set_virus_total_key", { key }),
   closeRequest: (id: string) => invoke<void>("close_request", { id }),
   /** "Extend": valid for `seconds` from now; the link changes on a
    * destination that signs its links. */

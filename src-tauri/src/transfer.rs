@@ -427,6 +427,8 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         github_branch: trimmed(object.get("githubBranch")),
         immich_links: known(object.get("immichLinks")),
         upload_provider: trimmed(object.get("uploadProvider")),
+        // Optional; an older app leaves it out (docs/share-pages.md, part 7).
+        page_theme: object.get("pageTheme").and_then(crate::share_page::theme::PageTheme::from_value),
     };
     // Values this app doesn't offer (a "Delete after" or link duration)
     // are dropped, the same as in destinations.json.
@@ -860,6 +862,32 @@ mod tests {
         newer["destination"]["sharePage"] = false.into();
         let decoded = decode_payload(&serde_json::to_vec(&newer).unwrap(), 1_000).unwrap().destination;
         assert_eq!((decoded.share_page, decoded.encryption), (None, None));
+    }
+
+    #[test]
+    fn the_page_look_travels() {
+        use crate::share_page::theme::PageTheme;
+        let mut destination = open(FULL, CODE).unwrap().destination;
+        assert_eq!(destination.page_theme, None);
+        destination.page_theme = Some(PageTheme { preset: Some("paper".into()), accent: Some("#b4532a".into()), hide_brand: Some(true), ..PageTheme::default() });
+        let payload = TransferPayload {
+            sync: None,
+            destination,
+            credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
+            custom_template: None,
+        };
+        let data = encode_payload(&payload, 1_000);
+        let json: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(json["destination"]["pageTheme"], serde_json::json!({ "preset": "paper", "accent": "#b4532a", "hideBrand": true }));
+        let decoded = decode_payload(&data, 1_000).unwrap().destination;
+        assert_eq!(decoded.page_theme, payload.destination.page_theme);
+        // From a newer app: what this one can't use is left out, the rest kept.
+        let mut newer = json.clone();
+        newer["destination"]["pageTheme"] = serde_json::json!({ "preset": "aurora", "accent": 7, "name": " Mivo ", "logo": "file:///x.png" });
+        let decoded = decode_payload(&serde_json::to_vec(&newer).unwrap(), 1_000).unwrap().destination;
+        assert_eq!(decoded.page_theme, Some(PageTheme { name: Some("Mivo".into()), ..PageTheme::default() }));
+        newer["destination"]["pageTheme"] = "dark".into();
+        assert_eq!(decode_payload(&serde_json::to_vec(&newer).unwrap(), 1_000).unwrap().destination.page_theme, None);
     }
 
     #[test]

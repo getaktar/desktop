@@ -503,6 +503,11 @@ pub struct DestinationConfig {
     /// (`upload_providers`, "imgur"); dropped by "Edit as Custom Uploader".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload_provider: Option<String>,
+    /// The look of every page written for this destination (share pages,
+    /// galleries, text, encrypted, request and closed pages); none is the
+    /// default look. A field this version can't read is left out.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub page_theme: Option<crate::share_page::theme::PageTheme>,
 }
 
 /// A destination as the windows get it: its settings, plus its kind and
@@ -867,6 +872,8 @@ impl DestinationConfig {
             self.share_page = None;
             self.encryption = None;
         }
+        // Only a kind that writes pages has a look for them.
+        self.page_theme = self.page_theme.take().filter(|_| self.capabilities().share_pages || self.capabilities().file_requests).and_then(crate::share_page::theme::PageTheme::sanitized);
         if self.kind() == StorageKind::Http {
             self.public_base_url.clear();
             self.endpoint = self.endpoint.trim().to_string();
@@ -1382,6 +1389,22 @@ mod tests {
         let mut unknown = unknown;
         unknown.sanitize();
         assert_eq!(unknown.share_page, None);
+    }
+
+    #[test]
+    fn reads_the_page_look_leniently() {
+        use crate::share_page::theme::PageTheme;
+        let s3 = destination("amazonS3", serde_json::json!({ "pageTheme": { "preset": "mono", "accent": "#ABCDEF", "logo": "nope", "hideBrand": true } }));
+        assert_eq!(s3.page_theme, Some(PageTheme { preset: Some("mono".into()), accent: Some("#abcdef".into()), hide_brand: Some(true), ..PageTheme::default() }));
+        assert!(serde_json::to_string(&s3).unwrap().contains(r##""pageTheme":{"preset":"mono","accent":"#abcdef","hideBrand":true}"##));
+        // Not an object: no look, and the destination still reads.
+        assert_eq!(destination("amazonS3", serde_json::json!({ "pageTheme": "dark" })).page_theme, None);
+        // Empty: none. A kind without pages: none.
+        assert_eq!(destination("amazonS3", serde_json::json!({ "pageTheme": { "name": "  " } })).page_theme, None);
+        assert_eq!(destination("customHTTP", serde_json::json!({ "pageTheme": { "preset": "dark" }, "httpUploader": { "method": "post" } })).page_theme, None);
+        // Absent is off, and isn't written.
+        let plain = destination("amazonS3", serde_json::json!({}));
+        assert!(!serde_json::to_string(&plain).unwrap().contains("pageTheme"));
     }
 
     const BASE: &str = r#""name":"N","preset":"minIO","endpoint":"e","region":"r","bucket":"b","publicBaseURL":"p","objectPathTemplate":"{uuid}.{ext}","forcePathStyle":true"#;

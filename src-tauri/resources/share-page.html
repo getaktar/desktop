@@ -13,6 +13,7 @@
 :root{--bg:#f6f7f9;--card:#fff;--text:#16181d;--muted:#5d6472;--line:#e3e6eb;--accent:#1f6feb;--accent-text:#fff;--ok:#1a7f37;--bad:#cf222e;--code:#f3f4f6;--k:#8250df;--s:#0a7a3b;--n:#b35900;--c:#6e7781}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--text:#e8eaee;--muted:#9aa3b2;--line:#2a2f38;--accent:#4c8dff;--accent-text:#fff;--ok:#3fb950;--bad:#f85149;--code:#11141a;--k:#c297ff;--s:#56d364;--n:#f0a35e;--c:#8b949e}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif}
 main{max-width:960px;margin:0 auto;padding:24px 16px 48px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;overflow:hidden}
@@ -54,6 +55,46 @@ form.pw{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 textarea.message{display:block;width:100%;box-sizing:border-box;margin-top:16px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font:inherit;resize:vertical}
 form.pw input{flex:1;min-width:180px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font:inherit}
 footer{margin-top:20px;text-align:center;font-size:12px}
+.brand{display:flex;align-items:center;gap:10px;margin:0 0 14px}
+.brand img{max-height:36px;max-width:200px}
+.brand span{color:var(--muted);font-size:13px}
+select.btn{padding:7px 10px}
+.chapters{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:2px}
+.chapters button{all:unset;cursor:pointer;display:flex;gap:10px;padding:6px 8px;border-radius:8px;font-size:14px;width:100%;box-sizing:border-box}
+.chapters button:hover,.chapters button.on{background:var(--code)}
+.chapters time{color:var(--muted);font-variant-numeric:tabular-nums;min-width:48px}
+canvas.wave{display:block;width:100%;height:96px;cursor:pointer;margin:12px 16px 0}
+.md{line-height:1.6;word-break:break-word}
+.md h1,.md h2,.md h3,.md h4{margin:1.2em 0 .4em;line-height:1.3}.md h1{font-size:24px}.md h2{font-size:20px}.md h3{font-size:17px}
+.md>:first-child{margin-top:0}
+.md pre{margin:12px 0}
+.md code{background:var(--code);padding:1px 5px;border-radius:5px;font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:12px 0;padding:0 14px;border-left:3px solid var(--line);color:var(--muted)}
+.md img{max-width:100%}
+.md a,.md a:visited{color:var(--accent)}
+.md hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+.tablewrap{overflow:auto;max-height:75vh;border:1px solid var(--line);border-radius:10px}
+table.data{border-collapse:collapse;font-size:13px;min-width:100%}
+table.data th,table.data td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top;white-space:pre-wrap}
+table.data th{position:sticky;top:0;background:var(--card);font-weight:600}
+.md table.data{margin:12px 0}
+.lb{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center}
+.lb img,.lb video{max-width:92vw;max-height:86vh;display:block}
+.lb .lbbar{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:10px 14px;color:#fff;font-size:14px}
+.lb .lbbar span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb button{background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:9px;padding:8px 12px;font:inherit;cursor:pointer}
+.lb .prev,.lb .next{position:fixed;top:50%;transform:translateY(-50%);font-size:22px;padding:10px 14px}
+.lb .prev{left:10px}.lb .next{right:10px}
+html.embed,html.embed body{background:transparent}
+.embed main{max-width:none;padding:0}
+.embed .card{border:0;border-radius:0;padding:0;background:transparent}
+.embed h1,.embed .meta,.embed .row,.embed .brand,.embed .hint{display:none}
+.embed .preview{margin:0;border-radius:0}
+.embed .preview img,.embed .preview video{max-height:100vh}
+.embed pre{max-height:none}
+.embed footer{position:fixed;right:8px;bottom:6px;margin:0}
+.embed footer a{background:rgba(0,0,0,.55);color:#fff;padding:3px 8px;border-radius:6px}
 footer a{color:var(--muted);text-decoration:none}
 footer a:hover{text-decoration:underline}
 </style>
@@ -215,25 +256,25 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
   'use strict';
 
   var STRINGS = {
-    'en': ['Download', 'Download all', 'Preparing ZIP…', 'Copy link', 'Copy text', 'Copied', 'Wrap lines', '{n} files', 'Available until {date}', 'This link has expired.', 'This file is no longer available.', 'Encrypted file', 'Decrypted in your browser. The storage provider can’t read it.', 'Decrypting…', 'Password', 'Unlock', 'Wrong password, or the file is damaged.', 'This link is missing its key. Ask the sender for the full link.', 'This file couldn’t be decrypted. It may be damaged.', 'Send files', 'Files go straight to the requester’s own storage.', 'Choose files', 'or drop them here', 'Sending…', 'Sent', 'Failed', 'Too large. The limit is {size}.', 'No more files can be sent with this link.', 'Retry', 'Shared with Aktar', 'No preview for this file type.', 'Large file: it’s decrypted straight into the file you save.', 'Saved.', 'Message for the requester (optional)', 'This file type isn’t accepted here.'],
-    'tr': ['İndir', 'Tümünü indir', 'ZIP hazırlanıyor…', 'Linki kopyala', 'Metni kopyala', 'Kopyalandı', 'Satırları kaydır', '{n} dosya', '{date} tarihine kadar erişilebilir', 'Bu linkin süresi doldu.', 'Bu dosya artık mevcut değil.', 'Şifreli dosya', 'Tarayıcında çözüldü. Depolama sağlayıcısı içeriği okuyamaz.', 'Şifre çözülüyor…', 'Parola', 'Aç', 'Parola yanlış ya da dosya bozuk.', 'Bu linkte anahtar eksik. Gönderenden linkin tamamını iste.', 'Bu dosyanın şifresi çözülemedi. Dosya bozuk olabilir.', 'Dosya gönder', 'Dosyalar doğrudan isteyenin kendi depolama alanına gider.', 'Dosya seç', 'ya da buraya bırak', 'Gönderiliyor…', 'Gönderildi', 'Başarısız', 'Çok büyük. Sınır {size}.', 'Bu linkle daha fazla dosya gönderilemez.', 'Tekrar dene', 'Aktar ile paylaşıldı', 'Bu dosya türü için önizleme yok.', 'Büyük dosya: şifresi doğrudan kaydettiğin dosyaya çözülür.', 'Kaydedildi.', 'İsteyene mesaj (isteğe bağlı)', 'Bu dosya türü burada kabul edilmiyor.'],
-    'de': ['Herunterladen', 'Alle herunterladen', 'ZIP wird erstellt…', 'Link kopieren', 'Text kopieren', 'Kopiert', 'Zeilen umbrechen', '{n} Dateien', 'Verfügbar bis {date}', 'Dieser Link ist abgelaufen.', 'Diese Datei ist nicht mehr verfügbar.', 'Verschlüsselte Datei', 'In deinem Browser entschlüsselt. Der Speicheranbieter kann sie nicht lesen.', 'Wird entschlüsselt…', 'Passwort', 'Entsperren', 'Falsches Passwort oder beschädigte Datei.', 'Diesem Link fehlt der Schlüssel. Bitte den Absender um den vollständigen Link.', 'Diese Datei konnte nicht entschlüsselt werden. Sie ist möglicherweise beschädigt.', 'Dateien senden', 'Dateien landen direkt im eigenen Speicher der anfragenden Person.', 'Dateien auswählen', 'oder hierher ziehen', 'Wird gesendet…', 'Gesendet', 'Fehlgeschlagen', 'Zu groß. Das Limit ist {size}.', 'Über diesen Link können keine weiteren Dateien gesendet werden.', 'Erneut versuchen', 'Geteilt mit Aktar', 'Keine Vorschau für diesen Dateityp.', 'Große Datei: Sie wird direkt in die Datei entschlüsselt, die du speicherst.', 'Gespeichert.', 'Nachricht an den Empfänger (optional)', 'Dieser Dateityp wird hier nicht angenommen.'],
-    'es': ['Descargar', 'Descargar todo', 'Preparando ZIP…', 'Copiar enlace', 'Copiar texto', 'Copiado', 'Ajustar líneas', '{n} archivos', 'Disponible hasta el {date}', 'Este enlace ha caducado.', 'Este archivo ya no está disponible.', 'Archivo cifrado', 'Descifrado en tu navegador. El proveedor de almacenamiento no puede leerlo.', 'Descifrando…', 'Contraseña', 'Desbloquear', 'Contraseña incorrecta o archivo dañado.', 'A este enlace le falta la clave. Pide al remitente el enlace completo.', 'No se pudo descifrar este archivo. Puede estar dañado.', 'Enviar archivos', 'Los archivos van directamente al almacenamiento propio de quien los solicita.', 'Elegir archivos', 'o suéltalos aquí', 'Enviando…', 'Enviado', 'Error', 'Demasiado grande. El límite es {size}.', 'No se pueden enviar más archivos con este enlace.', 'Reintentar', 'Compartido con Aktar', 'No hay vista previa para este tipo de archivo.', 'Archivo grande: se descifra directamente en el archivo que guardes.', 'Guardado.', 'Mensaje para quien lo pide (opcional)', 'Aquí no se acepta este tipo de archivo.'],
-    'fr': ['Télécharger', 'Tout télécharger', 'Préparation du ZIP…', 'Copier le lien', 'Copier le texte', 'Copié', 'Retour à la ligne', '{n} fichiers', 'Disponible jusqu’au {date}', 'Ce lien a expiré.', 'Ce fichier n’est plus disponible.', 'Fichier chiffré', 'Déchiffré dans votre navigateur. Le fournisseur de stockage ne peut pas le lire.', 'Déchiffrement…', 'Mot de passe', 'Déverrouiller', 'Mot de passe incorrect ou fichier endommagé.', 'Il manque la clé à ce lien. Demandez le lien complet à l’expéditeur.', 'Impossible de déchiffrer ce fichier. Il est peut-être endommagé.', 'Envoyer des fichiers', 'Les fichiers vont directement dans le stockage de la personne qui les demande.', 'Choisir des fichiers', 'ou déposez-les ici', 'Envoi…', 'Envoyé', 'Échec', 'Trop volumineux. La limite est de {size}.', 'Plus aucun fichier ne peut être envoyé avec ce lien.', 'Réessayer', 'Partagé avec Aktar', 'Pas d’aperçu pour ce type de fichier.', 'Fichier volumineux : il est déchiffré directement dans le fichier que vous enregistrez.', 'Enregistré.', 'Message pour le destinataire (facultatif)', 'Ce type de fichier n’est pas accepté ici.'],
-    'id': ['Unduh', 'Unduh semua', 'Menyiapkan ZIP…', 'Salin tautan', 'Salin teks', 'Disalin', 'Bungkus baris', '{n} file', 'Tersedia hingga {date}', 'Tautan ini sudah kedaluwarsa.', 'File ini sudah tidak tersedia.', 'File terenkripsi', 'Didekripsi di browser Anda. Penyedia penyimpanan tidak dapat membacanya.', 'Mendekripsi…', 'Kata sandi', 'Buka', 'Kata sandi salah, atau file rusak.', 'Tautan ini tidak memiliki kuncinya. Minta tautan lengkap kepada pengirim.', 'File ini tidak dapat didekripsi. Mungkin file rusak.', 'Kirim file', 'File langsung masuk ke penyimpanan milik peminta.', 'Pilih file', 'atau letakkan di sini', 'Mengirim…', 'Terkirim', 'Gagal', 'Terlalu besar. Batasnya {size}.', 'Tidak ada lagi file yang dapat dikirim dengan tautan ini.', 'Coba lagi', 'Dibagikan dengan Aktar', 'Tidak ada pratinjau untuk jenis file ini.', 'File besar: didekripsi langsung ke file yang kamu simpan.', 'Tersimpan.', 'Pesan untuk peminta (opsional)', 'Jenis file ini tidak diterima di sini.'],
-    'it': ['Scarica', 'Scarica tutto', 'Preparazione dello ZIP…', 'Copia link', 'Copia testo', 'Copiato', 'A capo automatico', '{n} file', 'Disponibile fino al {date}', 'Questo link è scaduto.', 'Questo file non è più disponibile.', 'File crittografato', 'Decrittografato nel tuo browser. Il provider di archiviazione non può leggerlo.', 'Decrittografia…', 'Password', 'Sblocca', 'Password errata o file danneggiato.', 'A questo link manca la chiave. Chiedi il link completo al mittente.', 'Impossibile decrittografare questo file. Potrebbe essere danneggiato.', 'Invia file', 'I file arrivano direttamente nello spazio di archiviazione di chi li richiede.', 'Scegli file', 'o trascinali qui', 'Invio…', 'Inviato', 'Non riuscito', 'Troppo grande. Il limite è {size}.', 'Non è possibile inviare altri file con questo link.', 'Riprova', 'Condiviso con Aktar', 'Nessuna anteprima per questo tipo di file.', 'File grande: viene decifrato direttamente nel file che salvi.', 'Salvato.', 'Messaggio per chi ha chiesto i file (facoltativo)', 'Questo tipo di file non è accettato qui.'],
-    'ja': ['ダウンロード', 'すべてダウンロード', 'ZIPを準備中…', 'リンクをコピー', 'テキストをコピー', 'コピーしました', '行を折り返す', '{n} 個のファイル', '{date} まで利用可能', 'このリンクは期限切れです。', 'このファイルは利用できなくなりました。', '暗号化されたファイル', 'ブラウザ内で復号されました。ストレージプロバイダは内容を読めません。', '復号中…', 'パスワード', '開く', 'パスワードが違うか、ファイルが破損しています。', 'このリンクには鍵がありません。送信者に完全なリンクを依頼してください。', 'このファイルを復号できませんでした。破損している可能性があります。', 'ファイルを送信', 'ファイルはリクエストした人のストレージに直接届きます。', 'ファイルを選択', 'またはここにドロップ', '送信中…', '送信済み', '失敗', '大きすぎます。上限は {size} です。', 'このリンクではこれ以上ファイルを送信できません。', '再試行', 'Aktar で共有', 'このファイル形式はプレビューできません。', '大きなファイルです。保存先のファイルに直接復号されます。', '保存しました。', '依頼者へのメッセージ（任意）', 'この種類のファイルは受け付けていません。'],
-    'ko': ['다운로드', '모두 다운로드', 'ZIP 준비 중…', '링크 복사', '텍스트 복사', '복사됨', '줄 바꿈', '파일 {n}개', '{date}까지 이용 가능', '이 링크는 만료되었습니다.', '이 파일은 더 이상 사용할 수 없습니다.', '암호화된 파일', '브라우저에서 복호화되었습니다. 스토리지 제공업체는 내용을 읽을 수 없습니다.', '복호화 중…', '비밀번호', '열기', '비밀번호가 틀렸거나 파일이 손상되었습니다.', '이 링크에 키가 없습니다. 보낸 사람에게 전체 링크를 요청하세요.', '이 파일을 복호화할 수 없습니다. 손상되었을 수 있습니다.', '파일 보내기', '파일은 요청한 사람의 스토리지로 바로 전송됩니다.', '파일 선택', '또는 여기에 놓기', '보내는 중…', '보냄', '실패', '너무 큽니다. 한도는 {size}입니다.', '이 링크로는 더 이상 파일을 보낼 수 없습니다.', '다시 시도', 'Aktar로 공유됨', '이 파일 형식은 미리 볼 수 없습니다.', '큰 파일입니다. 저장하는 파일에 바로 복호화됩니다.', '저장했습니다.', '요청자에게 보낼 메시지(선택)', '이 파일 형식은 받을 수 없습니다.'],
-    'nl': ['Downloaden', 'Alles downloaden', 'ZIP voorbereiden…', 'Link kopiëren', 'Tekst kopiëren', 'Gekopieerd', 'Regels omlopen', '{n} bestanden', 'Beschikbaar tot {date}', 'Deze link is verlopen.', 'Dit bestand is niet meer beschikbaar.', 'Versleuteld bestand', 'Ontsleuteld in je browser. De opslagprovider kan het niet lezen.', 'Ontsleutelen…', 'Wachtwoord', 'Ontgrendelen', 'Verkeerd wachtwoord, of het bestand is beschadigd.', 'Deze link mist de sleutel. Vraag de afzender om de volledige link.', 'Dit bestand kon niet worden ontsleuteld. Het is mogelijk beschadigd.', 'Bestanden versturen', 'Bestanden gaan rechtstreeks naar de eigen opslag van degene die erom vraagt.', 'Bestanden kiezen', 'of sleep ze hierheen', 'Versturen…', 'Verstuurd', 'Mislukt', 'Te groot. De limiet is {size}.', 'Met deze link kunnen geen bestanden meer worden verstuurd.', 'Opnieuw', 'Gedeeld met Aktar', 'Geen voorbeeld voor dit bestandstype.', 'Groot bestand: het wordt direct ontsleuteld in het bestand dat je opslaat.', 'Opgeslagen.', 'Bericht voor de aanvrager (optioneel)', 'Dit bestandstype wordt hier niet geaccepteerd.'],
-    'pl': ['Pobierz', 'Pobierz wszystko', 'Przygotowywanie ZIP…', 'Kopiuj link', 'Kopiuj tekst', 'Skopiowano', 'Zawijaj wiersze', 'Pliki: {n}', 'Dostępne do {date}', 'Ten link wygasł.', 'Ten plik nie jest już dostępny.', 'Zaszyfrowany plik', 'Odszyfrowano w przeglądarce. Dostawca magazynu nie może go odczytać.', 'Odszyfrowywanie…', 'Hasło', 'Odblokuj', 'Nieprawidłowe hasło lub uszkodzony plik.', 'W tym linku brakuje klucza. Poproś nadawcę o pełny link.', 'Nie udało się odszyfrować pliku. Może być uszkodzony.', 'Wyślij pliki', 'Pliki trafiają bezpośrednio do magazynu osoby, która o nie prosi.', 'Wybierz pliki', 'lub upuść je tutaj', 'Wysyłanie…', 'Wysłano', 'Niepowodzenie', 'Za duży. Limit to {size}.', 'Tym linkiem nie można wysłać więcej plików.', 'Spróbuj ponownie', 'Udostępniono przez Aktar', 'Brak podglądu dla tego typu pliku.', 'Duży plik: jest odszyfrowywany od razu do zapisywanego pliku.', 'Zapisano.', 'Wiadomość dla proszącego (opcjonalnie)', 'Ten typ pliku nie jest tu akceptowany.'],
-    'pt-BR': ['Baixar', 'Baixar tudo', 'Preparando ZIP…', 'Copiar link', 'Copiar texto', 'Copiado', 'Quebrar linhas', '{n} arquivos', 'Disponível até {date}', 'Este link expirou.', 'Este arquivo não está mais disponível.', 'Arquivo criptografado', 'Descriptografado no seu navegador. O provedor de armazenamento não consegue lê-lo.', 'Descriptografando…', 'Senha', 'Desbloquear', 'Senha incorreta ou arquivo danificado.', 'Falta a chave neste link. Peça o link completo a quem enviou.', 'Não foi possível descriptografar este arquivo. Ele pode estar danificado.', 'Enviar arquivos', 'Os arquivos vão direto para o armazenamento próprio de quem os pediu.', 'Escolher arquivos', 'ou solte-os aqui', 'Enviando…', 'Enviado', 'Falhou', 'Grande demais. O limite é {size}.', 'Não é possível enviar mais arquivos com este link.', 'Tentar novamente', 'Compartilhado com o Aktar', 'Sem pré-visualização para este tipo de arquivo.', 'Arquivo grande: ele é descriptografado direto no arquivo que você salvar.', 'Salvo.', 'Mensagem para quem pediu (opcional)', 'Este tipo de arquivo não é aceito aqui.'],
-    'ru': ['Скачать', 'Скачать все', 'Подготовка ZIP…', 'Копировать ссылку', 'Копировать текст', 'Скопировано', 'Переносить строки', 'Файлов: {n}', 'Доступно до {date}', 'Срок действия ссылки истёк.', 'Этот файл больше недоступен.', 'Зашифрованный файл', 'Расшифровано в вашем браузере. Хранилище не может его прочитать.', 'Расшифровка…', 'Пароль', 'Открыть', 'Неверный пароль или файл повреждён.', 'В ссылке нет ключа. Попросите отправителя прислать полную ссылку.', 'Не удалось расшифровать файл. Возможно, он повреждён.', 'Отправить файлы', 'Файлы попадают прямо в хранилище того, кто их запросил.', 'Выбрать файлы', 'или перетащите их сюда', 'Отправка…', 'Отправлено', 'Ошибка', 'Слишком большой. Лимит {size}.', 'По этой ссылке больше нельзя отправить файлы.', 'Повторить', 'Отправлено через Aktar', 'Предпросмотр для этого типа файлов недоступен.', 'Большой файл: он расшифровывается сразу в сохраняемый файл.', 'Сохранено.', 'Сообщение для получателя (необязательно)', 'Этот тип файлов здесь не принимается.'],
-    'uk': ['Завантажити', 'Завантажити все', 'Підготовка ZIP…', 'Копіювати посилання', 'Копіювати текст', 'Скопійовано', 'Переносити рядки', 'Файлів: {n}', 'Доступно до {date}', 'Термін дії посилання минув.', 'Цей файл більше недоступний.', 'Зашифрований файл', 'Розшифровано у вашому браузері. Сховище не може його прочитати.', 'Розшифрування…', 'Пароль', 'Відкрити', 'Неправильний пароль або файл пошкоджено.', 'У посиланні немає ключа. Попросіть відправника надіслати повне посилання.', 'Не вдалося розшифрувати файл. Можливо, його пошкоджено.', 'Надіслати файли', 'Файли потрапляють прямо до сховища того, хто їх запросив.', 'Вибрати файли', 'або перетягніть їх сюди', 'Надсилання…', 'Надіслано', 'Помилка', 'Завеликий. Ліміт {size}.', 'Цим посиланням більше не можна надіслати файли.', 'Повторити', 'Надіслано через Aktar', 'Попередній перегляд для цього типу файлів недоступний.', 'Великий файл: його розшифровано одразу у файл, який ви зберігаєте.', 'Збережено.', 'Повідомлення для отримувача (необов’язково)', 'Цей тип файлів тут не приймається.'],
-    'vi': ['Tải xuống', 'Tải xuống tất cả', 'Đang chuẩn bị ZIP…', 'Sao chép liên kết', 'Sao chép văn bản', 'Đã sao chép', 'Ngắt dòng', '{n} tệp', 'Có sẵn đến {date}', 'Liên kết này đã hết hạn.', 'Tệp này không còn nữa.', 'Tệp đã mã hóa', 'Được giải mã trong trình duyệt của bạn. Nhà cung cấp lưu trữ không thể đọc được.', 'Đang giải mã…', 'Mật khẩu', 'Mở khóa', 'Sai mật khẩu hoặc tệp bị hỏng.', 'Liên kết này thiếu khóa. Hãy xin người gửi liên kết đầy đủ.', 'Không thể giải mã tệp này. Tệp có thể bị hỏng.', 'Gửi tệp', 'Tệp được chuyển thẳng vào kho lưu trữ của người yêu cầu.', 'Chọn tệp', 'hoặc thả vào đây', 'Đang gửi…', 'Đã gửi', 'Thất bại', 'Quá lớn. Giới hạn là {size}.', 'Không thể gửi thêm tệp bằng liên kết này.', 'Thử lại', 'Được chia sẻ bằng Aktar', 'Không có bản xem trước cho loại tệp này.', 'Tệp lớn: tệp được giải mã thẳng vào tệp bạn lưu.', 'Đã lưu.', 'Lời nhắn cho người yêu cầu (không bắt buộc)', 'Loại tệp này không được chấp nhận ở đây.'],
-    'zh-Hans': ['下载', '全部下载', '正在准备 ZIP…', '复制链接', '复制文本', '已复制', '自动换行', '{n} 个文件', '可用至 {date}', '此链接已过期。', '此文件已不可用。', '加密文件', '已在你的浏览器中解密。存储服务商无法读取其内容。', '正在解密…', '密码', '解锁', '密码错误，或文件已损坏。', '此链接缺少密钥。请向发送者索取完整链接。', '无法解密此文件，文件可能已损坏。', '发送文件', '文件会直接存入请求者自己的存储空间。', '选择文件', '或拖放到这里', '正在发送…', '已发送', '失败', '文件过大，上限为 {size}。', '此链接无法再发送更多文件。', '重试', '通过 Aktar 分享', '此文件类型无法预览。', '大文件：会直接解密到你保存的文件中。', '已保存。', '给请求者的留言（可选）', '此处不接受这种文件类型。'],
-    'zh-Hant': ['下載', '全部下載', '正在準備 ZIP…', '拷貝連結', '拷貝文字', '已拷貝', '自動換行', '{n} 個檔案', '可用至 {date}', '此連結已過期。', '此檔案已無法使用。', '加密檔案', '已在你的瀏覽器中解密。儲存服務供應商無法讀取其內容。', '正在解密…', '密碼', '解鎖', '密碼錯誤，或檔案已損毀。', '此連結缺少金鑰。請向傳送者索取完整連結。', '無法解密此檔案，檔案可能已損毀。', '傳送檔案', '檔案會直接存入請求者自己的儲存空間。', '選擇檔案', '或拖放到這裡', '正在傳送…', '已傳送', '失敗', '檔案過大，上限為 {size}。', '此連結無法再傳送更多檔案。', '重試', '透過 Aktar 分享', '此檔案類型無法預覽。', '大型檔案：會直接解密到你儲存的檔案中。', '已儲存。', '給請求者的留言（選填）', '此處不接受這種檔案類型。']
+    'en': ['Download', 'Download all', 'Preparing ZIP…', 'Copy link', 'Copy text', 'Copied', 'Wrap lines', '{n} files', 'Available until {date}', 'This link has expired.', 'This file is no longer available.', 'Encrypted file', 'Decrypted in your browser. The storage provider can’t read it.', 'Decrypting…', 'Password', 'Unlock', 'Wrong password, or the file is damaged.', 'This link is missing its key. Ask the sender for the full link.', 'This file couldn’t be decrypted. It may be damaged.', 'Send files', 'Files go straight to the requester’s own storage.', 'Choose files', 'or drop them here', 'Sending…', 'Sent', 'Failed', 'Too large. The limit is {size}.', 'No more files can be sent with this link.', 'Retry', 'Shared with Aktar', 'No preview for this file type.', 'Large file: it’s decrypted straight into the file you save.', 'Saved.', 'Message for the requester (optional)', 'This file type isn’t accepted here.', 'Copy embed code', 'Open', 'Speed', 'Chapters', 'Source', 'Formatted', 'Previous', 'Next', 'Close', 'This message can be read once. It’s deleted as soon as you open it.', 'Read the message', 'This message has been read and deleted.', 'Read, but it couldn’t be deleted from the storage.', 'Showing the first {n} rows.'],
+    'tr': ['İndir', 'Tümünü indir', 'ZIP hazırlanıyor…', 'Linki kopyala', 'Metni kopyala', 'Kopyalandı', 'Satırları kaydır', '{n} dosya', '{date} tarihine kadar erişilebilir', 'Bu linkin süresi doldu.', 'Bu dosya artık mevcut değil.', 'Şifreli dosya', 'Tarayıcında çözüldü. Depolama sağlayıcısı içeriği okuyamaz.', 'Şifre çözülüyor…', 'Parola', 'Aç', 'Parola yanlış ya da dosya bozuk.', 'Bu linkte anahtar eksik. Gönderenden linkin tamamını iste.', 'Bu dosyanın şifresi çözülemedi. Dosya bozuk olabilir.', 'Dosya gönder', 'Dosyalar doğrudan isteyenin kendi depolama alanına gider.', 'Dosya seç', 'ya da buraya bırak', 'Gönderiliyor…', 'Gönderildi', 'Başarısız', 'Çok büyük. Sınır {size}.', 'Bu linkle daha fazla dosya gönderilemez.', 'Tekrar dene', 'Aktar ile paylaşıldı', 'Bu dosya türü için önizleme yok.', 'Büyük dosya: şifresi doğrudan kaydettiğin dosyaya çözülür.', 'Kaydedildi.', 'İsteyene mesaj (isteğe bağlı)', 'Bu dosya türü burada kabul edilmiyor.', 'Gömme kodunu kopyala', 'Aç', 'Hız', 'Bölümler', 'Kaynak', 'Biçimli', 'Önceki', 'Sonraki', 'Kapat', 'Bu mesaj bir kez okunabilir. Açtığın anda silinir.', 'Mesajı oku', 'Bu mesaj okundu ve silindi.', 'Okundu ama depolamadan silinemedi.', 'İlk {n} satır gösteriliyor.'],
+    'de': ['Herunterladen', 'Alle herunterladen', 'ZIP wird erstellt…', 'Link kopieren', 'Text kopieren', 'Kopiert', 'Zeilen umbrechen', '{n} Dateien', 'Verfügbar bis {date}', 'Dieser Link ist abgelaufen.', 'Diese Datei ist nicht mehr verfügbar.', 'Verschlüsselte Datei', 'In deinem Browser entschlüsselt. Der Speicheranbieter kann sie nicht lesen.', 'Wird entschlüsselt…', 'Passwort', 'Entsperren', 'Falsches Passwort oder beschädigte Datei.', 'Diesem Link fehlt der Schlüssel. Bitte den Absender um den vollständigen Link.', 'Diese Datei konnte nicht entschlüsselt werden. Sie ist möglicherweise beschädigt.', 'Dateien senden', 'Dateien landen direkt im eigenen Speicher der anfragenden Person.', 'Dateien auswählen', 'oder hierher ziehen', 'Wird gesendet…', 'Gesendet', 'Fehlgeschlagen', 'Zu groß. Das Limit ist {size}.', 'Über diesen Link können keine weiteren Dateien gesendet werden.', 'Erneut versuchen', 'Geteilt mit Aktar', 'Keine Vorschau für diesen Dateityp.', 'Große Datei: Sie wird direkt in die Datei entschlüsselt, die du speicherst.', 'Gespeichert.', 'Nachricht an den Empfänger (optional)', 'Dieser Dateityp wird hier nicht angenommen.', 'Einbettungscode kopieren', 'Öffnen', 'Geschwindigkeit', 'Kapitel', 'Quelltext', 'Formatiert', 'Zurück', 'Weiter', 'Schließen', 'Diese Nachricht kann einmal gelesen werden. Sie wird gelöscht, sobald du sie öffnest.', 'Nachricht lesen', 'Diese Nachricht wurde gelesen und gelöscht.', 'Gelesen, aber sie konnte nicht aus dem Speicher gelöscht werden.', 'Die ersten {n} Zeilen werden angezeigt.'],
+    'es': ['Descargar', 'Descargar todo', 'Preparando ZIP…', 'Copiar enlace', 'Copiar texto', 'Copiado', 'Ajustar líneas', '{n} archivos', 'Disponible hasta el {date}', 'Este enlace ha caducado.', 'Este archivo ya no está disponible.', 'Archivo cifrado', 'Descifrado en tu navegador. El proveedor de almacenamiento no puede leerlo.', 'Descifrando…', 'Contraseña', 'Desbloquear', 'Contraseña incorrecta o archivo dañado.', 'A este enlace le falta la clave. Pide al remitente el enlace completo.', 'No se pudo descifrar este archivo. Puede estar dañado.', 'Enviar archivos', 'Los archivos van directamente al almacenamiento propio de quien los solicita.', 'Elegir archivos', 'o suéltalos aquí', 'Enviando…', 'Enviado', 'Error', 'Demasiado grande. El límite es {size}.', 'No se pueden enviar más archivos con este enlace.', 'Reintentar', 'Compartido con Aktar', 'No hay vista previa para este tipo de archivo.', 'Archivo grande: se descifra directamente en el archivo que guardes.', 'Guardado.', 'Mensaje para quien lo pide (opcional)', 'Aquí no se acepta este tipo de archivo.', 'Copiar código para insertar', 'Abrir', 'Velocidad', 'Capítulos', 'Código', 'Con formato', 'Anterior', 'Siguiente', 'Cerrar', 'Este mensaje se puede leer una vez. Se elimina en cuanto lo abres.', 'Leer el mensaje', 'Este mensaje se leyó y se eliminó.', 'Se leyó, pero no se pudo eliminar del almacenamiento.', 'Se muestran las primeras {n} filas.'],
+    'fr': ['Télécharger', 'Tout télécharger', 'Préparation du ZIP…', 'Copier le lien', 'Copier le texte', 'Copié', 'Retour à la ligne', '{n} fichiers', 'Disponible jusqu’au {date}', 'Ce lien a expiré.', 'Ce fichier n’est plus disponible.', 'Fichier chiffré', 'Déchiffré dans votre navigateur. Le fournisseur de stockage ne peut pas le lire.', 'Déchiffrement…', 'Mot de passe', 'Déverrouiller', 'Mot de passe incorrect ou fichier endommagé.', 'Il manque la clé à ce lien. Demandez le lien complet à l’expéditeur.', 'Impossible de déchiffrer ce fichier. Il est peut-être endommagé.', 'Envoyer des fichiers', 'Les fichiers vont directement dans le stockage de la personne qui les demande.', 'Choisir des fichiers', 'ou déposez-les ici', 'Envoi…', 'Envoyé', 'Échec', 'Trop volumineux. La limite est de {size}.', 'Plus aucun fichier ne peut être envoyé avec ce lien.', 'Réessayer', 'Partagé avec Aktar', 'Pas d’aperçu pour ce type de fichier.', 'Fichier volumineux : il est déchiffré directement dans le fichier que vous enregistrez.', 'Enregistré.', 'Message pour le destinataire (facultatif)', 'Ce type de fichier n’est pas accepté ici.', 'Copier le code d’intégration', 'Ouvrir', 'Vitesse', 'Chapitres', 'Source', 'Mis en forme', 'Précédent', 'Suivant', 'Fermer', 'Ce message ne peut être lu qu’une fois. Il est supprimé dès que vous l’ouvrez.', 'Lire le message', 'Ce message a été lu et supprimé.', 'Lu, mais il n’a pas pu être supprimé du stockage.', 'Affichage des {n} premières lignes.'],
+    'id': ['Unduh', 'Unduh semua', 'Menyiapkan ZIP…', 'Salin tautan', 'Salin teks', 'Disalin', 'Bungkus baris', '{n} file', 'Tersedia hingga {date}', 'Tautan ini sudah kedaluwarsa.', 'File ini sudah tidak tersedia.', 'File terenkripsi', 'Didekripsi di browser Anda. Penyedia penyimpanan tidak dapat membacanya.', 'Mendekripsi…', 'Kata sandi', 'Buka', 'Kata sandi salah, atau file rusak.', 'Tautan ini tidak memiliki kuncinya. Minta tautan lengkap kepada pengirim.', 'File ini tidak dapat didekripsi. Mungkin file rusak.', 'Kirim file', 'File langsung masuk ke penyimpanan milik peminta.', 'Pilih file', 'atau letakkan di sini', 'Mengirim…', 'Terkirim', 'Gagal', 'Terlalu besar. Batasnya {size}.', 'Tidak ada lagi file yang dapat dikirim dengan tautan ini.', 'Coba lagi', 'Dibagikan dengan Aktar', 'Tidak ada pratinjau untuk jenis file ini.', 'File besar: didekripsi langsung ke file yang kamu simpan.', 'Tersimpan.', 'Pesan untuk peminta (opsional)', 'Jenis file ini tidak diterima di sini.', 'Salin kode sematan', 'Buka', 'Kecepatan', 'Bab', 'Sumber', 'Terformat', 'Sebelumnya', 'Berikutnya', 'Tutup', 'Pesan ini hanya bisa dibaca sekali. Pesan dihapus begitu Anda membukanya.', 'Baca pesan', 'Pesan ini sudah dibaca dan dihapus.', 'Sudah dibaca, tetapi tidak dapat dihapus dari penyimpanan.', 'Menampilkan {n} baris pertama.'],
+    'it': ['Scarica', 'Scarica tutto', 'Preparazione dello ZIP…', 'Copia link', 'Copia testo', 'Copiato', 'A capo automatico', '{n} file', 'Disponibile fino al {date}', 'Questo link è scaduto.', 'Questo file non è più disponibile.', 'File crittografato', 'Decrittografato nel tuo browser. Il provider di archiviazione non può leggerlo.', 'Decrittografia…', 'Password', 'Sblocca', 'Password errata o file danneggiato.', 'A questo link manca la chiave. Chiedi il link completo al mittente.', 'Impossibile decrittografare questo file. Potrebbe essere danneggiato.', 'Invia file', 'I file arrivano direttamente nello spazio di archiviazione di chi li richiede.', 'Scegli file', 'o trascinali qui', 'Invio…', 'Inviato', 'Non riuscito', 'Troppo grande. Il limite è {size}.', 'Non è possibile inviare altri file con questo link.', 'Riprova', 'Condiviso con Aktar', 'Nessuna anteprima per questo tipo di file.', 'File grande: viene decifrato direttamente nel file che salvi.', 'Salvato.', 'Messaggio per chi ha chiesto i file (facoltativo)', 'Questo tipo di file non è accettato qui.', 'Copia codice di incorporamento', 'Apri', 'Velocità', 'Capitoli', 'Sorgente', 'Formattato', 'Precedente', 'Successivo', 'Chiudi', 'Questo messaggio si può leggere una sola volta. Viene eliminato appena lo apri.', 'Leggi il messaggio', 'Questo messaggio è stato letto ed eliminato.', 'Letto, ma non è stato possibile eliminarlo dall’archivio.', 'Sono mostrate le prime {n} righe.'],
+    'ja': ['ダウンロード', 'すべてダウンロード', 'ZIPを準備中…', 'リンクをコピー', 'テキストをコピー', 'コピーしました', '行を折り返す', '{n} 個のファイル', '{date} まで利用可能', 'このリンクは期限切れです。', 'このファイルは利用できなくなりました。', '暗号化されたファイル', 'ブラウザ内で復号されました。ストレージプロバイダは内容を読めません。', '復号中…', 'パスワード', '開く', 'パスワードが違うか、ファイルが破損しています。', 'このリンクには鍵がありません。送信者に完全なリンクを依頼してください。', 'このファイルを復号できませんでした。破損している可能性があります。', 'ファイルを送信', 'ファイルはリクエストした人のストレージに直接届きます。', 'ファイルを選択', 'またはここにドロップ', '送信中…', '送信済み', '失敗', '大きすぎます。上限は {size} です。', 'このリンクではこれ以上ファイルを送信できません。', '再試行', 'Aktar で共有', 'このファイル形式はプレビューできません。', '大きなファイルです。保存先のファイルに直接復号されます。', '保存しました。', '依頼者へのメッセージ（任意）', 'この種類のファイルは受け付けていません。', '埋め込みコードをコピー', '開く', '速度', 'チャプター', 'ソース', '整形表示', '前へ', '次へ', '閉じる', 'このメッセージは一度だけ読めます。開くとすぐに削除されます。', 'メッセージを読む', 'このメッセージは読まれ、削除されました。', '読みましたが、ストレージから削除できませんでした。', '最初の {n} 行を表示しています。'],
+    'ko': ['다운로드', '모두 다운로드', 'ZIP 준비 중…', '링크 복사', '텍스트 복사', '복사됨', '줄 바꿈', '파일 {n}개', '{date}까지 이용 가능', '이 링크는 만료되었습니다.', '이 파일은 더 이상 사용할 수 없습니다.', '암호화된 파일', '브라우저에서 복호화되었습니다. 스토리지 제공업체는 내용을 읽을 수 없습니다.', '복호화 중…', '비밀번호', '열기', '비밀번호가 틀렸거나 파일이 손상되었습니다.', '이 링크에 키가 없습니다. 보낸 사람에게 전체 링크를 요청하세요.', '이 파일을 복호화할 수 없습니다. 손상되었을 수 있습니다.', '파일 보내기', '파일은 요청한 사람의 스토리지로 바로 전송됩니다.', '파일 선택', '또는 여기에 놓기', '보내는 중…', '보냄', '실패', '너무 큽니다. 한도는 {size}입니다.', '이 링크로는 더 이상 파일을 보낼 수 없습니다.', '다시 시도', 'Aktar로 공유됨', '이 파일 형식은 미리 볼 수 없습니다.', '큰 파일입니다. 저장하는 파일에 바로 복호화됩니다.', '저장했습니다.', '요청자에게 보낼 메시지(선택)', '이 파일 형식은 받을 수 없습니다.', '임베드 코드 복사', '열기', '속도', '챕터', '소스', '서식 적용', '이전', '다음', '닫기', '이 메시지는 한 번만 읽을 수 있습니다. 여는 즉시 삭제됩니다.', '메시지 읽기', '이 메시지는 읽혀서 삭제되었습니다.', '읽었지만 스토리지에서 삭제하지 못했습니다.', '처음 {n}개 행을 표시합니다.'],
+    'nl': ['Downloaden', 'Alles downloaden', 'ZIP voorbereiden…', 'Link kopiëren', 'Tekst kopiëren', 'Gekopieerd', 'Regels omlopen', '{n} bestanden', 'Beschikbaar tot {date}', 'Deze link is verlopen.', 'Dit bestand is niet meer beschikbaar.', 'Versleuteld bestand', 'Ontsleuteld in je browser. De opslagprovider kan het niet lezen.', 'Ontsleutelen…', 'Wachtwoord', 'Ontgrendelen', 'Verkeerd wachtwoord, of het bestand is beschadigd.', 'Deze link mist de sleutel. Vraag de afzender om de volledige link.', 'Dit bestand kon niet worden ontsleuteld. Het is mogelijk beschadigd.', 'Bestanden versturen', 'Bestanden gaan rechtstreeks naar de eigen opslag van degene die erom vraagt.', 'Bestanden kiezen', 'of sleep ze hierheen', 'Versturen…', 'Verstuurd', 'Mislukt', 'Te groot. De limiet is {size}.', 'Met deze link kunnen geen bestanden meer worden verstuurd.', 'Opnieuw', 'Gedeeld met Aktar', 'Geen voorbeeld voor dit bestandstype.', 'Groot bestand: het wordt direct ontsleuteld in het bestand dat je opslaat.', 'Opgeslagen.', 'Bericht voor de aanvrager (optioneel)', 'Dit bestandstype wordt hier niet geaccepteerd.', 'Insluitcode kopiëren', 'Openen', 'Snelheid', 'Hoofdstukken', 'Bron', 'Opgemaakt', 'Vorige', 'Volgende', 'Sluiten', 'Dit bericht kan één keer worden gelezen. Het wordt verwijderd zodra je het opent.', 'Bericht lezen', 'Dit bericht is gelezen en verwijderd.', 'Gelezen, maar het kon niet uit de opslag worden verwijderd.', 'De eerste {n} rijen worden getoond.'],
+    'pl': ['Pobierz', 'Pobierz wszystko', 'Przygotowywanie ZIP…', 'Kopiuj link', 'Kopiuj tekst', 'Skopiowano', 'Zawijaj wiersze', 'Pliki: {n}', 'Dostępne do {date}', 'Ten link wygasł.', 'Ten plik nie jest już dostępny.', 'Zaszyfrowany plik', 'Odszyfrowano w przeglądarce. Dostawca magazynu nie może go odczytać.', 'Odszyfrowywanie…', 'Hasło', 'Odblokuj', 'Nieprawidłowe hasło lub uszkodzony plik.', 'W tym linku brakuje klucza. Poproś nadawcę o pełny link.', 'Nie udało się odszyfrować pliku. Może być uszkodzony.', 'Wyślij pliki', 'Pliki trafiają bezpośrednio do magazynu osoby, która o nie prosi.', 'Wybierz pliki', 'lub upuść je tutaj', 'Wysyłanie…', 'Wysłano', 'Niepowodzenie', 'Za duży. Limit to {size}.', 'Tym linkiem nie można wysłać więcej plików.', 'Spróbuj ponownie', 'Udostępniono przez Aktar', 'Brak podglądu dla tego typu pliku.', 'Duży plik: jest odszyfrowywany od razu do zapisywanego pliku.', 'Zapisano.', 'Wiadomość dla proszącego (opcjonalnie)', 'Ten typ pliku nie jest tu akceptowany.', 'Kopiuj kod do osadzenia', 'Otwórz', 'Prędkość', 'Rozdziały', 'Źródło', 'Sformatowany', 'Poprzedni', 'Następny', 'Zamknij', 'Tę wiadomość można przeczytać raz. Zostanie usunięta, gdy tylko ją otworzysz.', 'Przeczytaj wiadomość', 'Ta wiadomość została przeczytana i usunięta.', 'Przeczytano, ale nie udało się jej usunąć z magazynu.', 'Pokazano pierwsze wiersze: {n}.'],
+    'pt-BR': ['Baixar', 'Baixar tudo', 'Preparando ZIP…', 'Copiar link', 'Copiar texto', 'Copiado', 'Quebrar linhas', '{n} arquivos', 'Disponível até {date}', 'Este link expirou.', 'Este arquivo não está mais disponível.', 'Arquivo criptografado', 'Descriptografado no seu navegador. O provedor de armazenamento não consegue lê-lo.', 'Descriptografando…', 'Senha', 'Desbloquear', 'Senha incorreta ou arquivo danificado.', 'Falta a chave neste link. Peça o link completo a quem enviou.', 'Não foi possível descriptografar este arquivo. Ele pode estar danificado.', 'Enviar arquivos', 'Os arquivos vão direto para o armazenamento próprio de quem os pediu.', 'Escolher arquivos', 'ou solte-os aqui', 'Enviando…', 'Enviado', 'Falhou', 'Grande demais. O limite é {size}.', 'Não é possível enviar mais arquivos com este link.', 'Tentar novamente', 'Compartilhado com o Aktar', 'Sem pré-visualização para este tipo de arquivo.', 'Arquivo grande: ele é descriptografado direto no arquivo que você salvar.', 'Salvo.', 'Mensagem para quem pediu (opcional)', 'Este tipo de arquivo não é aceito aqui.', 'Copiar código de incorporação', 'Abrir', 'Velocidade', 'Capítulos', 'Código-fonte', 'Formatado', 'Anterior', 'Próximo', 'Fechar', 'Esta mensagem pode ser lida uma vez. Ela é apagada assim que você a abre.', 'Ler a mensagem', 'Esta mensagem foi lida e apagada.', 'Lida, mas não foi possível apagá-la do armazenamento.', 'Mostrando as primeiras {n} linhas.'],
+    'ru': ['Скачать', 'Скачать все', 'Подготовка ZIP…', 'Копировать ссылку', 'Копировать текст', 'Скопировано', 'Переносить строки', 'Файлов: {n}', 'Доступно до {date}', 'Срок действия ссылки истёк.', 'Этот файл больше недоступен.', 'Зашифрованный файл', 'Расшифровано в вашем браузере. Хранилище не может его прочитать.', 'Расшифровка…', 'Пароль', 'Открыть', 'Неверный пароль или файл повреждён.', 'В ссылке нет ключа. Попросите отправителя прислать полную ссылку.', 'Не удалось расшифровать файл. Возможно, он повреждён.', 'Отправить файлы', 'Файлы попадают прямо в хранилище того, кто их запросил.', 'Выбрать файлы', 'или перетащите их сюда', 'Отправка…', 'Отправлено', 'Ошибка', 'Слишком большой. Лимит {size}.', 'По этой ссылке больше нельзя отправить файлы.', 'Повторить', 'Отправлено через Aktar', 'Предпросмотр для этого типа файлов недоступен.', 'Большой файл: он расшифровывается сразу в сохраняемый файл.', 'Сохранено.', 'Сообщение для получателя (необязательно)', 'Этот тип файлов здесь не принимается.', 'Копировать код для вставки', 'Открыть', 'Скорость', 'Главы', 'Исходный текст', 'С форматированием', 'Назад', 'Далее', 'Закрыть', 'Это сообщение можно прочитать один раз. Оно удаляется сразу, как вы его откроете.', 'Прочитать сообщение', 'Это сообщение прочитано и удалено.', 'Прочитано, но удалить его из хранилища не удалось.', 'Показаны первые строки: {n}.'],
+    'uk': ['Завантажити', 'Завантажити все', 'Підготовка ZIP…', 'Копіювати посилання', 'Копіювати текст', 'Скопійовано', 'Переносити рядки', 'Файлів: {n}', 'Доступно до {date}', 'Термін дії посилання минув.', 'Цей файл більше недоступний.', 'Зашифрований файл', 'Розшифровано у вашому браузері. Сховище не може його прочитати.', 'Розшифрування…', 'Пароль', 'Відкрити', 'Неправильний пароль або файл пошкоджено.', 'У посиланні немає ключа. Попросіть відправника надіслати повне посилання.', 'Не вдалося розшифрувати файл. Можливо, його пошкоджено.', 'Надіслати файли', 'Файли потрапляють прямо до сховища того, хто їх запросив.', 'Вибрати файли', 'або перетягніть їх сюди', 'Надсилання…', 'Надіслано', 'Помилка', 'Завеликий. Ліміт {size}.', 'Цим посиланням більше не можна надіслати файли.', 'Повторити', 'Надіслано через Aktar', 'Попередній перегляд для цього типу файлів недоступний.', 'Великий файл: його розшифровано одразу у файл, який ви зберігаєте.', 'Збережено.', 'Повідомлення для отримувача (необов’язково)', 'Цей тип файлів тут не приймається.', 'Копіювати код для вбудовування', 'Відкрити', 'Швидкість', 'Розділи', 'Вихідний текст', 'З форматуванням', 'Назад', 'Далі', 'Закрити', 'Це повідомлення можна прочитати один раз. Воно видаляється, щойно ви його відкриєте.', 'Прочитати повідомлення', 'Це повідомлення прочитано й видалено.', 'Прочитано, але видалити його зі сховища не вдалося.', 'Показано перші рядки: {n}.'],
+    'vi': ['Tải xuống', 'Tải xuống tất cả', 'Đang chuẩn bị ZIP…', 'Sao chép liên kết', 'Sao chép văn bản', 'Đã sao chép', 'Ngắt dòng', '{n} tệp', 'Có sẵn đến {date}', 'Liên kết này đã hết hạn.', 'Tệp này không còn nữa.', 'Tệp đã mã hóa', 'Được giải mã trong trình duyệt của bạn. Nhà cung cấp lưu trữ không thể đọc được.', 'Đang giải mã…', 'Mật khẩu', 'Mở khóa', 'Sai mật khẩu hoặc tệp bị hỏng.', 'Liên kết này thiếu khóa. Hãy xin người gửi liên kết đầy đủ.', 'Không thể giải mã tệp này. Tệp có thể bị hỏng.', 'Gửi tệp', 'Tệp được chuyển thẳng vào kho lưu trữ của người yêu cầu.', 'Chọn tệp', 'hoặc thả vào đây', 'Đang gửi…', 'Đã gửi', 'Thất bại', 'Quá lớn. Giới hạn là {size}.', 'Không thể gửi thêm tệp bằng liên kết này.', 'Thử lại', 'Được chia sẻ bằng Aktar', 'Không có bản xem trước cho loại tệp này.', 'Tệp lớn: tệp được giải mã thẳng vào tệp bạn lưu.', 'Đã lưu.', 'Lời nhắn cho người yêu cầu (không bắt buộc)', 'Loại tệp này không được chấp nhận ở đây.', 'Sao chép mã nhúng', 'Mở', 'Tốc độ', 'Chương', 'Mã nguồn', 'Đã định dạng', 'Trước', 'Tiếp', 'Đóng', 'Tin nhắn này chỉ đọc được một lần. Nó bị xóa ngay khi bạn mở.', 'Đọc tin nhắn', 'Tin nhắn này đã được đọc và xóa.', 'Đã đọc nhưng không thể xóa khỏi bộ nhớ lưu trữ.', 'Đang hiển thị {n} hàng đầu tiên.'],
+    'zh-Hans': ['下载', '全部下载', '正在准备 ZIP…', '复制链接', '复制文本', '已复制', '自动换行', '{n} 个文件', '可用至 {date}', '此链接已过期。', '此文件已不可用。', '加密文件', '已在你的浏览器中解密。存储服务商无法读取其内容。', '正在解密…', '密码', '解锁', '密码错误，或文件已损坏。', '此链接缺少密钥。请向发送者索取完整链接。', '无法解密此文件，文件可能已损坏。', '发送文件', '文件会直接存入请求者自己的存储空间。', '选择文件', '或拖放到这里', '正在发送…', '已发送', '失败', '文件过大，上限为 {size}。', '此链接无法再发送更多文件。', '重试', '通过 Aktar 分享', '此文件类型无法预览。', '大文件：会直接解密到你保存的文件中。', '已保存。', '给请求者的留言（可选）', '此处不接受这种文件类型。', '复制嵌入代码', '打开', '速度', '章节', '源代码', '格式化', '上一个', '下一个', '关闭', '此消息只能阅读一次，打开后会立即删除。', '阅读消息', '此消息已被阅读并删除。', '已阅读，但无法从存储中删除。', '仅显示前 {n} 行。'],
+    'zh-Hant': ['下載', '全部下載', '正在準備 ZIP…', '拷貝連結', '拷貝文字', '已拷貝', '自動換行', '{n} 個檔案', '可用至 {date}', '此連結已過期。', '此檔案已無法使用。', '加密檔案', '已在你的瀏覽器中解密。儲存服務供應商無法讀取其內容。', '正在解密…', '密碼', '解鎖', '密碼錯誤，或檔案已損毀。', '此連結缺少金鑰。請向傳送者索取完整連結。', '無法解密此檔案，檔案可能已損毀。', '傳送檔案', '檔案會直接存入請求者自己的儲存空間。', '選擇檔案', '或拖放到這裡', '正在傳送…', '已傳送', '失敗', '檔案過大，上限為 {size}。', '此連結無法再傳送更多檔案。', '重試', '透過 Aktar 分享', '此檔案類型無法預覽。', '大型檔案：會直接解密到你儲存的檔案中。', '已儲存。', '給請求者的留言（選填）', '此處不接受這種檔案類型。', '拷貝嵌入程式碼', '打開', '速度', '章節', '原始碼', '格式化', '上一個', '下一個', '關閉', '此訊息只能閱讀一次，打開後會立即刪除。', '閱讀訊息', '此訊息已被閱讀並刪除。', '已閱讀，但無法從儲存空間刪除。', '僅顯示前 {n} 列。']
   };
-  var KEYS = ['download', 'downloadAll', 'zipping', 'copyLink', 'copyText', 'copied', 'wrap', 'nFiles', 'expires', 'expired', 'unavailable', 'encrypted', 'e2eNote', 'decrypting', 'password', 'unlock', 'wrongPassword', 'missingKey', 'damaged', 'sendFiles', 'requestHint', 'chooseFiles', 'orDrop', 'sending', 'sent', 'failed', 'tooLarge', 'full', 'retry', 'sharedWith', 'noPreview', 'bigFile', 'saved', 'message', 'wrongType'];
+  var KEYS = ['download', 'downloadAll', 'zipping', 'copyLink', 'copyText', 'copied', 'wrap', 'nFiles', 'expires', 'expired', 'unavailable', 'encrypted', 'e2eNote', 'decrypting', 'password', 'unlock', 'wrongPassword', 'missingKey', 'damaged', 'sendFiles', 'requestHint', 'chooseFiles', 'orDrop', 'sending', 'sent', 'failed', 'tooLarge', 'full', 'retry', 'sharedWith', 'noPreview', 'bigFile', 'saved', 'message', 'wrongType', 'copyEmbed', 'open', 'speed', 'chapters', 'source', 'formatted', 'previous', 'next', 'close', 'burnNote', 'reveal', 'burned', 'burnFailed', 'firstRows'];
 
   var data;
   try { data = JSON.parse(document.getElementById('aktar-data').textContent); } catch (e) { data = null; }
@@ -253,6 +294,28 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     }
     return 'en';
   }
+  var EMBED = /(?:^|[?&])embed(?:=|&|$)/.test(location.search);
+  if (EMBED) document.documentElement.className += ' embed';
+  applyTheme(data.theme);
+
+  // data.theme (docs/share-pages.md, "Themes"): a preset, an accent colour and a favicon.
+  function applyTheme(theme) {
+    if (!theme || typeof theme !== 'object') return;
+    var PRESETS = {
+      light: ':root{color-scheme:light;--bg:#f6f7f9;--card:#fff;--text:#16181d;--muted:#5d6472;--line:#e3e6eb;--code:#f3f4f6}',
+      dark: ':root{color-scheme:dark;--bg:#0f1115;--card:#181b21;--text:#e8eaee;--muted:#9aa3b2;--line:#2a2f38;--code:#11141a;--accent:#4c8dff}',
+      paper: ':root{--bg:#f4efe6;--card:#fffdf8;--text:#2b2620;--muted:#7a6f62;--line:#e6dccb;--code:#f1eadc;--accent:#b4532a}body{font-family:Charter,"Iowan Old Style",Georgia,serif}',
+      mono: ':root{--bg:#fff;--card:#fff;--text:#000;--muted:#555;--line:#000;--code:#f2f2f2;--accent:#000}.card,.btn,.tile{border-radius:0}body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}',
+      night: ':root{color-scheme:dark;--bg:#05060a;--card:#0d1020;--text:#e6e9ff;--muted:#8d93b8;--line:#1e2340;--code:#0a0c18;--accent:#8b7bff}',
+      ocean: ':root{--bg:#eaf4f8;--card:#fff;--text:#0f2a36;--muted:#4d6b78;--line:#cfe3ec;--code:#eef6f9;--accent:#0b7fab}@media (prefers-color-scheme:dark){:root{--bg:#071a22;--card:#0c2530;--text:#dff1f8;--muted:#8fb3c2;--line:#17394a;--code:#081e27;--accent:#3cb6e3}}'
+    };
+    var css = PRESETS[theme.preset] || '';
+    if (/^#[0-9a-fA-F]{6}$/.test(theme.accent || '')) css += ':root{--accent:' + theme.accent + '}';
+    if (css) document.head.appendChild(el('style', { text: css }));
+    var icon = safeURL(theme.favicon);
+    if (icon && !/^blob:/.test(icon)) { var link = document.querySelector('link[rel="icon"]'); if (link) link.href = icon; }
+  }
+
   var LANG = pickLanguage();
   document.documentElement.lang = LANG;
   var T = {};
@@ -335,27 +398,288 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     return data.expires ? t('expires', { date: formatDate(data.expires) }) : '';
   }
   function footer() {
-    if (data.brand === false) return null;
-    return el('footer', null, [el('a', { href: 'https://getaktar.com/', rel: 'noopener', target: '_blank', text: t('sharedWith') })]);
+    if (EMBED) return el('footer', null, [el('a', { href: pageURL(), rel: 'noopener', target: '_blank', text: t('open') + ' ↗' })]);
+    var theme = data.theme || {};
+    var own = typeof theme.footer === 'string' && theme.footer ? el('div', { class: 'meta', text: theme.footer.slice(0, 200) }) : null;
+    if (data.brand === false) return own ? el('footer', null, [own]) : null;
+    return el('footer', null, [own, el('a', { href: 'https://getaktar.com/', rel: 'noopener', target: '_blank', text: t('sharedWith') })]);
+  }
+  // The page's own address, without ?embed or a #k= key.
+  function pageURL() { return location.href.split('#')[0].split('?')[0]; }
+  function escapeAttr(text) { return String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  // An iframe that shows the page's ?embed view (Notion, WordPress, a blog).
+  function embedButton(title, height) {
+    return copyButton(t('copyEmbed'), function () {
+      return '<iframe src="' + escapeAttr(pageURL() + '?embed=1') + '" title="' + escapeAttr(title) + '" width="640" height="' + height + '" style="border:0;max-width:100%" loading="lazy" allowfullscreen></iframe>';
+    });
+  }
+  // The logo and name at the top of the page (data.theme, docs/share-pages.md "Themes").
+  function brandBar() {
+    var theme = data.theme || {};
+    var logo = safeURL(theme.logo), name = typeof theme.name === 'string' ? theme.name.slice(0, 80) : '';
+    if (!logo && !name) return null;
+    return el('div', { class: 'brand' }, [logo ? el('img', { src: logo, alt: name || '', onerror: function () { this.remove(); } }) : null, name ? el('span', { text: name }) : null]);
   }
   function render(nodes) {
     app.textContent = '';
-    nodes.forEach(function (n) { if (n) app.appendChild(n); });
+    [brandBar()].concat(nodes).forEach(function (n) { if (n) app.appendChild(n); });
   }
   function expiredCard() {
     render([el('div', { class: 'card' }, [el('div', { class: 'empty' }, [el('div', { class: 'icon', text: '⏳' }), el('p', { text: t('expired') })])]), footer()]);
   }
 
-  function preview(url, type, name) {
+  // `file` (optional) brings a video's poster (thumb), captions and chapters.
+  // Returns the preview box; `extras` gets the player's controls (speed, chapters).
+  function preview(url, type, name, file, extras) {
     var kind = kindOf(type);
     var box = el('div', { class: 'preview' });
     var fail = function () { box.textContent = ''; box.appendChild(el('div', { class: 'empty' }, [el('div', { class: 'icon', text: iconFor(type) }), el('p', { text: t('unavailable') })])); };
     if (kind === 'image') { var img = el('img', { src: url, alt: name, onerror: fail }); box.appendChild(img); }
-    else if (kind === 'video') box.appendChild(el('video', { src: url, controls: true, preload: 'metadata', playsinline: true, onerror: fail }));
-    else if (kind === 'audio') box.appendChild(el('audio', { src: url, controls: true, preload: 'metadata', onerror: fail }));
+    else if (kind === 'video') box.appendChild(videoPlayer(url, file || {}, fail, extras));
+    else if (kind === 'audio') box.appendChild(audioPlayer(url, file || {}, fail));
     else if (kind === 'pdf') box.appendChild(el('iframe', { src: url, title: name }));
+    else if (textKind(type, name) && file && (typeof file.size !== 'number' || file.size <= 2e6) && window.fetch) {
+      box.className = '';
+      box.appendChild(el('p', { class: 'meta', text: '…' }));
+      fetch(url).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); }).then(function (text) {
+        box.textContent = '';
+        box.appendChild(richText(text, textKind(type, name)));
+      }, fail);
+    }
     else box.appendChild(el('div', { class: 'empty' }, [el('div', { class: 'icon', text: iconFor(type) }), el('p', { text: t('noPreview') })]));
     return box;
+  }
+
+  // --- Video: poster, speed, captions (WebVTT) and chapters.
+  function videoPlayer(url, file, fail, extras) {
+    var captions = (file.captions || []).filter(function (c) { return c && safeURL(c.url); }).slice(0, 20);
+    var crossOrigin = captions.some(function (c) { return new URL(safeURL(c.url)).origin !== location.origin; });
+    var video = el('video', { src: url, controls: true, preload: 'metadata', playsinline: true, poster: safeURL(file.thumb), crossorigin: crossOrigin ? 'anonymous' : null, onerror: fail });
+    captions.forEach(function (c) {
+      video.appendChild(el('track', { kind: 'subtitles', src: safeURL(c.url), srclang: /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(c.lang || '') ? c.lang : null, label: String(c.label || c.lang || '').slice(0, 40) || null }));
+    });
+    if (extras) {
+      var speed = el('select', { class: 'btn', 'aria-label': t('speed'), title: t('speed') }, [0.5, 0.75, 1, 1.25, 1.5, 2].map(function (r) {
+        return el('option', { value: String(r), selected: r === 1, text: r + '×' });
+      }));
+      speed.addEventListener('change', function () { video.playbackRate = Number(speed.value) || 1; });
+      extras.row.push(speed);
+      var chaptersURL = safeURL(file.chapters);
+      if (chaptersURL && window.fetch) {
+        var list = el('ol', { class: 'chapters', 'aria-label': t('chapters') });
+        extras.after.push(list);
+        fetch(chaptersURL).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
+          var cues = parseVTT(text).slice(0, 200);
+          var buttons = cues.map(function (cue) {
+            var b = el('button', { type: 'button' }, [el('time', { text: clock(cue.start) }), el('span', { text: cue.text })]);
+            b.addEventListener('click', function () { video.currentTime = cue.start; video.play().catch(function () {}); });
+            list.appendChild(el('li', null, [b]));
+            return b;
+          });
+          video.addEventListener('timeupdate', function () {
+            for (var i = 0; i < cues.length; i++) buttons[i].classList.toggle('on', video.currentTime >= cues[i].start && video.currentTime < cues[i].end);
+          });
+        }, function () {});
+      }
+    }
+    return video;
+  }
+  function clock(seconds) {
+    seconds = Math.max(0, Math.floor(seconds));
+    var h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  // WebVTT cues: [{ start, end, text }] in seconds. Only what a chapter list needs.
+  function parseVTT(text) {
+    var cues = [], blocks = String(text || '').replace(/\r/g, '').split(/\n\n+/);
+    var time = function (s) {
+      var p = s.trim().split(':').map(Number);
+      return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+    };
+    blocks.forEach(function (block) {
+      var lines = block.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        var m = /^\s*((?:\d+:)?\d{1,2}:\d{2}\.\d{1,3})\s+-->\s+((?:\d+:)?\d{1,2}:\d{2}\.\d{1,3})/.exec(lines[i]);
+        if (m) {
+          var body = lines.slice(i + 1).join(' ').replace(/<[^>]*>/g, '').trim();
+          if (body) cues.push({ start: time(m[1]), end: time(m[2]), text: body.slice(0, 200) });
+          break;
+        }
+      }
+    });
+    return cues;
+  }
+
+  // --- Audio: a waveform to look at and click, drawn when the file can be read (up to 50 MB).
+  function audioPlayer(url, file, fail) {
+    var audio = el('audio', { src: url, controls: true, preload: 'metadata', onerror: fail });
+    var wrap = el('div', { style: 'width:100%' }, [audio]);
+    var Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context || !window.fetch || (typeof file.size === 'number' && file.size > 5e7)) return wrap;
+    var canvas = el('canvas', { class: 'wave', 'aria-hidden': 'true' });
+    fetch(url).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then(function (buffer) {
+      var context = new Context();
+      return new Promise(function (done, failed) { context.decodeAudioData(buffer, done, failed); }).then(function (decoded) {
+        if (context.close) context.close();
+        var channel = decoded.getChannelData(0), bars = 160, step = Math.max(1, Math.floor(channel.length / bars)), peaks = [];
+        for (var i = 0; i < bars; i++) {
+          var peak = 0;
+          for (var j = i * step; j < Math.min(channel.length, (i + 1) * step); j += 16) peak = Math.max(peak, Math.abs(channel[j]));
+          peaks.push(peak);
+        }
+        var top = Math.max.apply(null, peaks) || 1;
+        wrap.insertBefore(canvas, audio);
+        var draw = function () {
+          var ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+          canvas.width = w * ratio; canvas.height = h * ratio;
+          var g = canvas.getContext('2d'), styles = getComputedStyle(document.documentElement);
+          var played = audio.duration ? audio.currentTime / audio.duration : 0, bw = w / bars;
+          g.scale(ratio, ratio);
+          peaks.forEach(function (p, i) {
+            var bh = Math.max(2, (p / top) * (h - 8));
+            g.fillStyle = i / bars < played ? styles.getPropertyValue('--accent') : styles.getPropertyValue('--line');
+            g.fillRect(i * bw + 1, (h - bh) / 2, Math.max(1, bw - 2), bh);
+          });
+        };
+        draw();
+        audio.addEventListener('timeupdate', draw);
+        window.addEventListener('resize', draw);
+        canvas.addEventListener('click', function (e) {
+          if (!audio.duration) return;
+          audio.currentTime = audio.duration * (e.offsetX / canvas.clientWidth);
+          audio.play().catch(function () {});
+        });
+      });
+    }).catch(function () {});
+    return wrap;
+  }
+
+  // --- Text files: Markdown, CSV/TSV and JSON get a formatted view, with Source to see them as they are.
+  function textKind(type, name) {
+    type = String(type || '').toLowerCase().split(';')[0];
+    var ext = String(name || '').toLowerCase().split('.').pop();
+    if (type === 'text/markdown' || ext === 'md' || ext === 'markdown') return 'markdown';
+    if (type === 'text/csv' || ext === 'csv') return 'csv';
+    if (type === 'text/tab-separated-values' || ext === 'tsv') return 'tsv';
+    if (type === 'application/json' || ext === 'json') return 'json';
+    if (type.indexOf('text/') === 0) return 'text';
+    return null;
+  }
+  function richText(text, syntax) {
+    if (syntax === 'markdown') return el('div', { class: 'md' }, markdown(text));
+    if (syntax === 'csv' || syntax === 'tsv') return table(delimited(text, syntax === 'tsv' ? '\t' : ','));
+    if (syntax === 'json') {
+      try { return highlighted(JSON.stringify(JSON.parse(text), null, 2), 'json'); } catch (e) { return highlighted(text, 'json'); }
+    }
+    return highlighted(text, syntax);
+  }
+  function delimited(text, sep) {
+    var rows = [], row = [], cell = '', quoted = false;
+    for (var i = 0; i < text.length && rows.length <= 1000; i++) {
+      var ch = text[i];
+      if (quoted) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"' && cell === '') quoted = true;
+      else if (ch === sep) { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += ch;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+  function table(rows) {
+    var shown = rows.slice(0, 1001);
+    var head = shown[0] || [];
+    var body = shown.slice(1, 1001);
+    var node = el('table', { class: 'data' }, [
+      el('thead', null, [el('tr', null, head.map(function (c) { return el('th', { text: c }); }))]),
+      el('tbody', null, body.map(function (r) { return el('tr', null, r.map(function (c) { return el('td', { text: c }); })); }))
+    ]);
+    var wrap = el('div', null, [el('div', { class: 'tablewrap' }, [node])]);
+    if (rows.length > 1001) wrap.appendChild(el('p', { class: 'hint', text: t('firstRows', { n: '1000' }) }));
+    return wrap;
+  }
+  // A small Markdown renderer that only makes elements with textContent:
+  // headings, paragraphs, lists, quotes, code, rules, tables, links and images (http/https only).
+  function markdown(source) {
+    var lines = String(source).replace(/\r\n?/g, '\n').split('\n'), out = [], i = 0;
+    function inline(text) {
+      var nodes = [], re = /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(.+?)\7|(\*|_)([^*_]+?)\9|<(https?:\/\/[^>\s]+)>/g, last = 0, m;
+      while ((m = re.exec(text))) {
+        if (m.index > last) nodes.push(text.slice(last, m.index));
+        if (m[1]) nodes.push(el('code', { text: m[2] }));
+        else if (m[4] !== undefined) { var src = safeURL(m[4]); nodes.push(src && !/^blob:/.test(src) ? el('img', { src: src, alt: m[3], loading: 'lazy' }) : m[0]); }
+        else if (m[6] !== undefined) { var href = safeURL(m[6]); nodes.push(href && !/^blob:/.test(href) ? el('a', { href: href, rel: 'noopener nofollow', target: '_blank' }, inline(m[5])) : m[5]); }
+        else if (m[7]) nodes.push(el('strong', null, inline(m[8])));
+        else if (m[9]) nodes.push(el('em', null, inline(m[10])));
+        else if (m[11]) nodes.push(el('a', { href: m[11], rel: 'noopener nofollow', target: '_blank', text: m[11] }));
+        last = re.lastIndex;
+      }
+      if (last < text.length) nodes.push(text.slice(last));
+      return nodes;
+    }
+    // A table row's cells; \| is a pipe inside a cell. (No lookbehind: older Safari can't parse it.)
+    function cells(line) {
+      var parts = [], cell = '', text = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+      for (var k = 0; k < text.length; k++) {
+        if (text[k] === '\\' && text[k + 1] === '|') { cell += '|'; k++; }
+        else if (text[k] === '|') { parts.push(cell.trim()); cell = ''; }
+        else cell += text[k];
+      }
+      parts.push(cell.trim());
+      return parts;
+    }
+    while (i < lines.length) {
+      var line = lines[i], m;
+      if (/^\s*$/.test(line)) { i++; continue; }
+      if ((m = /^(```+|~~~+)\s*([\w+#-]*)/.exec(line))) {
+        var fence = m[1], code = [];
+        i++;
+        while (i < lines.length && lines[i].indexOf(fence) !== 0) code.push(lines[i++]);
+        i++;
+        out.push(highlighted(code.join('\n'), m[2] ? m[2].toLowerCase() : null));
+        continue;
+      }
+      if ((m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) { out.push(el('h' + Math.min(4, m[1].length), null, inline(m[2]))); i++; continue; }
+      if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push(el('hr')); i++; continue; }
+      if (/^\s*>/.test(line)) {
+        var quote = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ''));
+        out.push(el('blockquote', null, markdown(quote.join('\n'))));
+        continue;
+      }
+      if (/\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+        var rows = [cells(line)];
+        i += 2;
+        while (i < lines.length && /\|/.test(lines[i]) && !/^\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+        out.push(el('div', { class: 'tablewrap' }, [el('table', { class: 'data' }, [
+          el('thead', null, [el('tr', null, rows[0].map(function (c) { return el('th', null, inline(c)); }))]),
+          el('tbody', null, rows.slice(1).map(function (r) { return el('tr', null, r.map(function (c) { return el('td', null, inline(c)); })); }))
+        ])]));
+        continue;
+      }
+      if ((m = /^\s*([-*+]|\d{1,9}[.)])\s+/.exec(line))) {
+        var ordered = /\d/.test(m[1]), items = [];
+        while (i < lines.length && (m = /^\s*([-*+]|\d{1,9}[.)])\s+(.*)$/.exec(lines[i])) && /\d/.test(m[1]) === ordered) {
+          var item = m[2];
+          i++;
+          while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d{1,9}[.)])\s+/.test(lines[i])) item += ' ' + lines[i++].trim();
+          var box = /^\[([ xX])\]\s+/.exec(item);
+          items.push(el('li', null, box ? [el('input', { type: 'checkbox', disabled: true, checked: box[1] !== ' ' }), ' '].concat(inline(item.slice(box[0].length))) : inline(item)));
+        }
+        out.push(el(ordered ? 'ol' : 'ul', null, items));
+        continue;
+      }
+      var para = [];
+      while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,6}\s|```|~~~|\s*>|\s*([-*+]|\d{1,9}[.)])\s+)/.test(lines[i])) para.push(lines[i++].trim());
+      if (!para.length) para.push(lines[i++].trim());
+      out.push(el('p', null, inline(para.join(' '))));
+    }
+    return out;
   }
 
   // --- Text with a light, generic highlighter (keywords, strings, numbers, comments).
@@ -379,12 +703,27 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     if (last < text.length) pre.appendChild(document.createTextNode(text.slice(last)));
     return pre;
   }
-  function textCard(name, text, syntax, rawURL, extra) {
+  function textCard(name, text, syntax, rawURL, extra, more) {
     var pre = highlighted(text, syntax);
     var wrap = el('button', { class: 'btn', type: 'button', text: t('wrap') });
     wrap.addEventListener('click', function () { pre.classList.toggle('wrap'); });
-    var row = el('div', { class: 'row' }, [copyButton(t('copyText'), function () { return text; }), rawURL ? downloadLink(rawURL, name, false) : null, wrap]);
-    return el('div', { class: 'card' }, [el('h1', { text: name })].concat(extra || [], [pre, row]));
+    var rich = syntax === 'markdown' || syntax === 'csv' || syntax === 'tsv' || syntax === 'json' ? textKind(null, 'x.' + (syntax === 'markdown' ? 'md' : syntax)) : null;
+    var body = el('div', null, [rich && text.length <= 2e6 ? richText(text, rich) : pre]);
+    var toggle = null;
+    if (rich && text.length <= 2e6) {
+      var formatted = true;
+      toggle = el('button', { class: 'btn', type: 'button', text: t('source') });
+      toggle.addEventListener('click', function () {
+        formatted = !formatted;
+        body.textContent = '';
+        body.appendChild(formatted ? richText(text, rich) : pre);
+        toggle.textContent = formatted ? t('source') : t('formatted');
+        wrap.hidden = formatted;
+      });
+      wrap.hidden = true;
+    }
+    var row = el('div', { class: 'row' }, [copyButton(t('copyText'), function () { return text; }), rawURL ? downloadLink(rawURL, name, false) : null, toggle, wrap].concat(more || []));
+    return el('div', { class: 'card' }, [el('h1', { text: name })].concat(extra || [], [body, row]));
   }
 
   // --- ZIP of the gallery's files (stored, no compression), made in the browser.
@@ -441,18 +780,23 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var f = (data.files || [])[0];
     var url = f && safeURL(f.url);
     if (!url) { render([el('div', { class: 'card' }, [el('p', { text: t('unavailable') })]), footer()]); return; }
-    var row = el('div', { class: 'row' }, [downloadLink(url, f.name, true), copyButton(t('copyLink'), function () { return location.href; })]);
+    var extras = { row: [], after: [] };
+    var box = preview(url, f.type, f.name, f, extras);
+    var kind = kindOf(f.type);
+    var height = kind === 'audio' ? 180 : kind === 'pdf' || textKind(f.type, f.name) ? 600 : 360;
+    var row = el('div', { class: 'row' }, [downloadLink(url, f.name, true), copyButton(t('copyLink'), function () { return pageURL(); }), embedButton(f.name, height)].concat(extras.row));
     render([el('div', { class: 'card' }, [
       el('h1', { text: f.name }),
       metaLine([formatSize(f.size), formatDate(data.created), expiryText()]),
-      preview(url, f.type, f.name), row
-    ]), footer()]);
+      box
+    ].concat(extras.after, [row])), footer()]);
   }
 
   function showText() {
     var f = (data.files || [])[0] || {};
     var text = typeof data.text === 'string' ? data.text : '';
-    render([textCard(f.name || 'text.txt', text, data.syntax, safeURL(f.url), [metaLine([formatSize(f.size), formatDate(data.created), expiryText()])]), footer()]);
+    if (data.burn) { burnGate(function () { render([textCard(f.name || 'text.txt', text, data.syntax, safeURL(f.url), [metaLine([formatSize(f.size), formatDate(data.created)])]), footer()]); }); return; }
+    render([textCard(f.name || 'text.txt', text, data.syntax, safeURL(f.url), [metaLine([formatSize(f.size), formatDate(data.created), expiryText()])], [embedButton(f.name || 'text.txt', 400)]), footer()]);
   }
 
   function showGallery() {
@@ -461,7 +805,14 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var grid = el('div', { class: 'grid' }, files.map(function (f) {
       var url = safeURL(f.url), thumb = safeURL(f.thumb) || (kindOf(f.type) === 'image' ? url : null);
       var box = el('div', { class: 'thumb' }, [thumb ? el('img', { src: thumb, alt: '', loading: 'lazy' }) : el('span', { text: iconFor(f.type) })]);
-      return el('a', { class: 'tile', href: url, target: '_blank', rel: 'noopener' }, [box, el('div', { class: 'cap' }, [el('b', { text: f.name }), el('span', { text: formatSize(f.size) })])]);
+      var tile = el('a', { class: 'tile', href: url, target: '_blank', rel: 'noopener' }, [box, el('div', { class: 'cap' }, [el('b', { text: f.name }), el('span', { text: formatSize(f.size) })])]);
+      tile.addEventListener('click', function (e) {
+        var kind = kindOf(f.type);
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || (kind !== 'image' && kind !== 'video')) return;
+        e.preventDefault();
+        lightbox(files, files.indexOf(f));
+      });
+      return tile;
     }));
     var row = el('div', { class: 'row' });
     // Up to 1 GB is zipped in the browser; above that each file is downloaded on its own.
@@ -483,11 +834,78 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
       });
       row.appendChild(all);
     }
-    row.appendChild(copyButton(t('copyLink'), function () { return location.href; }));
+    row.appendChild(copyButton(t('copyLink'), function () { return pageURL(); }));
+    row.appendChild(embedButton(t('nFiles', { n: String(files.length) }), 480));
     render([el('div', { class: 'card' }, [
       el('h1', { text: t('nFiles', { n: String(files.length) }) }),
       metaLine([formatSize(total), formatDate(data.created), expiryText()]),
       grid, row
+    ]), footer()]);
+  }
+
+  // Images and videos of a gallery one at a time: arrow keys, Esc, swipe.
+  function lightbox(files, start) {
+    var media = files.filter(function (f) { var k = kindOf(f.type); return k === 'image' || k === 'video'; });
+    var index = Math.max(0, media.indexOf(files[start]));
+    var stage = el('div'), title = el('span');
+    var close = el('button', { type: 'button', text: '✕', 'aria-label': t('close'), title: t('close') });
+    var prev = el('button', { class: 'prev', type: 'button', text: '‹', 'aria-label': t('previous'), title: t('previous') });
+    var next = el('button', { class: 'next', type: 'button', text: '›', 'aria-label': t('next'), title: t('next') });
+    var open = el('a', { class: 'btn', href: '#', target: '_blank', rel: 'noopener', text: t('open') + ' ↗', style: 'background:rgba(255,255,255,.14);color:#fff;border:0' });
+    var box = el('div', { class: 'lb', role: 'dialog', 'aria-modal': 'true' }, [el('div', { class: 'lbbar' }, [title, open, close]), prev, stage, next]);
+    var before = document.activeElement;
+    function show() {
+      var f = media[index], url = safeURL(f.url);
+      stage.textContent = '';
+      stage.appendChild(kindOf(f.type) === 'video'
+        ? el('video', { src: url, controls: true, autoplay: true, playsinline: true, poster: safeURL(f.thumb) })
+        : el('img', { src: url, alt: f.name }));
+      title.textContent = f.name + '  ' + (index + 1) + ' / ' + media.length;
+      open.href = url;
+      prev.hidden = next.hidden = media.length < 2;
+    }
+    function go(step) { index = (index + step + media.length) % media.length; show(); }
+    function shut() { document.removeEventListener('keydown', key); box.remove(); if (before && before.focus) before.focus(); }
+    function key(e) {
+      if (e.key === 'Escape') shut();
+      else if (e.key === 'ArrowLeft') go(-1);
+      else if (e.key === 'ArrowRight') go(1);
+    }
+    var touchX = null;
+    box.addEventListener('touchstart', function (e) { touchX = e.touches[0].clientX; }, { passive: true });
+    box.addEventListener('touchend', function (e) { if (touchX === null) return; var dx = e.changedTouches[0].clientX - touchX; touchX = null; if (Math.abs(dx) > 50) go(dx > 0 ? -1 : 1); });
+    box.addEventListener('click', function (e) { if (e.target === box || e.target === stage) shut(); });
+    close.addEventListener('click', shut);
+    prev.addEventListener('click', function () { go(-1); });
+    next.addEventListener('click', function () { go(1); });
+    document.addEventListener('keydown', key);
+    document.body.appendChild(box);
+    show();
+    close.focus();
+  }
+
+  // --- Burn after reading (data.burn): shown once, then the page and its file are deleted with presigned DELETEs.
+  function burnGate(show) {
+    var burn = data.burn || {};
+    var deletes = (burn['delete'] || []).map(safeURL).filter(function (u) { return u && !/^blob:/.test(u); }).slice(0, 4);
+    if (isExpired()) { expiredCard(); return; }
+    var button = el('button', { class: 'btn primary', type: 'button', text: t('reveal') });
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      // Deleted only once it was shown: when showing fails (a damaged file,
+      // no Web Crypto), show() puts up its own error and the message stays.
+      Promise.resolve(show()).then(function () {
+        return Promise.all(deletes.map(function (u) {
+          return fetch(u, { method: 'DELETE', credentials: 'omit', cache: 'no-store' }).then(function (r) { if (!r.ok && r.status !== 404) throw new Error(String(r.status)); });
+        })).then(function () {
+          app.insertBefore(el('p', { class: 'hint', text: '🔥 ' + t('burned') }), app.firstChild);
+        }, function () {
+          app.insertBefore(el('p', { class: 'error', text: t('burnFailed') }), app.firstChild);
+        });
+      }, function () {});
+    });
+    render([el('div', { class: 'card' }, [
+      el('div', { class: 'empty' }, [el('div', { class: 'icon', text: '🔥' }), el('p', { text: t('burnNote') }), el('div', { class: 'row', style: 'justify-content:center' }, [button])])
     ]), footer()]);
   }
 
@@ -547,9 +965,10 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
         pending.push(p); pendingBytes += p.length;
         if (pendingBytes >= BLOB_CHUNK) { blobs.push(new Blob(pending)); pending = []; pendingBytes = 0; }
       } };
-      open(once, function (n) { status.textContent = t('decrypting') + ' ' + n + '%'; }, options).then(function (result) {
+      return open(once, function (n) { status.textContent = t('decrypting') + ' ' + n + '%'; }, options).then(function (result) {
         var meta = result.meta;
-        var type = /^[\w.+-]+\/[\w.+-]+$/.test(meta.type) ? meta.type : 'application/octet-stream';
+        var bare = String(meta.type || '').split(';')[0].trim().toLowerCase();
+        var type = /^[\w.+-]+\/[\w.+-]+$/.test(bare) ? bare : 'application/octet-stream';
         var name = String(meta.name).replace(/[\\/]/g, '_') || 'file';
         var note = el('p', { class: 'hint', text: '🔒 ' + t('e2eNote') });
         if (result.stopped) { showSave(once, meta, name, note); return; }
@@ -572,6 +991,8 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
       }).catch(function (e) {
         if (e && e.aktar === 'wrongKey' && enc.password) { askPassword(true); return; }
         fail(e && e.aktar ? e.aktar : 'damaged');
+        // Nothing was read: a burn page stays.
+        throw e;
       });
     }
 
@@ -626,10 +1047,19 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     }
 
     if (isExpired()) { fail('expired'); return; }
-    if (enc.password) { askPassword(false); return; }
-    var raw = aktarKeyFromFragment(location.hash);
-    if (!raw) { fail('missingKey'); return; }
-    run(function (header) { if (header.kdf !== 0) throw aktarError('damaged'); return aktarImportKey(raw); });
+    function start() {
+      if (enc.password) { askPassword(false); return; }
+      var raw = aktarKeyFromFragment(location.hash);
+      if (!raw) { fail('missingKey'); return; }
+      return run(function (header) { if (header.kdf !== 0) throw aktarError('damaged'); return aktarImportKey(raw); });
+    }
+    if (data.burn && !enc.password) {
+      // Without its key the message can't be shown, so it isn't offered.
+      if (!aktarKeyFromFragment(location.hash)) { fail('missingKey'); return; }
+      burnGate(function () { render([card, footer()]); return start(); });
+      return;
+    }
+    Promise.resolve(start()).catch(function () {});
   }
 
   function showRequest() {

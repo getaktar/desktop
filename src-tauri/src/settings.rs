@@ -99,6 +99,10 @@ pub struct Settings {
     pub sharex_offer_answered: bool,
     /// Settings > General > Search Text in Images (docs/library.md, part 5).
     pub search_text_in_images: bool,
+    /// Settings > Requests > Check Received Files with VirusTotal: the
+    /// SHA-256 of each file a request collects is looked up (the API key
+    /// is in the credential store, `credentials::load_virus_total_key`).
+    pub check_received_with_virus_total: bool,
     /// Statistics' Count Everything in the Bucket results, by destination
     /// ID (`library::stats`).
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -143,6 +147,7 @@ impl Default for Settings {
             quiet_next_launch: false,
             sharex_offer_answered: false,
             search_text_in_images: true,
+            check_received_with_virus_total: false,
             stats_bucket_counts: HashMap::new(),
             stats_price_overrides: HashMap::new(),
         }
@@ -165,6 +170,7 @@ pub struct SettingsPatch {
     pub auto_install_updates: Option<bool>,
     pub delete_after_days: Option<u32>,
     pub search_text_in_images: Option<bool>,
+    pub check_received_with_virus_total: Option<bool>,
     pub text_format: Option<crate::text_format::TextFormat>,
     pub capture_tool: Option<crate::capture_tools::CaptureTool>,
     /// An empty string goes back to the tool's own folder.
@@ -242,6 +248,9 @@ impl SettingsStore {
             }
             if let Some(value) = patch.search_text_in_images {
                 settings.search_text_in_images = value;
+            }
+            if let Some(value) = patch.check_received_with_virus_total {
+                settings.check_received_with_virus_total = value;
             }
             if let Some(value) = patch.text_format {
                 settings.text_format = value;

@@ -1,6 +1,7 @@
 //! Secrets (Access Key ID, Secret Access Key, session token, the Cloudflare
-//! and link shortener tokens, and the local API token) live only in Windows
-//! Credential Manager, never in the JSON config or the SQLite history.
+//! and link shortener tokens, the local API token and the VirusTotal API
+//! key) live only in Windows Credential Manager (the Secret Service on
+//! Linux), never in the JSON config or the SQLite history.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,9 @@ const LOCAL_API_ACCOUNT: &str = "token";
 /// History sync's data key, group and epoch (never the passphrase).
 const SYNC_SERVICE: &str = "com.getaktar.windows.sync";
 const SYNC_ACCOUNT: &str = "key";
+/// The VirusTotal API key received files are checked with.
+const VIRUS_TOTAL_SERVICE: &str = "com.getaktar.windows.virustotal";
+const VIRUS_TOTAL_ACCOUNT: &str = "apiKey";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,6 +181,25 @@ pub fn save_sync_key(grant: &crate::sync::SyncGrant) -> Result<(), CredentialErr
 pub fn load_sync_key() -> Option<crate::sync::SyncGrant> {
     let secret = entry(SYNC_SERVICE, SYNC_ACCOUNT).ok()?.get_secret().ok()?;
     serde_json::from_slice(&secret).ok()
+}
+
+/// The VirusTotal API key (Settings, Requests), only on this device.
+pub fn load_virus_total_key() -> Option<String> {
+    entry(VIRUS_TOTAL_SERVICE, VIRUS_TOTAL_ACCOUNT).ok()?.get_password().ok().filter(|key| !key.trim().is_empty())
+}
+
+/// Saves the key; an empty one removes it.
+pub fn save_virus_total_key(key: &str) -> Result<(), CredentialError> {
+    let entry = entry(VIRUS_TOTAL_SERVICE, VIRUS_TOTAL_ACCOUNT)?;
+    let key = key.trim();
+    if key.is_empty() {
+        return match entry.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error.into()),
+        };
+    }
+    entry.set_password(key)?;
+    Ok(())
 }
 
 pub fn delete_sync_key() -> Result<(), CredentialError> {

@@ -1014,6 +1014,22 @@ impl S3Provider {
         Ok(request.uri().to_string())
     }
 
+    /// A DELETE of `object_key` valid `seconds`: Share Once's page sends
+    /// it once the message is read (docs/share-pages.md, "Burn after
+    /// reading").
+    pub async fn presigned_delete(&self, object_key: &str, seconds: u64) -> Result<String, StorageError> {
+        let presigning = PresigningConfig::expires_in(Duration::from_secs(seconds)).map_err(|error| StorageError::Unknown(error.to_string()))?;
+        let request = self
+            .client
+            .delete_object()
+            .bucket(self.bucket())
+            .key(object_key)
+            .presigned(presigning)
+            .await
+            .map_err(|error| map_error(error, self.bucket()))?;
+        Ok(request.uri().to_string())
+    }
+
     /// The bucket's CORS rules; none when it has no configuration.
     pub async fn bucket_cors(&self) -> Result<Vec<crate::file_requests::CorsRule>, StorageError> {
         let output = match self.client.get_bucket_cors().bucket(self.bucket()).send().await {
@@ -1067,31 +1083,35 @@ impl S3Provider {
 }
 
 impl S3Provider {
-    /// Whether browsers on `origin` may already PUT `object_key`: the
-    /// preflight a browser sends before a file request's upload (see
+    /// Whether browsers on `origin` may already PUT (or DELETE)
+    /// `object_key`: the preflight a browser sends before a file request's
+    /// upload or a Share Once page's delete (see
     /// `file_requests::preflight_allows`), to the same URL the presigned
-    /// PUT targets. Unsigned, like the browser's. False when there's no
+    /// request targets. Unsigned, like the browser's. False when there's no
     /// answer.
-    pub async fn allows_browser_put(&self, origin: &str, object_key: &str, conditional: bool) -> bool {
-        let Ok(signed) = self.presigned_put(object_key, "application/octet-stream", conditional, 60).await else { return false };
+    pub async fn allows_browser(&self, origin: &str, object_key: &str, method: crate::file_requests::BrowserMethod) -> bool {
+        let signed = match method {
+            crate::file_requests::BrowserMethod::Put { conditional } => self.presigned_put(object_key, "application/octet-stream", conditional, 60).await,
+            crate::file_requests::BrowserMethod::Delete => self.presigned_delete(object_key, 60).await,
+        };
+        let Ok(signed) = signed else { return false };
         let Ok(mut url) = url::Url::parse(&signed) else { return false };
         url.set_query(None);
-        let request_headers = crate::file_requests::preflight_request_headers(conditional);
+        let request_headers = method.request_headers();
         let Ok(client) = crate::http::client_builder().timeout(Duration::from_secs(20)).build() else { return false };
-        let response = client
-            .request(reqwest::Method::OPTIONS, url)
-            .header("Origin", origin)
-            .header("Access-Control-Request-Method", "PUT")
-            .header("Access-Control-Request-Headers", request_headers.join(","))
-            .send()
-            .await;
+        let mut request = client.request(reqwest::Method::OPTIONS, url).header("Origin", origin).header("Access-Control-Request-Method", method.name());
+        // A DELETE sends no headers of its own.
+        if !request_headers.is_empty() {
+            request = request.header("Access-Control-Request-Headers", request_headers.join(","));
+        }
+        let response = request.send().await;
         let Ok(response) = response else { return false };
         let headers: Vec<(String, String)> = response
             .headers()
             .iter()
             .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
             .collect();
-        crate::file_requests::preflight_allows(response.status().as_u16(), &headers, origin, &request_headers)
+        crate::file_requests::preflight_allows(response.status().as_u16(), &headers, origin, method.name(), &request_headers)
     }
 }
 
@@ -1528,6 +1548,7 @@ mod tests {
             github_branch: None,
             immich_links: None,
             upload_provider: None,
+            page_theme: None,
         }
     }
 
@@ -1673,6 +1694,7 @@ mod live_tests {
             github_branch: None,
             immich_links: None,
             upload_provider: None,
+            page_theme: None,
         };
         // Moto takes any key unless it's started with authentication on.
         let credentials = StorageCredentials {

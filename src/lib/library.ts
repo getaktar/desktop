@@ -46,6 +46,18 @@ export interface Gallery {
   url: string | null;
 }
 
+/** Which gallery Edit Gallery… changes: one made with Share as Gallery, or
+ * one made at upload (the uploads that share its `.gallery.html` page). */
+export type GalleryTarget = { kind: "library"; id: string } | { kind: "upload"; destinationId: string; pageKey: string };
+
+export interface GalleryEdit {
+  destinationId: string;
+  /** In page order. */
+  memberIds: string[];
+  /** Other uploads of the destination Add Uploads… offers, newest first. */
+  candidateIds: string[];
+}
+
 export interface LibraryOverview {
   tags: Group[];
   collections: Group[];
@@ -253,6 +265,9 @@ export const libraryApi = {
   setGalleryClosed: (id: string, closed: boolean) => invoke<void>("gallery_set_closed", { id, closed }),
   deleteGallery: (id: string) => invoke<void>("gallery_delete", { id }),
   galleryLink: (id: string) => invoke<string>("gallery_link", { id }),
+  galleryEditLoad: (target: GalleryTarget) => invoke<GalleryEdit>("gallery_edit_load", { target }),
+  /** Writes the page again at its key with `ids`, in order. */
+  galleryEditSave: (target: GalleryTarget, ids: string[]) => invoke<void>("gallery_edit_save", { target, ids }),
 
   bucketMoveSplit: (destinationId: string, keys: string[]) => invoke<Split>("bucket_move_split", { destinationId, keys }),
   bucketMoveMany: (operationId: string, destinationId: string, keys: string[], folder: string) =>

@@ -1938,3 +1938,28 @@ body {
 .sync-status-button {
   white-space: nowrap;
 }
+
+/* Page Look's colour well next to the Accent Colour field. */
+.accent-swatch {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--colorNeutralStroke1);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+/* Edit Gallery's list of files. */
+.gallery-edit-list {
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+}
+
+.gallery-edit-row {
+  cursor: grab;
+}
+
+.gallery-edit-dragged {
+  opacity: 0.5;
+}

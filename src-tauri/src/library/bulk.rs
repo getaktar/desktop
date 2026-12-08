@@ -434,7 +434,7 @@ fn report_from<T>(core: &SharedCore, operation_id: &str, results: Vec<(String, R
     (report, values)
 }
 
-fn storage_for(core: &SharedCore, destination_id: &str) -> Result<(DestinationConfig, Backend), String> {
+pub(crate) fn storage_for(core: &SharedCore, destination_id: &str) -> Result<(DestinationConfig, Backend), String> {
     let destination = core.destinations.find(Some(destination_id)).filter(|destination| destination.id == destination_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
     let credentials = crate::credentials::load(&destination.id).map_err(|error| error.to_string())?;
     let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
@@ -869,7 +869,7 @@ pub fn gallery_hosts(core: &SharedCore, ids: &[String]) -> Vec<(String, String, 
 /// them at upload: on a keyed destination its link (public, or presigned
 /// when that destination copies temporary links) and its bucket thumbnail;
 /// on a custom uploader its public link and its own thumbnail.
-async fn gallery_file(core: &SharedCore, record: &UploadRecord, now: i64) -> Result<GalleryFile, String> {
+pub(crate) async fn gallery_file(core: &SharedCore, record: &UploadRecord, now: i64) -> Result<GalleryFile, String> {
     let (destination, storage) = storage_for(core, &record.destination_id)?;
     let seconds = destination.temporary_link_seconds();
     let signed = |key: String, public: String| {
@@ -1024,7 +1024,7 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
         return Err(t!("None of these can be in a gallery."));
     }
     let page_expires_at = days.map(|days| crate::expiry::expires_at(now, days));
-    let page = gallery_page(&files, now, page_expires_at);
+    let page = gallery_page(&files, now, page_expires_at).with_look(host.page_theme.as_ref());
     let key = gallery_page_key(days);
     storage.put_page(&key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
@@ -1077,11 +1077,11 @@ pub async fn set_gallery_closed(core: &SharedCore, gallery_id: &str, closed: boo
     if gallery.closed == closed {
         return Ok(());
     }
-    let (_, storage) = storage_for(core, &gallery.destination_id)?;
+    let (host, storage) = storage_for(core, &gallery.destination_id)?;
     let aside = crate::share_page::closed_key(&gallery.page_key);
     if closed {
         storage.copy(&gallery.page_key, &aside).await.map_err(|error| error.to_string())?;
-        let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis());
+        let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis()).with_look(host.page_theme.as_ref());
         storage.put_page(&gallery.page_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     } else {
         storage.copy(&aside, &gallery.page_key).await.map_err(|error| error.to_string())?;

@@ -12,6 +12,7 @@
 pub mod bulk;
 pub mod commands;
 pub mod fold;
+pub mod gallery_edit;
 pub mod search;
 pub mod stats;
 pub mod store;

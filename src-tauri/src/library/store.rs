@@ -773,6 +773,15 @@ impl LibraryStore {
         Ok(())
     }
 
+    /// Edit Gallery...: its files, in page order, and its title.
+    pub fn set_gallery_members(&self, id: &str, member_ids: &[String], title: &str, now: i64) -> Result<()> {
+        self.lock().execute(
+            "UPDATE galleries SET member_ids = ?2, title = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id, serde_json::to_string(member_ids).unwrap_or_else(|_| "[]".into()), title, now],
+        )?;
+        Ok(())
+    }
+
     /// Delete Page, and a gallery past its expiry: tombstoned.
     pub fn delete_gallery(&self, id: &str, now: i64) -> Result<()> {
         self.lock().execute("UPDATE galleries SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL", params![id, now])?;

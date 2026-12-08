@@ -1856,6 +1856,7 @@ impl PageSource<'_> {
             }
         }
         page.expires = expires.map(crate::share_page::iso8601);
+        let page = page.with_look(destination.page_theme.as_ref());
         let write_key = history.page_write_key(&destination.id, &page_key);
         self.provider.put_page(&write_key, crate::share_page::build_page(&page)).await?;
         let fragment = self.encryption.filter(|key| !key.is_password()).map(|key| format!("#k={}", key.encoded_key()));
@@ -2739,7 +2740,7 @@ async fn write_gallery(core: &SharedCore, files: &[GalleryFile]) -> Result<Strin
         .filter_map(|file| core.history.get(&file.record_id).and_then(|record| record.expires_at))
         .chain(seconds.map(|seconds| now + seconds as i64 * 1000))
         .min();
-    let mut page = Page::new(Kind::Gallery, &crate::i18n::current(), now);
+    let mut page = Page::new(Kind::Gallery, &crate::i18n::current(), now).with_look(destination.page_theme.as_ref());
     page.files = Some(page_files);
     page.expires = expires.map(crate::share_page::iso8601);
     let key = crate::share_page::gallery_key(&first.object_key);
@@ -2972,7 +2973,7 @@ pub async fn close_page_link(core: &SharedCore, record_id: &str) -> Result<(), S
     let (record, destination, storage) = page_context(core, record_id)?;
     let Some(page_key) = record.share_page_key.as_deref().filter(|_| !record.share_page_closed) else { return Ok(()) };
     storage.copy(page_key, &crate::share_page::closed_key(page_key)).await.map_err(|error| error.to_string())?;
-    let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis());
+    let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis()).with_look(destination.page_theme.as_ref());
     storage.put_page(page_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     core.history.set_page_closed(&destination.id, page_key, true);
     core.notify(events::HISTORY_CHANGED);

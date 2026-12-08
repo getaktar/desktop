@@ -200,6 +200,7 @@ mod tests {
             github_branch: None,
             immich_links: None,
             upload_provider: None,
+            page_theme: None,
         }
     }
 

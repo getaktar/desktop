@@ -329,6 +329,7 @@ function GeneralSettings() {
           </CardRow>
         </Card>
       </SettingsSection>
+      <RequestsSection settings={settings} />
       <TextInImagesSection settings={settings} />
       <ThumbnailsSection />
     </SettingsPage>
@@ -401,6 +402,62 @@ function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], ca
 /** Search Text in Images (the Mac repo's docs/library.md, part 5): the
  * setting, how many images are indexed, Index Older Uploads, Rebuild and
  * Clear. */
+/** Settings > General > Requests: received files checked with VirusTotal
+ * (docs/share-pages.md, "Checking received files"). Only each file's
+ * SHA-256 is sent; the key stays in the credential store. */
+function RequestsSection({ settings }: { settings: Settings }) {
+  const { t } = useI18n();
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [key, setKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.hasVirusTotalKey().then(setHasKey).catch(() => setHasKey(false));
+  }, []);
+  const saveKey = (value: string) => {
+    setError(null);
+    api
+      .setVirusTotalKey(value)
+      .then(() => {
+        setHasKey(value.trim() !== "");
+        setKey("");
+      })
+      .catch((failure) => setError(errorMessage(failure)));
+  };
+  const enabled = settings.checkReceivedWithVirusTotal ?? false;
+  return (
+    <SettingsSection title={t("Requests")}>
+      <Card>
+        <ToggleRow
+          title={t("Check Received Files with VirusTotal")}
+          subtitle={t("Looks up each file a request receives by its SHA-256; the file itself is never sent. A file flagged by any engine is deleted. Files whose type doesn’t match their extension are always refused when a request asks for file types.")}
+          checked={enabled}
+          onChange={(value) => api.updateSettings({ checkReceivedWithVirusTotal: value })}
+        />
+        {enabled && (
+          <CardRow
+            title={t("VirusTotal API Key")}
+            subtitle={error ?? (hasKey ? t("Saved on this device.") : t("Without a key, files aren’t looked up."))}
+          >
+            <div className="inline-row">
+              <Input
+                type="password"
+                value={key}
+                placeholder={hasKey ? "••••••••" : t("API key")}
+                spellCheck={false}
+                onChange={(_, data) => setKey(data.value)}
+              />
+              <Button disabled={key.trim() === ""} onClick={() => saveKey(key)}>
+                {t("Save")}
+              </Button>
+              {hasKey && <Button onClick={() => saveKey("")}>{t("Remove")}</Button>}
+            </div>
+          </CardRow>
+        )}
+      </Card>
+    </SettingsSection>
+  );
+}
+
 function TextInImagesSection({ settings }: { settings: Settings }) {
   const { t, locale } = useI18n();
   const [status] = useTextIndexStatus();

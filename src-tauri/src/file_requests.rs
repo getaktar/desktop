@@ -278,12 +278,14 @@ pub struct CorsRule {
     pub max_age_seconds: Option<i32>,
 }
 
-/// The rule that lets the page at `origin` send files.
+/// The rule that lets the page at `origin` send files, and a Share Once
+/// page delete what it showed (docs/share-pages.md part 7). A rule with
+/// PUT alone, from an older version, is rewritten with this one.
 pub fn request_rule(origin: &str) -> CorsRule {
     CorsRule {
         id: Some(CORS_RULE_ID.into()),
         allowed_origins: vec![origin.to_string()],
-        allowed_methods: vec!["PUT".into()],
+        allowed_methods: vec!["PUT".into(), "DELETE".into()],
         allowed_headers: vec!["content-type".into(), "if-none-match".into()],
         expose_headers: vec!["etag".into()],
         max_age_seconds: Some(3600),
@@ -330,6 +332,31 @@ fn covers(rule: &CorsRule, wanted: &CorsRule) -> bool {
         && has_all(&rule.expose_headers, &wanted.expose_headers)
 }
 
+/// What a page sends to the bucket from the browser: a request page's PUTs
+/// or a Share Once page's DELETEs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserMethod {
+    Put { conditional: bool },
+    Delete,
+}
+
+impl BrowserMethod {
+    pub fn name(self) -> &'static str {
+        match self {
+            BrowserMethod::Put { .. } => "PUT",
+            BrowserMethod::Delete => "DELETE",
+        }
+    }
+
+    /// The headers it sends besides the simple ones (none for a DELETE).
+    pub fn request_headers(self) -> Vec<&'static str> {
+        match self {
+            BrowserMethod::Put { conditional } => preflight_request_headers(conditional),
+            BrowserMethod::Delete => Vec::new(),
+        }
+    }
+}
+
 /// The headers the page sends with each PUT, lowercased: `if-none-match`
 /// only when the slots are conditional.
 pub fn preflight_request_headers(conditional: bool) -> Vec<&'static str> {
@@ -344,7 +371,7 @@ pub fn preflight_request_headers(conditional: bool) -> Vec<&'static str> {
 /// `request_headers`: a 2xx answer whose Allow-Origin is the origin (or
 /// `*`), whose Allow-Methods has PUT (or `*`) and whose Allow-Headers has
 /// every header (or `*`). Header names are matched case-insensitively.
-pub fn preflight_allows(status: u16, headers: &[(String, String)], origin: &str, request_headers: &[&str]) -> bool {
+pub fn preflight_allows(status: u16, headers: &[(String, String)], origin: &str, method: &str, request_headers: &[&str]) -> bool {
     if !(200..300).contains(&status) {
         return false;
     }
@@ -363,7 +390,7 @@ pub fn preflight_allows(status: u16, headers: &[(String, String)], origin: &str,
         return false;
     }
     let methods = list("Access-Control-Allow-Methods");
-    if !methods.contains("*") && !methods.contains("put") {
+    if !methods.contains("*") && !methods.contains(&method.to_ascii_lowercase()) {
         return false;
     }
     let allowed_headers = list("Access-Control-Allow-Headers");
@@ -466,7 +493,7 @@ pub async fn create(core: &SharedCore, new: NewRequest) -> Result<FileRequest, C
     let provider = storage.s3_if(destination.capabilities().file_requests).ok_or(StorageError::Unsupported)?;
     let id = new_id();
     let conditional = destination.capabilities().conditional_writes;
-    ensure_cors(core, provider, &destination, &slot_keys(&id, 1).0, conditional).await?;
+    ensure_cors(core, provider, &destination, &slot_keys(&id, 1).0, BrowserMethod::Put { conditional }).await?;
 
     let now = crate::util::now_millis();
     let expires = now + new.seconds as i64 * 1000;
@@ -480,7 +507,7 @@ pub async fn create(core: &SharedCore, new: NewRequest) -> Result<FileRequest, C
     }
     let title = clipped(&new.title, MAX_TITLE_CHARS);
     let note = clipped(&new.note, MAX_NOTE_CHARS);
-    let mut page = crate::share_page::Page::new(crate::share_page::Kind::Request, &crate::i18n::current(), now);
+    let mut page = crate::share_page::Page::new(crate::share_page::Kind::Request, &crate::i18n::current(), now).with_look(destination.page_theme.as_ref());
     page.expires = Some(crate::share_page::iso8601(expires));
     page.request = Some(crate::share_page::Request { title: title.clone(), note: note.clone(), max_bytes: new.max_bytes, conditional, slots, accept: accept.clone() });
     let page_key = page_key(&id);
@@ -572,7 +599,7 @@ pub async fn extend(core: &SharedCore, id: &str, seconds: u64) -> Result<Extensi
     let now = crate::util::now_millis();
     let expires = now + seconds as i64 * 1000;
     let created = crate::util::parse_iso8601(&request.created_at).unwrap_or(now);
-    let mut page = crate::share_page::Page::new(crate::share_page::Kind::Request, &crate::i18n::current(), created);
+    let mut page = crate::share_page::Page::new(crate::share_page::Kind::Request, &crate::i18n::current(), created).with_look(destination.page_theme.as_ref());
     page.expires = Some(crate::share_page::iso8601(expires));
     page.request = Some(crate::share_page::Request {
         title: request.title.clone(),
@@ -605,11 +632,14 @@ pub async fn extend(core: &SharedCore, id: &str, seconds: u64) -> Result<Extensi
 /// once per destination and origin. When the key may not read or write
 /// the bucket's CORS rules, the rule may still be there (added in the
 /// provider's dashboard): a browser's preflight to `file_key` decides.
-async fn ensure_cors(core: &SharedCore, provider: &S3Provider, destination: &DestinationConfig, file_key: &str, conditional: bool) -> Result<(), CreateError> {
+/// For a DELETE (Share Once) the rule is checked each time: an origin
+/// remembered by an older version had a rule without DELETE.
+pub(crate) async fn ensure_cors(core: &SharedCore, provider: &S3Provider, destination: &DestinationConfig, file_key: &str, method: BrowserMethod) -> Result<(), CreateError> {
     let (Some(page), Some(target)) = (page_origin(destination), crate::storage::object_origin(destination)) else {
         return Err(t!("The endpoint URL is not valid.").into());
     };
-    if page == target || destination.request_cors_origin.as_deref() == Some(page.as_str()) {
+    let remembered = destination.request_cors_origin.as_deref() == Some(page.as_str()) && method != BrowserMethod::Delete;
+    if page == target || remembered {
         return Ok(());
     }
     let result = match provider.bucket_cors().await {
@@ -623,8 +653,11 @@ async fn ensure_cors(core: &SharedCore, provider: &S3Provider, destination: &Des
         }
     };
     if let Err(error) = result {
-        if !provider.allows_browser_put(&page, file_key, conditional).await {
-            let mut message = t!("This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.", page);
+        if !provider.allows_browser(&page, file_key, method).await {
+            let mut message = match method {
+                BrowserMethod::Put { .. } => t!("This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.", page),
+                BrowserMethod::Delete => t!("This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.", page),
+            };
             if let Some(hint) = cors_hint(&error, destination.preset, &destination.bucket) {
                 message.push_str("\n\n");
                 message.push_str(&hint);
@@ -664,17 +697,21 @@ pub async fn check_all(core: &SharedCore) {
         let Ok(credentials) = crate::credentials::load(&destination.id) else { continue };
         let Ok(provider) = crate::storage::backend(&destination, &credentials) else { continue };
         match collect(core, &provider, &destination, &request, now).await {
-            Ok(found) if found.is_empty() => {}
-            Ok(found) => {
+            Ok((found, refused)) if found.is_empty() && refused.is_empty() => {}
+            Ok((found, refused)) => {
                 let title = if request.title.is_empty() { t!("File Request") } else { request.title.clone() };
-                let mut body = if found.len() == 1 { t!("Received 1 file") } else { t!("Received {0} files", found.len()) };
+                let mut lines = Vec::new();
+                if !found.is_empty() {
+                    lines.push(if found.len() == 1 { t!("Received 1 file") } else { t!("Received {0} files", found.len()) });
+                }
                 // One file with a message: the message too.
                 if let [Collected { note: Some(note), .. }] = found.as_slice() {
-                    body.push('\n');
-                    body.push_str(&crate::request_webhook::quoted(note));
+                    lines.push(crate::request_webhook::quoted(note));
                 }
-                crate::uploads::show_notification(core, &title, &body);
-                if let Some(webhook) = request.webhook.clone() {
+                lines.extend(crate::received_check::refused_line(&refused));
+                crate::uploads::show_notification(core, &title, &lines.join("\n"));
+                // The notify URL hears only of files that made it.
+                if let Some(webhook) = request.webhook.clone().filter(|_| !found.is_empty()) {
                     let temporary_links = destination.temporary_link_seconds().is_some();
                     tauri::async_runtime::spawn(notify_webhook(webhook, request.clone(), found, temporary_links));
                 }
@@ -716,8 +753,9 @@ async fn notify_webhook(url: String, request: FileRequest, found: Vec<Collected>
     crate::request_webhook::send(&url, &request, &files).await;
 }
 
-/// Starts collecting each slot that has a file; returns them.
-async fn collect(core: &SharedCore, provider: &Backend, destination: &DestinationConfig, request: &FileRequest, now: i64) -> Result<Vec<Collected>, StorageError> {
+/// Starts collecting each slot that has a file; returns them, and why
+/// the files the checks refused were (`received_check`).
+async fn collect(core: &SharedCore, provider: &Backend, destination: &DestinationConfig, request: &FileRequest, now: i64) -> Result<(Vec<Collected>, Vec<crate::received_check::Refusal>), StorageError> {
     let mut objects = Vec::new();
     let mut token = None;
     loop {
@@ -729,6 +767,10 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
         }
     }
     let mut found = Vec::new();
+    let mut refused = Vec::new();
+    // Checked only when it's on and there's a key.
+    let virus_total_key = core.settings.get().check_received_with_virus_total.then(crate::credentials::load_virus_total_key).flatten();
+    let typed = request.accept.as_deref().is_some_and(|accept| !accept.is_empty());
     for index in 1..=request.slot_count {
         let SlotState::Ready { has_meta, size } = slot_state(&objects, &request.id, index, now) else { continue };
         let busy = format!("{}/{index}", request.id);
@@ -784,6 +826,16 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
                 continue;
             }
         }
+        // Its bytes aren't its type, or VirusTotal knows it as malicious:
+        // deleted with its metadata, never uploaded.
+        if let Some(refusal) = crate::received_check::check(&path, &name, typed, virus_total_key.as_deref()).await {
+            log::info!("Refused a file sent to request {}: {}", request.id, refusal.reason());
+            let _ = std::fs::remove_dir_all(&folder);
+            let _ = provider.delete_many(&[file_key, meta_key]).await;
+            core.requests.collecting.lock().unwrap().remove(&busy);
+            refused.push(refusal);
+            continue;
+        }
         let input = UploadInput {
             original_filename: name.clone(),
             temporary_folder: Some(folder),
@@ -833,7 +885,7 @@ async fn collect(core: &SharedCore, provider: &Backend, destination: &Destinatio
             core.requests.collecting.lock().unwrap().remove(&busy);
         });
     }
-    Ok(found)
+    Ok((found, refused))
 }
 
 /// "Close Now": everything under the request's folder is deleted (the link
@@ -1011,11 +1063,14 @@ mod tests {
         assert_eq!(merged_cors(&[without_id.clone(), other.clone()], origin), None);
         let narrower = CorsRule { allowed_headers: vec!["content-type".into()], ..without_id };
         assert_eq!(merged_cors(&[narrower, other.clone()], origin).unwrap(), vec![request_rule(origin), other.clone()]);
+        // The rule an older version wrote (PUT only) gets DELETE.
+        let put_only = CorsRule { allowed_methods: vec!["PUT".into()], ..request_rule(origin) };
+        assert_eq!(merged_cors(&[put_only], origin).unwrap(), vec![request_rule(origin)]);
         // The JSON shown when the bucket refuses.
         let json = serde_json::to_string(&request_rule(origin)).unwrap();
         assert_eq!(
             json,
-            r#"{"ID":"aktar-file-requests","AllowedOrigins":["https://cdn.example.com"],"AllowedMethods":["PUT"],"AllowedHeaders":["content-type","if-none-match"],"ExposeHeaders":["etag"],"MaxAgeSeconds":3600}"#
+            r#"{"ID":"aktar-file-requests","AllowedOrigins":["https://cdn.example.com"],"AllowedMethods":["PUT","DELETE"],"AllowedHeaders":["content-type","if-none-match"],"ExposeHeaders":["etag"],"MaxAgeSeconds":3600}"#
         );
     }
 
@@ -1035,37 +1090,45 @@ mod tests {
             ("Access-Control-Allow-Methods", "PUT"),
             ("Access-Control-Allow-Headers", "content-type,if-none-match"),
         ]);
-        assert!(preflight_allows(200, &full, origin, &both));
+        assert!(preflight_allows(200, &full, origin, "PUT", &both));
         // Names and values in any case, lists with spaces.
         let mixed = reply(&[
             ("access-control-allow-origin", origin),
             ("ACCESS-CONTROL-ALLOW-METHODS", "GET, put"),
             ("Access-Control-Allow-Headers", "Content-Type, If-None-Match"),
         ]);
-        assert!(preflight_allows(204, &mixed, origin, &both));
+        assert!(preflight_allows(204, &mixed, origin, "PUT", &both));
         // Wildcards.
         let wildcards = reply(&[("Access-Control-Allow-Origin", "*"), ("Access-Control-Allow-Methods", "*"), ("Access-Control-Allow-Headers", "*")]);
-        assert!(preflight_allows(200, &wildcards, origin, &both));
+        assert!(preflight_allows(200, &wildcards, origin, "PUT", &both));
         // Content-Type alone is enough when the slots aren't conditional.
         let content_type = reply(&[("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", "PUT"), ("Access-Control-Allow-Headers", "content-type")]);
-        assert!(preflight_allows(200, &content_type, origin, &plain));
-        assert!(!preflight_allows(200, &content_type, origin, &both));
+        assert!(preflight_allows(200, &content_type, origin, "PUT", &plain));
+        assert!(!preflight_allows(200, &content_type, origin, "PUT", &both));
 
         // Refusals.
-        assert!(!preflight_allows(400, &[], origin, &plain));
-        assert!(!preflight_allows(403, &full, origin, &both));
+        assert!(!preflight_allows(400, &[], origin, "PUT", &plain));
+        assert!(!preflight_allows(403, &full, origin, "PUT", &both));
         let other_origin = reply(&[
             ("Access-Control-Allow-Origin", "https://example.com"),
             ("Access-Control-Allow-Methods", "PUT"),
             ("Access-Control-Allow-Headers", "content-type,if-none-match"),
         ]);
-        assert!(!preflight_allows(200, &other_origin, origin, &both));
+        assert!(!preflight_allows(200, &other_origin, origin, "PUT", &both));
         let get_only = reply(&[("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", "GET, HEAD"), ("Access-Control-Allow-Headers", "*")]);
-        assert!(!preflight_allows(200, &get_only, origin, &both));
+        assert!(!preflight_allows(200, &get_only, origin, "PUT", &both));
         let no_origin = reply(&[("Access-Control-Allow-Methods", "PUT"), ("Access-Control-Allow-Headers", "*")]);
-        assert!(!preflight_allows(200, &no_origin, origin, &both));
+        assert!(!preflight_allows(200, &no_origin, origin, "PUT", &both));
         let no_headers = reply(&[("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", "PUT")]);
-        assert!(!preflight_allows(200, &no_headers, origin, &plain));
+        assert!(!preflight_allows(200, &no_headers, origin, "PUT", &plain));
+
+        // A Share Once page's DELETE sends no headers of its own.
+        let delete = BrowserMethod::Delete;
+        assert_eq!(delete.request_headers(), Vec::<&str>::new());
+        let deletes = reply(&[("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", "PUT, DELETE")]);
+        assert!(preflight_allows(200, &deletes, origin, delete.name(), &delete.request_headers()));
+        assert!(!preflight_allows(200, &full, origin, delete.name(), &delete.request_headers()));
+        assert!(preflight_allows(200, &wildcards, origin, "DELETE", &[]));
     }
 
     #[test]

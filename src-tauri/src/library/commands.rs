@@ -313,6 +313,18 @@ pub async fn gallery_delete(core: Core<'_>, id: String) -> Result<(), String> {
     bulk::delete_gallery(&core, &id).await
 }
 
+/// Edit Gallery...: its files in order and the uploads that can be added.
+#[tauri::command]
+pub async fn gallery_edit_load(core: Core<'_>, target: super::gallery_edit::GalleryTarget) -> Result<super::gallery_edit::GalleryEdit, String> {
+    super::gallery_edit::load(&core, &target).await
+}
+
+/// Edit Gallery...'s Save: the page written again with these files.
+#[tauri::command]
+pub async fn gallery_edit_save(core: Core<'_>, target: super::gallery_edit::GalleryTarget, ids: Vec<String>) -> Result<(), String> {
+    super::gallery_edit::save(&core, &target, ids).await
+}
+
 /// The gallery's link, signed again where the host copies temporary links.
 #[tauri::command]
 pub async fn gallery_link(core: Core<'_>, id: String) -> Result<String, String> {

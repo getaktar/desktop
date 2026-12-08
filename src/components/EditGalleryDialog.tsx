@@ -1,0 +1,241 @@
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
+  Text,
+} from "@fluentui/react-components";
+import { ArrowDownRegular, ArrowUpRegular, DismissRegular, StarRegular } from "@fluentui/react-icons";
+import { useEffect, useState } from "react";
+
+import { errorMessage, type UploadRecord } from "../lib/api";
+import { formatBytes } from "../lib/format";
+import { useHistory } from "../lib/hooks";
+import { useI18n } from "../lib/i18n";
+import { libraryApi, type GalleryTarget } from "../lib/library";
+import { Thumbnail } from "./FileVisuals";
+
+/** A gallery holds at most this many files (bulk.rs MAX_GALLERY_FILES). */
+const maxGalleryFiles = 200;
+
+/** Moves the item at `from` to `to`. */
+export function moved<T>(items: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items;
+  const next = [...items];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
+/** Edit Gallery… (docs/share-pages.md, part 7, "Edit a gallery"): the
+ * gallery's files in order, Move Up/Down or drag, Remove, Add Uploads… of
+ * the same destination, and Set as Cover (first: the page's image and
+ * first tile). Save writes the page again at the same link. */
+export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget | null; onClose: () => void }) {
+  const { t, locale } = useI18n();
+  const [records] = useHistory();
+  const [ids, setIds] = useState<string[] | null>(null);
+  const [candidates, setCandidates] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [dragged, setDragged] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setIds(null);
+    setError(null);
+    setAdding(false);
+    setSaving(false);
+    if (!target) return;
+    let current = true;
+    libraryApi
+      .galleryEditLoad(target)
+      .then((edit) => {
+        if (!current) return;
+        setIds(edit.memberIds);
+        setCandidates(edit.candidateIds);
+      })
+      .catch((failure) => current && setError(errorMessage(failure)));
+    return () => {
+      current = false;
+    };
+  }, [target]);
+
+  const recordOf = (id: string) => records.find((record) => record.id === id);
+  const members = (ids ?? []).map((id) => ({ id, record: recordOf(id) }));
+  const addable = candidates.filter((id) => !(ids ?? []).includes(id)).map(recordOf).filter((record): record is UploadRecord => record !== undefined);
+
+  const save = async () => {
+    if (!target || !ids) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await libraryApi.galleryEditSave(target, ids);
+      onClose();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const row = (id: string, record: UploadRecord | undefined, index: number) => (
+    <div
+      key={id}
+      className={`row record-row gallery-edit-row ${dragged === index ? "gallery-edit-dragged" : ""}`}
+      draggable
+      onDragStart={(event) => {
+        setDragged(index);
+        event.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(event) => {
+        if (dragged === null) return;
+        event.preventDefault();
+        if (dragged !== index) {
+          setIds((current) => (current ? moved(current, dragged, index) : current));
+          setDragged(index);
+        }
+      }}
+      onDragEnd={() => setDragged(null)}
+    >
+      {record ? <Thumbnail record={record} size={36} /> : <div className="thumb thumb-icon" style={{ width: 36, height: 36 }} />}
+      <span className="row-text">
+        <Text className="ellipsis">{record?.localFilename ?? t("Removed from history")}</Text>
+        <Text size={200} className="secondary ellipsis">
+          {index === 0 ? t("Cover") : record ? formatBytes(record.byteSize, locale) : ""}
+        </Text>
+      </span>
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={<StarRegular />}
+        disabled={index === 0}
+        aria-label={t("Set as Cover")}
+        title={t("Set as Cover")}
+        onClick={() => setIds((current) => (current ? moved(current, index, 0) : current))}
+      />
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={<ArrowUpRegular />}
+        disabled={index === 0}
+        aria-label={t("Move Up")}
+        title={t("Move Up")}
+        onClick={() => setIds((current) => (current ? moved(current, index, index - 1) : current))}
+      />
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={<ArrowDownRegular />}
+        disabled={index === members.length - 1}
+        aria-label={t("Move Down")}
+        title={t("Move Down")}
+        onClick={() => setIds((current) => (current ? moved(current, index, index + 1) : current))}
+      />
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={<DismissRegular />}
+        aria-label={t("Remove")}
+        title={t("Remove")}
+        onClick={() => setIds((current) => (current ? current.filter((other) => other !== id) : current))}
+      />
+    </div>
+  );
+
+  return (
+    <Dialog open={target !== null} onOpenChange={(_, data) => !data.open && onClose()}>
+      <DialogSurface className="request-surface">
+        <DialogBody>
+          <DialogTitle>{adding ? t("Add Uploads") : t("Edit Gallery")}</DialogTitle>
+          <DialogContent className="request-content">
+            {ids === null && !error ? (
+              <Spinner />
+            ) : adding ? (
+              <div className="list gallery-edit-list">
+                {addable.length === 0 && <Text className="secondary">{t("No other uploads of this destination can be added.")}</Text>}
+                {addable.map((record) => (
+                  <div key={record.id} className="row record-row gallery-edit-row">
+                    <Checkbox
+                      checked={picked.includes(record.id)}
+                      onChange={(_, data) => setPicked((current) => (data.checked ? [...current, record.id] : current.filter((id) => id !== record.id)))}
+                    />
+                    <Thumbnail record={record} size={36} />
+                    <span className="row-text">
+                      <Text className="ellipsis">{record.localFilename}</Text>
+                      <Text size={200} className="secondary ellipsis">
+                        {formatBytes(record.byteSize, locale)}
+                      </Text>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <>
+                <div className="list gallery-edit-list">{members.map(({ id, record }, index) => row(id, record, index))}</div>
+                {members.length === 0 && (
+                  <Text size={200} className="secondary">
+                    {t("With no files left, saving closes the gallery’s link.")}
+                  </Text>
+                )}
+                <Text size={200} className="secondary">
+                  {t("The first file is the cover: the page’s preview image and first tile. Saving keeps the link; a removed file stays uploaded.")}
+                </Text>
+              </>
+            )}
+            {error && (
+              <MessageBar intent="error" layout="multiline">
+                <MessageBarBody>{error}</MessageBarBody>
+              </MessageBar>
+            )}
+          </DialogContent>
+          <DialogActions>
+            {adding ? (
+              <>
+                <Button appearance="secondary" onClick={() => setAdding(false)}>
+                  {t("Cancel")}
+                </Button>
+                <Button
+                  appearance="primary"
+                  disabled={picked.length === 0}
+                  onClick={() => {
+                    setIds((current) => [...(current ?? []), ...picked].slice(0, maxGalleryFiles));
+                    setAdding(false);
+                  }}
+                >
+                  {t("Add")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  disabled={ids === null || (ids?.length ?? 0) >= maxGalleryFiles}
+                  onClick={() => {
+                    setPicked([]);
+                    setAdding(true);
+                  }}
+                >
+                  {t("Add Uploads…")}
+                </Button>
+                <Button appearance="secondary" onClick={onClose}>
+                  {t("Cancel")}
+                </Button>
+                <Button appearance="primary" disabled={ids === null || saving} icon={saving ? <Spinner size="tiny" /> : undefined} onClick={save}>
+                  {t("Save")}
+                </Button>
+              </>
+            )}
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}

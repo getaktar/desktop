@@ -32,6 +32,7 @@ import {
   ScreenshotRegular,
   SettingsRegular,
   MailInboxArrowDownRegular,
+  ChatLockRegular,
   TimerRegular,
   TrayItemRemoveRegular,
   WifiOffRegular,
@@ -44,6 +45,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog, MenuEntries, type MenuEntry } from "../components/Dialogs";
 import { QrCodeDialog } from "../components/QrCodeDialog";
 import { RequestFilesDialog } from "../components/RequestFilesDialog";
+import { ShareOnceDialog } from "../components/ShareOnceDialog";
 import { shortLinkMenu } from "../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../components/temporaryLinkMenu";
 import { ExpiryBadge, FileIcon, Thumbnail } from "../components/FileVisuals";
@@ -51,6 +53,7 @@ import { JobStatusLine } from "../components/JobStatus";
 import {
   api,
   canDo,
+  canShareOnce,
   effectiveDeleteAfterDays,
   canDeleteRemotely,
   destinationOf,
@@ -98,6 +101,7 @@ export default function Panel() {
   const [shareX] = useLive<ShareXStatus | null>(sharex.status, [events.settingsChanged, events.destinationsChanged], null);
   const [isSettingUpExpiry, setIsSettingUpExpiry] = useState(false);
   const [requestingFiles, setRequestingFiles] = useState(false);
+  const [sharingOnce, setSharingOnce] = useState(false);
   const [isTargeted, setIsTargeted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -114,6 +118,15 @@ export default function Panel() {
   }, []);
 
   useTauriEvent(events.panelShown, () => setNotice(null));
+  // Share Text Once… from the tray.
+  const takeShareOnce = () => {
+    api
+      .takeShareOnceRequest()
+      .then((requested) => requested && setSharingOnce(true))
+      .catch(() => {});
+  };
+  useEffect(takeShareOnce, []);
+  useTauriEvent(events.shareOnceRequested, takeShareOnce);
 
   const tRef = useRef(t);
   tRef.current = t;
@@ -192,6 +205,7 @@ export default function Panel() {
   const showsDeleteAfter = !currentDestination || canDo(currentDestination, "expiryRules");
   const showsLink = !currentDestination || canDo(currentDestination, "temporaryLinks");
   const canRequestFiles = destinations.some((destination) => canDo(destination, "fileRequests"));
+  const canShareTextOnce = destinations.some(canShareOnce);
 
   const setUpExpiry = async () => {
     if (!currentDestination) return;
@@ -291,6 +305,16 @@ export default function Panel() {
                   aria-label={t("Request Files…")}
                   title={t("Request Files…")}
                   onClick={() => setRequestingFiles(true)}
+                />
+              )}
+              {canShareTextOnce && (
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  icon={<ChatLockRegular />}
+                  aria-label={t("Share Text Once…")}
+                  title={t("Share Text Once…")}
+                  onClick={() => setSharingOnce(true)}
                 />
               )}
               <Button
@@ -429,6 +453,7 @@ export default function Panel() {
       )}
       <NameDialog request={names[0] ?? null} onResolved={refreshNames} />
       <RequestFilesDialog open={requestingFiles} onClose={() => setRequestingFiles(false)} />
+      <ShareOnceDialog open={sharingOnce} onClose={() => setSharingOnce(false)} />
       <PasswordDialog request={names.length === 0 ? (passwords[0] ?? null) : null} onResolved={refreshPasswords} />
     </div>
   );

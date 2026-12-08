@@ -97,6 +97,7 @@ import { ConnectionTestResult } from "./ConnectionTestResult";
 import { CustomUploaderFormSection } from "./CustomUploaderFormSection";
 import { ConfirmDialog } from "./Dialogs";
 import { HookEditor } from "./HookEditor";
+import { emptyPageLook, hasPageLookProblem, pageLookDraft, PageLookFormSection, pageThemeConfig, type PageLookDraft } from "./PageLookFormSection";
 import { ShortcutRecorder } from "./ShortcutRecorder";
 import { ShortLinksFormSection } from "./ShortLinksFormSection";
 import {
@@ -299,6 +300,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   /** Deleted files go to the bucket's trash first (src-tauri/src/trash.rs). */
   const [trash, setTrash] = useState(true);
   const [encryption, setEncryption] = useState<EncryptionMode | null>(null);
+  /** Page Look: how pages written for it look. */
+  const [pageLook, setPageLook] = useState<PageLookDraft>(emptyPageLook);
   const [expiryDays, setExpiryDays] = useState(0);
   const [imageMetadata, setImageMetadata] = useState<ImageMetadataPolicy>("removeLocation");
   const [folderUpload, setFolderUpload] = useState<FolderUploadMode>("zip");
@@ -405,6 +408,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setSharePage(initial?.sharePage ?? false);
     setTrash(usesTrash(initial ?? undefined));
     setEncryption(initial?.encryption ?? null);
+    setPageLook(pageLookDraft(initial?.pageTheme));
     setExpiryDays(initial?.expiryDays ?? settings?.deleteAfterDays ?? 0);
     setImageMetadata(initial?.imageMetadata ?? "removeLocation");
     setFolderUpload(initial?.folderUpload ?? "zip");
@@ -551,9 +555,12 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
       formProblem(shortLinks, shortLinkProviders, savedShortLinkProvider !== null && savedShortLinkProvider === shortLinks.providerId, t) !== null);
   /** A provider's token (Imgur's Client ID) is required for a new one. */
   const providerTokenMissing = pickedUploadProvider !== undefined && pickedUploadProvider.token.required && existing === null && httpToken.trim() === "";
+  /** Pages are written here: share pages, encrypted links or requests. */
+  const writesPages = capabilities.sharePages || capabilities.fileRequests;
   const canSave =
     name.trim() !== "" &&
     extensionsProblem === null &&
+    !(writesPages && hasPageLookProblem(pageLook, t)) &&
     zoneProblem === null &&
     !shortLinksProblem &&
     hasBucket &&
@@ -600,6 +607,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     shortLinks: formSettings(shortLinks, shortLinkProviders, t),
     sharePage: (sharePage && capabilities.sharePages) || null,
     encryption: capabilities.sharePages ? encryption : null,
+    pageTheme: writesPages ? pageThemeConfig(pageLook) : null,
     // Set up again by the next request when the origin changes.
     requestCorsOrigin: existing?.requestCorsOrigin ?? null,
     sshHostKey: isSsh ? sshHostKey : null,
@@ -1593,6 +1601,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               </>
               )}
+              {writesPages && <PageLookFormSection draft={pageLook} onChange={setPageLook} />}
               {capabilities.keys && capabilities.copy && (
               <>
               <Text weight="semibold" className="form-heading">

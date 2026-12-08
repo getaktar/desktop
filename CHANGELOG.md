@@ -14,6 +14,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Copy text as. Plain text stays the default. Windows reads each word's
   place from its OCR, Linux from Tesseract's TSV output; both are checked
   against the Mac app's shared cases (src-tauri/src/text_format.rs).
+- Page Look per destination (Settings > Destinations, Page Look): a theme
+  (Light, Dark, Paper, Mono, Night, Ocean), an accent colour, a name, a
+  logo, a footer, an icon and Hide "Shared with Aktar". Every page Aktar
+  writes for the destination from then on carries it (`theme` and `brand`
+  in the page data), and it travels with the destination's QR transfer.
+- Share Text Once: the panel's new button or the tray's Share Text Once…
+  encrypts a message on this device and copies a link that opens it once.
+  After it's shown, the page deletes the message and itself with presigned
+  DELETE links (`burn.delete`); the link also stops working after 1 hour,
+  1 day or 7 days. History shows it as Share Once. The file request CORS
+  rule now allows PUT and DELETE, and a PUT-only rule is rewritten.
+- Edit Gallery… in the Library (Galleries and any upload of a gallery made
+  at upload): reorder by dragging or Move Up/Down, remove, add other
+  uploads of the same destination and set the cover. Saving writes the
+  page again at the same link; with no files left the link closes.
+- Checking received files: when a request asks for file types, a file
+  whose content doesn't match its extension (PNG, JPEG, GIF, WebP, PDF,
+  ZIP and Office, HEIC, MP4, MOV, MP3, WAV) is refused and deleted. Settings
+  > General > Requests can also look each file's SHA-256 up on VirusTotal
+  (API key in the credential store) and delete flagged ones. The
+  notification says how many files were refused and why.
 
 ## [0.22.0] - 2026-12-07
 

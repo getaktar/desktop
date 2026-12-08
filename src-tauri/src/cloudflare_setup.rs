@@ -172,6 +172,7 @@ pub fn destination(name: &str, account: &str, bucket: &str, public_base_url: &st
         github_branch: None,
         immich_links: None,
         upload_provider: None,
+        page_theme: None,
     }
 }
 

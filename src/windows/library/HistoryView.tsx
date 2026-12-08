@@ -36,6 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AlertDialog, ConfirmDialog, ContextMenu, MenuEntries, PromptDialog, type ContextMenuState, type MenuEntry } from "../../components/Dialogs";
 import { ExpiryBadge, FileIcon, Thumbnail, useThumbnailURL } from "../../components/FileVisuals";
+import { EditGalleryDialog } from "../../components/EditGalleryDialog";
 import { JobStatusLine } from "../../components/JobStatus";
 import { FallbackImage, Preview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
@@ -59,7 +60,7 @@ import {
 import { dayBucket, deleteMessage, durationLabel, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay, temporaryLinkTitle } from "../../lib/format";
 import { hasTextSelection, useDestinations, useFlag, useHistory, useJobs, useSelection, useSettings } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
-import { complete, completionAt, foldName, libraryApi, type Group, type LibraryOverview, type SearchResult, type Snippet } from "../../lib/library";
+import { complete, completionAt, foldName, libraryApi, type GalleryTarget, type Group, type LibraryOverview, type SearchResult, type Snippet } from "../../lib/library";
 import { DetailRow, LinkSection } from "./BucketView";
 import { useBulkActions, type BulkActions } from "./BulkActions";
 import {
@@ -94,6 +95,7 @@ const WATCHED_FILTER = "watched";
 function sourceLabel(record: UploadRecord, t: ReturnType<typeof useI18n>["t"]) {
   if (record.source?.startsWith("request:")) return record.sourceName ? t("Request: {0}", record.sourceName) : t("Request");
   if (record.source === "sharex") return "ShareX";
+  if (record.source === "shareOnce") return t("Share Once");
   return record.source?.startsWith("watchedFolder:") ? t("Watched: {0}", record.sourceName ?? "") : null;
 }
 
@@ -136,6 +138,7 @@ export function HistoryView({
   const [qrRecord, setQrRecord] = useState<UploadRecord | null>(null);
   /** Close Link asks first. */
   const [pendingClose, setPendingClose] = useState<UploadRecord | null>(null);
+  const [editingGallery, setEditingGallery] = useState<GalleryTarget | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
 
@@ -343,7 +346,7 @@ export function HistoryView({
       ...(isHere(record)
         ? [
             ...(hasKeys(destinationOf(record, destinations)) ? [{ label: t("Replace File…"), onClick: () => replace(record) }] : []),
-            ...pageLinkMenu(record, t, setPendingClose),
+            ...pageLinkMenu(record, t, setPendingClose, setEditingGallery),
             ...(canDeleteRemotely(destinationOf(record, destinations), record)
               ? [{ label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) }]
               : []),
@@ -674,6 +677,7 @@ export function HistoryView({
             onRemove={() => removeFromHistory([selectedRecords[0]])}
             onReplace={() => replace(selectedRecords[0])}
             onCloseLink={() => setPendingClose(selectedRecords[0])}
+            onEditGallery={setEditingGallery}
             tags={tags}
             collections={collections}
             libraryMenu={libraryMenu([selectedRecords[0]])}
@@ -689,6 +693,7 @@ export function HistoryView({
       </section>
 
       <ContextMenu state={contextMenu} onClose={() => setContextMenu(null)} />
+      <EditGalleryDialog target={editingGallery} onClose={() => setEditingGallery(null)} />
       <ConfirmDialog
         open={pendingClose !== null}
         title={t("Close this link?")}
@@ -884,6 +889,7 @@ function UploadDetail(props: {
   onRemove: () => void;
   onReplace: () => void;
   onCloseLink: (record: UploadRecord) => void;
+  onEditGallery: (target: GalleryTarget) => void;
   tags: Group[];
   collections: Group[];
   libraryMenu: MenuEntry[];
@@ -926,7 +932,7 @@ function UploadDetail(props: {
       ? [notHereEntry(record, t)]
       : [
           ...(hasKeys(destinationOf(record, props.destinations)) ? [{ label: t("Replace File…"), onClick: props.onReplace }] : []),
-          ...pageLinkMenu(record, t, props.onCloseLink),
+          ...pageLinkMenu(record, t, props.onCloseLink, props.onEditGallery),
           ...(!canDeleteRemotely(destinationOf(record, props.destinations), record)
             ? []
             : props.deleting
@@ -1115,12 +1121,18 @@ function ZoomedPreview({ record, onClose }: { record: UploadRecord | null; onClo
 /** Close Link… / Reopen Link for an upload with a share page or a gallery
  * (docs/share-pages.md, "Closing a page's link"). Close asks first
  * (`onClose`); Reopen doesn't. */
-function pageLinkMenu(record: UploadRecord, t: Translate, onClose: (record: UploadRecord) => void): MenuEntry[] {
+function pageLinkMenu(record: UploadRecord, t: Translate, onClose: (record: UploadRecord) => void, onEditGallery?: (target: GalleryTarget) => void): MenuEntry[] {
   if (!record.sharePageKey) return [];
+  const pageKey = record.sharePageKey;
+  // A gallery made at upload (docs/share-pages.md, "Edit a gallery").
+  const edit: MenuEntry[] =
+    onEditGallery && pageKey.endsWith(".gallery.html") && !record.encrypted
+      ? [{ label: t("Edit Gallery…"), onClick: () => onEditGallery({ kind: "upload", destinationId: record.destinationId, pageKey }) }]
+      : [];
   if (record.sharePageClosed) {
-    return [{ label: t("Reopen Link"), onClick: () => api.reopenPageLink(record.id).catch((error) => showPageLinkError(errorMessage(error), t)) }];
+    return [...edit, { label: t("Reopen Link"), onClick: () => api.reopenPageLink(record.id).catch((error) => showPageLinkError(errorMessage(error), t)) }];
   }
-  return [{ label: t("Close Link…"), onClick: () => onClose(record) }];
+  return [...edit, { label: t("Close Link…"), onClick: () => onClose(record) }];
 }
 
 function showPageLinkError(text: string, t: Translate) {

@@ -40,12 +40,14 @@ mod panel;
 mod qr;
 mod qr_reader;
 mod quick_share;
+mod received_check;
 mod remote_download;
 mod request_webhook;
 mod routing;
 mod s3_providers;
 mod upload_providers;
 mod settings;
+mod share_once;
 mod share_page;
 mod sharex;
 mod shell;
@@ -207,6 +209,11 @@ pub fn run() {
             commands::pending_passwords,
             commands::list_requests,
             commands::create_request,
+            commands::share_once,
+            commands::take_share_once_request,
+            commands::clipboard_text,
+            commands::has_virus_total_key,
+            commands::set_virus_total_key,
             commands::check_requests,
             commands::close_request,
             commands::extend_request,
@@ -267,6 +274,8 @@ pub fn run() {
             library::commands::gallery_set_closed,
             library::commands::gallery_delete,
             library::commands::gallery_link,
+            library::commands::gallery_edit_load,
+            library::commands::gallery_edit_save,
             library::commands::bucket_move_split,
             library::commands::bucket_move_many,
             library::commands::bucket_temporary_links,

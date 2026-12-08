@@ -6,13 +6,14 @@ import { ImageMultipleRegular, MoreHorizontalRegular } from "@fluentui/react-ico
 import { useState } from "react";
 
 import { AlertDialog, ConfirmDialog, ContextMenu, MenuEntries, type ContextMenuState, type MenuEntry } from "../../components/Dialogs";
+import { EditGalleryDialog } from "../../components/EditGalleryDialog";
 import { Thumbnail } from "../../components/FileVisuals";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { api, errorMessage, type UploadRecord } from "../../lib/api";
 import { expiryLabel, formatDateTime } from "../../lib/format";
 import { useDestinations, useHistory } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
-import { libraryApi, type Gallery } from "../../lib/library";
+import { libraryApi, type Gallery, type GalleryTarget } from "../../lib/library";
 
 export function GalleriesView({ active, galleries, onSelectUploads }: { active: boolean; galleries: Gallery[]; onSelectUploads: (ids: string[]) => void }) {
   const { t, locale } = useI18n();
@@ -22,6 +23,7 @@ export function GalleriesView({ active, galleries, onSelectUploads }: { active: 
   const [pendingDelete, setPendingDelete] = useState<Gallery | null>(null);
   const [qr, setQr] = useState<UploadRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<GalleryTarget | null>(null);
 
   const run = (promise: Promise<unknown>) => promise.catch((failure) => setError(errorMessage(failure)));
 
@@ -41,6 +43,7 @@ export function GalleriesView({ active, galleries, onSelectUploads }: { active: 
     gallery.closed
       ? { label: t("Reopen Link"), onClick: () => void run(libraryApi.setGalleryClosed(gallery.id, false)) }
       : { label: t("Close Link…"), onClick: () => void run(libraryApi.setGalleryClosed(gallery.id, true)) },
+    { label: t("Edit Gallery…"), onClick: () => setEditing({ kind: "library", id: gallery.id }) },
     { label: t("Select Uploads"), onClick: () => onSelectUploads(gallery.memberIds) },
     "divider",
     { label: t("Delete Page…"), destructive: true, onClick: () => setPendingDelete(gallery) },
@@ -114,6 +117,7 @@ export function GalleriesView({ active, galleries, onSelectUploads }: { active: 
           if (gallery) void run(libraryApi.deleteGallery(gallery.id));
         }}
       />
+      <EditGalleryDialog target={editing} onClose={() => setEditing(null)} />
       <QrCodeDialog record={qr} destinations={destinations} onClose={() => setQr(null)} />
       <AlertDialog open={error !== null} title={t("Something went wrong")} message={error ?? ""} onClose={() => setError(null)} />
     </div>

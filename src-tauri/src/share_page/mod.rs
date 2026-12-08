@@ -5,6 +5,7 @@
 //! way. The encrypted file format is in `crypto`.
 
 pub mod crypto;
+pub mod theme;
 
 use serde::Serialize;
 
@@ -15,7 +16,7 @@ pub const TEMPLATE: &str = include_str!("../../resources/share-page.html");
 /// SHA-256 of `TEMPLATE`, as `shasum -a 256 docs/share-page/template.html`
 /// prints it in the Mac repo.
 #[cfg(test)]
-const TEMPLATE_SHA256: &str = "85985dd327f4cc2a67530a48690d6f4e11cdf0ffa1026816831d3d20d6ff3a8a";
+const TEMPLATE_SHA256: &str = "e11ad5551450d0eb1164d0f258b3794d526efaa7f9898550d06400f8b7f9d7c5";
 
 /// How a page is uploaded: it opens in the browser (no
 /// Content-Disposition), and isn't cached for long, since Replace File
@@ -96,8 +97,21 @@ pub struct Page {
     pub syntax: Option<String>,
     pub encrypted: Option<Encrypted>,
     pub request: Option<Request>,
-    /// None shows the "Shared with Aktar" footer; v1 never turns it off.
+    /// None shows the "Shared with Aktar" footer; `Some(false)` hides it
+    /// (the destination's page look, `with_look`).
     pub brand: Option<bool>,
+    /// The destination's page look (`theme::PageTheme::data`).
+    pub theme: Option<theme::Theme>,
+    /// Burn after reading (Share Once): presigned DELETEs the page sends
+    /// once the message is read.
+    pub burn: Option<Burn>,
+}
+
+/// `burn` in the page data: at most 4 presigned DELETE URLs (the file and
+/// the page).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Burn {
+    pub delete: Vec<String>,
 }
 
 impl Page {
@@ -113,7 +127,20 @@ impl Page {
             encrypted: None,
             request: None,
             brand: None,
+            theme: None,
+            burn: None,
         }
+    }
+
+    /// The destination's page look: `theme`, and `brand: false` when it
+    /// hides "Shared with Aktar". Every page written for a destination
+    /// goes through this.
+    pub fn with_look(mut self, look: Option<&theme::PageTheme>) -> Self {
+        self.theme = look.and_then(theme::PageTheme::data);
+        if look.is_some_and(theme::PageTheme::hides_brand) {
+            self.brand = Some(false);
+        }
+        self
     }
 }
 
@@ -346,6 +373,12 @@ pub fn data_json(page: &Page) -> String {
     }
     if page.brand == Some(false) {
         out.push_str(",\"brand\":false");
+    }
+    if let Some(theme) = &page.theme {
+        out.push_str(&format!(",\"theme\":{}", json(theme)));
+    }
+    if let Some(burn) = &page.burn {
+        out.push_str(&format!(",\"burn\":{}", json(burn)));
     }
     out.push('}');
     out
@@ -682,6 +715,29 @@ mod tests {
         assert!(meta.contains("This link was closed by its owner."));
         assert!(!meta.contains("og:image"));
         assert_eq!(closed_key("2026/12/x.png.html"), "2026/12/x.png.html.closed");
+    }
+
+    #[test]
+    fn writes_the_look_and_burn_last() {
+        let look = theme::PageTheme { preset: Some("night".into()), name: Some("Mivo".into()), hide_brand: Some(true), ..theme::PageTheme::default() };
+        let page = Page::new(Kind::Closed, "en", 0).with_look(Some(&look));
+        assert_eq!(data_json(&page), r#"{"v":1,"kind":"closed","lang":"en","created":"1970-01-01T00:00:00Z","expires":null,"brand":false,"theme":{"preset":"night","name":"Mivo"}}"#);
+        // No look: the page as before.
+        let plain = Page::new(Kind::Closed, "en", 0).with_look(None);
+        assert_eq!(data_json(&plain), r#"{"v":1,"kind":"closed","lang":"en","created":"1970-01-01T00:00:00Z","expires":null}"#);
+        // Only the brand hidden: no theme.
+        let brand_only = theme::PageTheme { hide_brand: Some(true), ..theme::PageTheme::default() };
+        assert!(data_json(&Page::new(Kind::Closed, "en", 0).with_look(Some(&brand_only))).ends_with(r#""expires":null,"brand":false}"#));
+
+        let mut page = Page::new(Kind::Encrypted, "en", 0).with_look(Some(&theme::PageTheme { accent: Some("#112233".into()), ..theme::PageTheme::default() }));
+        page.expires = Some("1970-01-02T00:00:00Z".into());
+        page.encrypted = Some(Encrypted { url: "https://cdn.example.com/e/x".into(), size: 99, password: false });
+        page.burn = Some(Burn { delete: vec!["https://s3/e/x?X-Amz-Signature=1&a=2".into(), "https://s3/e/x.html?X-Amz-Signature=2".into()] });
+        assert_eq!(
+            data_json(&page),
+            r##"{"v":1,"kind":"encrypted","lang":"en","created":"1970-01-01T00:00:00Z","expires":"1970-01-02T00:00:00Z","encrypted":{"url":"https://cdn.example.com/e/x","size":99,"password":false},"theme":{"accent":"#112233"},"burn":{"delete":["https://s3/e/x?X-Amz-Signature=1&a=2","https://s3/e/x.html?X-Amz-Signature=2"]}}"##
+        );
+        assert!(build_page(&page).contains(r#""burn":{"delete":["https://s3/e/x?X-Amz-Signature=1\u0026a=2""#));
     }
 
     #[test]

@@ -558,6 +558,7 @@ pub(crate) fn new_destination(name: String, preset: ProviderPreset) -> Destinati
         github_branch: None,
         immich_links: None,
         upload_provider: None,
+        page_theme: None,
     }
 }
 

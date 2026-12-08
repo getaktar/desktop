@@ -46,6 +46,8 @@ pub mod events {
     /// Undo is offered for other uploads now, or no longer (see
     /// `quick_share::undoable_records`).
     pub const UNDO_CHANGED: &str = "undo-changed";
+    /// The tray asked for Share Text Once (see `share_once::take_request`).
+    pub const SHARE_ONCE_REQUESTED: &str = "share-once-requested";
 }
 
 #[derive(Clone, Serialize)]

@@ -645,6 +645,17 @@ export function installMockBackend(route: string) {
           return null;
         case "gallery_link":
           return "https://img.example.com/galleries/abc.gallery.html";
+        case "gallery_edit_load": {
+          const gallery = mockGalleries[0];
+          return { destinationId: gallery?.destinationId ?? "", memberIds: gallery?.memberIds ?? [], candidateIds: [] };
+        }
+        case "share_once":
+          return { link: "https://img.example.com/e/AbCdEfGhIjKlMnOpQrStUv.html#k=mock", expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
+        case "clipboard_text":
+          return "Wi-Fi password: correct horse battery staple";
+        case "has_virus_total_key":
+        case "take_share_once_request":
+          return false;
         case "bucket_move_many":
           return mockReport(args.keys as string[]);
         case "bucket_temporary_links":

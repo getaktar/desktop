@@ -1057,6 +1057,38 @@ pub async fn create_request(core: Core<'_>, request: crate::file_requests::NewRe
     crate::file_requests::create(&core, request).await
 }
 
+/// Share Text Once: the link (see `share_once::create`), copied.
+#[tauri::command]
+pub async fn share_once(core: Core<'_>, request: crate::share_once::NewShareOnce) -> Result<crate::share_once::ShareOnceMade, crate::file_requests::CreateError> {
+    crate::share_once::create(&core, request).await
+}
+
+/// Whether the tray asked the panel to open Share Text Once.
+#[tauri::command]
+pub fn take_share_once_request() -> bool {
+    crate::share_once::take_request()
+}
+
+/// The clipboard's text, to start Share Text Once with; none when it holds
+/// no text.
+#[tauri::command]
+pub fn clipboard_text() -> Option<String> {
+    crate::clipboard::text().filter(|text| !text.trim().is_empty())
+}
+
+/// Whether a VirusTotal API key is saved (the key itself never goes to the
+/// windows).
+#[tauri::command]
+pub fn has_virus_total_key() -> bool {
+    crate::credentials::load_virus_total_key().is_some()
+}
+
+/// Saves the VirusTotal API key; an empty one removes it.
+#[tauri::command]
+pub fn set_virus_total_key(key: String) -> Result<(), String> {
+    crate::credentials::save_virus_total_key(&key).map_err(|error| error.to_string())
+}
+
 /// "Check Now".
 #[tauri::command]
 pub async fn check_requests(core: Core<'_>) -> Result<(), String> {
