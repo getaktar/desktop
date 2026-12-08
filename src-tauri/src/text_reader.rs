@@ -19,6 +19,8 @@ use crate::t;
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) enum Reading {
     Text(String),
+    /// Markdown or JSON, with the number of lines read.
+    Formatted { text: String, lines: usize },
     Nothing,
     /// The reader itself isn't there (Tesseract on Linux, an OCR language
     /// on Windows), with what to do about it.
@@ -33,18 +35,19 @@ pub fn start(core: &SharedCore) {
     tauri::async_runtime::spawn(async move {
         let Some((input, snapshot)) = crate::capture::screenshot_for_reading(&core).await else { return };
         let path = input.path.clone();
-        let reading = tauri::async_runtime::spawn_blocking(move || read(&path, false)).await.unwrap_or(Reading::Nothing);
+        let format = core.settings.get().text_format;
+        let reading = tauri::async_runtime::spawn_blocking(move || read_as(&path, format)).await.unwrap_or(Reading::Nothing);
         if input.temporary {
             let _ = std::fs::remove_file(&input.path);
         }
         match reading {
             Reading::Text(text) => {
                 crate::clipboard::copy(&text);
-                // Never the text itself: it may hold a secret and would stay
-                // in the notification center.
-                let lines = text.lines().count();
-                let body = if lines == 1 { t!("1 line from the screen is on the clipboard.") } else { t!("{0} lines from the screen are on the clipboard.", lines) };
-                crate::uploads::show_notification(&core, &t!("Text copied"), &body);
+                notify_copied(&core, text.lines().count());
+            }
+            Reading::Formatted { text, lines } => {
+                crate::clipboard::copy(&text);
+                notify_copied(&core, lines);
             }
             other => {
                 // The snipping bar put the snip on the clipboard; what was
@@ -64,6 +67,33 @@ pub fn start(core: &SharedCore) {
             }
         }
     });
+}
+
+/// Never the text itself: it may hold a secret and would stay in the
+/// notification center. `lines` are the lines read from the screen, not of
+/// the Markdown or JSON written.
+fn notify_copied(core: &SharedCore, lines: usize) {
+    let body = if lines == 1 { t!("1 line from the screen is on the clipboard.") } else { t!("{0} lines from the screen are on the clipboard.", lines) };
+    crate::uploads::show_notification(core, &t!("Text copied"), &body);
+}
+
+/// Reads for Copy Text from Screen in the chosen format. Plain text is read
+/// as before; Markdown and JSON need each word's place (`text_format`).
+fn read_as(path: &Path, format: crate::text_format::TextFormat) -> Reading {
+    if format == crate::text_format::TextFormat::Plain {
+        return read(path, false);
+    }
+    match read_pieces(path) {
+        Ok(pieces) => {
+            let rows = crate::text_format::rows(&pieces);
+            if rows.is_empty() {
+                Reading::Nothing
+            } else {
+                Reading::Formatted { text: crate::text_format::format(&rows, format), lines: rows.len() }
+            }
+        }
+        Err(reading) => reading,
+    }
 }
 
 /// Lines with their spaces trimmed and empty ones dropped.
@@ -132,6 +162,18 @@ fn read(path: &Path, _background: bool) -> Reading {
 /// None when Windows has no OCR language for the user's languages.
 #[cfg(windows)]
 fn windows_ocr(path: &Path) -> windows::core::Result<Option<String>> {
+    let Some((result, _, _)) = windows_recognize(path)? else { return Ok(None) };
+    let mut lines = Vec::new();
+    for line in result.Lines()? {
+        lines.push(line.Text()?.to_string());
+    }
+    Ok(Some(lines.join("\n")))
+}
+
+/// Windows' OCR result and the image's size in pixels; None when Windows
+/// has no OCR language for the user's languages.
+#[cfg(windows)]
+fn windows_recognize(path: &Path) -> windows::core::Result<Option<(windows::Media::Ocr::OcrResult, f64, f64)>> {
     use windows::core::HSTRING;
     use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
@@ -149,12 +191,36 @@ fn windows_ocr(path: &Path) -> windows::core::Result<Option<String>> {
     } else {
         SoftwareBitmap::ConvertWithAlpha(&bitmap, BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied)?
     };
+    let (width, height) = (f64::from(bitmap.PixelWidth()?), f64::from(bitmap.PixelHeight()?));
     let result = engine.RecognizeAsync(&bitmap)?.join()?;
-    let mut lines = Vec::new();
-    for line in result.Lines()? {
-        lines.push(line.Text()?.to_string());
+    Ok(Some((result, width, height)))
+}
+
+/// Each OCR line's words with their places, split into pieces.
+#[cfg(windows)]
+fn read_pieces(path: &Path) -> Result<Vec<crate::text_format::Piece>, Reading> {
+    use crate::text_format::{pieces_from_line, Word};
+    let recognized = (|| -> windows::core::Result<Option<Vec<crate::text_format::Piece>>> {
+        let Some((result, width, height)) = windows_recognize(path)? else { return Ok(None) };
+        let mut pieces = Vec::new();
+        for line in result.Lines()? {
+            let mut words = Vec::new();
+            for word in line.Words()? {
+                let rect = word.BoundingRect()?;
+                words.push(Word { text: word.Text()?.to_string(), left: f64::from(rect.X), top: f64::from(rect.Y), width: f64::from(rect.Width), height: f64::from(rect.Height) });
+            }
+            pieces.extend(pieces_from_line(&words, width, height));
+        }
+        Ok(Some(pieces))
+    })();
+    match recognized {
+        Ok(Some(pieces)) => Ok(pieces),
+        Ok(None) => Err(Reading::Unavailable(t!("Windows has no text recognition for your languages. Add a language with Optical character recognition in Settings > Time & language > Language & region."))),
+        Err(error) => {
+            log::warn!("Text recognition failed: {error}");
+            Err(Reading::Unreadable)
+        }
     }
-    Ok(Some(lines.join("\n")))
 }
 
 /// The languages Tesseract has installed, or None when it isn't there.
@@ -174,15 +240,36 @@ fn tesseract_languages() -> Option<Vec<String>> {
 
 #[cfg(target_os = "linux")]
 fn read(path: &Path, background: bool) -> Reading {
-    // `tesseract <image> stdout` prints the text; the languages are the
-    // ones installed (English at least), all of them tried together.
+    match tesseract(path, background, false) {
+        Ok(output) => {
+            let text = tidy(&output);
+            if text.is_empty() {
+                Reading::Nothing
+            } else {
+                Reading::Text(text)
+            }
+        }
+        Err(reading) => reading,
+    }
+}
+
+/// Tesseract's words with their places (`tsv`), split into pieces.
+#[cfg(target_os = "linux")]
+fn read_pieces(path: &Path) -> Result<Vec<crate::text_format::Piece>, Reading> {
+    tesseract(path, false, true).map(|tsv| crate::text_format::pieces_from_tsv(&tsv))
+}
+
+/// Runs `tesseract <image> stdout` (plus `tsv` for words with their
+/// places) in all the installed languages, English at least.
+#[cfg(target_os = "linux")]
+fn tesseract(path: &Path, background: bool, tsv: bool) -> Result<String, Reading> {
     let languages = tesseract_languages().unwrap_or_default();
     // Leptonica doesn't read every format: a WebP or the like is turned
     // into a PNG first; one the image crate can't decode either is skipped.
     let converted = convert_for_tesseract(path);
     let input = match &converted {
         Some(Ok(png)) => png.as_path(),
-        Some(Err(())) => return Reading::Unreadable,
+        Some(Err(())) => return Err(Reading::Unreadable),
         None => path,
     };
     // The text index reads in the background: Tesseract runs niced.
@@ -197,24 +284,20 @@ fn read(path: &Path, background: bool) -> Reading {
     if !languages.is_empty() {
         command.arg("-l").arg(languages.join("+"));
     }
+    if tsv {
+        command.arg("tsv");
+    }
     let output = command.output();
     if let Some(Ok(png)) = &converted {
         let _ = std::fs::remove_file(png);
     }
     match output {
-        Err(_) => Reading::Unavailable(t!("Install Tesseract (the tesseract-ocr package) to copy text from the screen, then try again.")),
+        Err(_) => Err(Reading::Unavailable(t!("Install Tesseract (the tesseract-ocr package) to copy text from the screen, then try again."))),
         Ok(output) if !output.status.success() => {
             log::warn!("tesseract: {}", String::from_utf8_lossy(&output.stderr).trim());
-            Reading::Nothing
+            Err(Reading::Nothing)
         }
-        Ok(output) => {
-            let text = tidy(&String::from_utf8_lossy(&output.stdout));
-            if text.is_empty() {
-                Reading::Nothing
-            } else {
-                Reading::Text(text)
-            }
-        }
+        Ok(output) => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
     }
 }
 
@@ -240,6 +323,11 @@ fn convert_for_tesseract(path: &Path) -> Option<Result<std::path::PathBuf, ()>> 
 #[cfg(not(any(windows, target_os = "linux")))]
 fn read(_path: &Path, _background: bool) -> Reading {
     Reading::Nothing
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn read_pieces(_path: &Path) -> Result<Vec<crate::text_format::Piece>, Reading> {
+    Err(Reading::Nothing)
 }
 
 #[cfg(test)]

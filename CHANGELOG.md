@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Copy Text from Screen can copy Markdown (tables stay tables) or JSON
+  (every piece of text with its place in the picture): Settings > General,
+  Copy text as. Plain text stays the default. Windows reads each word's
+  place from its OCR, Linux from Tesseract's TSV output; both are checked
+  against the Mac app's shared cases (src-tauri/src/text_format.rs).
+
 ## [0.22.0] - 2026-12-07
 
 ### Added

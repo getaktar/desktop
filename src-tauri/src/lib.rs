@@ -57,6 +57,7 @@ mod system;
 mod thumbnails;
 mod transfer;
 mod trash;
+mod text_format;
 mod text_reader;
 mod tray;
 mod updater;

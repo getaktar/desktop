@@ -1,0 +1,705 @@
+{
+  "about": "Copy Text from Screen formats (docs/text-from-screen.md). Boxes are [x, y, width, height] as fractions of the image, origin top left.",
+  "cases": [
+    {
+      "name": "lines top to bottom",
+      "pieces": [
+        {
+          "text": "second line",
+          "box": [
+            0.1,
+            0.3,
+            0.5,
+            0.04
+          ]
+        },
+        {
+          "text": "First line",
+          "box": [
+            0.1,
+            0.1,
+            0.4,
+            0.04
+          ]
+        }
+      ],
+      "plain": "First line\nsecond line",
+      "markdown": "First line\nsecond line",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "First line\nsecond line",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "First line",
+                "box": [
+                  0.1,
+                  0.1,
+                  0.4,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "second line",
+                "box": [
+                  0.1,
+                  0.3,
+                  0.5,
+                  0.04
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a table, cells slightly off the line",
+      "pieces": [
+        {
+          "text": "Name",
+          "box": [
+            0.1,
+            0.1,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "Size",
+          "box": [
+            0.5,
+            0.105,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "app.zip",
+          "box": [
+            0.1,
+            0.2,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "12 MB",
+          "box": [
+            0.5,
+            0.198,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "notes.txt",
+          "box": [
+            0.1,
+            0.3,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "4 KB",
+          "box": [
+            0.5,
+            0.302,
+            0.2,
+            0.04
+          ]
+        }
+      ],
+      "plain": "Name\tSize\napp.zip\t12 MB\nnotes.txt\t4 KB",
+      "markdown": "| Name | Size |\n| --- | --- |\n| app.zip | 12 MB |\n| notes.txt | 4 KB |",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "Name\tSize\napp.zip\t12 MB\nnotes.txt\t4 KB",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "Name",
+                "box": [
+                  0.1,
+                  0.1,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "Size",
+                "box": [
+                  0.5,
+                  0.105,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "app.zip",
+                "box": [
+                  0.1,
+                  0.2,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "12 MB",
+                "box": [
+                  0.5,
+                  0.198,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "notes.txt",
+                "box": [
+                  0.1,
+                  0.3,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "4 KB",
+                "box": [
+                  0.5,
+                  0.302,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "one row of two pieces is not a table",
+      "pieces": [
+        {
+          "text": "File",
+          "box": [
+            0.05,
+            0.02,
+            0.1,
+            0.04
+          ]
+        },
+        {
+          "text": "Edit",
+          "box": [
+            0.2,
+            0.02,
+            0.1,
+            0.04
+          ]
+        },
+        {
+          "text": "Some text below",
+          "box": [
+            0.05,
+            0.3,
+            0.6,
+            0.04
+          ]
+        }
+      ],
+      "plain": "File\tEdit\nSome text below",
+      "markdown": "File Edit\nSome text below",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "File\tEdit\nSome text below",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "File",
+                "box": [
+                  0.05,
+                  0.02,
+                  0.1,
+                  0.04
+                ]
+              },
+              {
+                "text": "Edit",
+                "box": [
+                  0.2,
+                  0.02,
+                  0.1,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "Some text below",
+                "box": [
+                  0.05,
+                  0.3,
+                  0.6,
+                  0.04
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ragged table with a pipe and a backslash",
+      "pieces": [
+        {
+          "text": "Key",
+          "box": [
+            0.1,
+            0.1,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "Value",
+          "box": [
+            0.4,
+            0.1,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "Note",
+          "box": [
+            0.7,
+            0.1,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "a|b",
+          "box": [
+            0.1,
+            0.2,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "C:\\temp",
+          "box": [
+            0.4,
+            0.2,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "x",
+          "box": [
+            0.1,
+            0.3,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "y",
+          "box": [
+            0.4,
+            0.3,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "z",
+          "box": [
+            0.7,
+            0.3,
+            0.2,
+            0.04
+          ]
+        }
+      ],
+      "plain": "Key\tValue\tNote\na|b\tC:\\temp\nx\ty\tz",
+      "markdown": "| Key | Value | Note |\n| --- | --- | --- |\n| a\\|b | C:\\\\temp |  |\n| x | y | z |",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "Key\tValue\tNote\na|b\tC:\\temp\nx\ty\tz",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "Key",
+                "box": [
+                  0.1,
+                  0.1,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "Value",
+                "box": [
+                  0.4,
+                  0.1,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "Note",
+                "box": [
+                  0.7,
+                  0.1,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "a|b",
+                "box": [
+                  0.1,
+                  0.2,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "C:\\temp",
+                "box": [
+                  0.4,
+                  0.2,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "x",
+                "box": [
+                  0.1,
+                  0.3,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "y",
+                "box": [
+                  0.4,
+                  0.3,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "z",
+                "box": [
+                  0.7,
+                  0.3,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty pieces dropped, text trimmed",
+      "pieces": [
+        {
+          "text": "  hello  ",
+          "box": [
+            0.1,
+            0.1,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "   ",
+          "box": [
+            0.5,
+            0.1,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "",
+          "box": [
+            0.1,
+            0.5,
+            0.2,
+            0.04
+          ]
+        }
+      ],
+      "plain": "hello",
+      "markdown": "hello",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "hello",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "hello",
+                "box": [
+                  0.1,
+                  0.1,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "text, table, text",
+      "pieces": [
+        {
+          "text": "Results",
+          "box": [
+            0.1,
+            0.05,
+            0.3,
+            0.04
+          ]
+        },
+        {
+          "text": "A",
+          "box": [
+            0.1,
+            0.2,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "1",
+          "box": [
+            0.5,
+            0.2,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "B",
+          "box": [
+            0.1,
+            0.3,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "2",
+          "box": [
+            0.5,
+            0.3,
+            0.2,
+            0.04
+          ]
+        },
+        {
+          "text": "Total: 3",
+          "box": [
+            0.1,
+            0.5,
+            0.3,
+            0.04
+          ]
+        },
+        {
+          "text": "Done",
+          "box": [
+            0.1,
+            0.6,
+            0.3,
+            0.04
+          ]
+        }
+      ],
+      "plain": "Results\nA\t1\nB\t2\nTotal: 3\nDone",
+      "markdown": "Results\n\n| A | 1 |\n| --- | --- |\n| B | 2 |\n\nTotal: 3\nDone",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "Results\nA\t1\nB\t2\nTotal: 3\nDone",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "Results",
+                "box": [
+                  0.1,
+                  0.05,
+                  0.3,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "A",
+                "box": [
+                  0.1,
+                  0.2,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "1",
+                "box": [
+                  0.5,
+                  0.2,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "B",
+                "box": [
+                  0.1,
+                  0.3,
+                  0.2,
+                  0.04
+                ]
+              },
+              {
+                "text": "2",
+                "box": [
+                  0.5,
+                  0.3,
+                  0.2,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "Total: 3",
+                "box": [
+                  0.1,
+                  0.5,
+                  0.3,
+                  0.04
+                ]
+              }
+            ]
+          },
+          {
+            "cells": [
+              {
+                "text": "Done",
+                "box": [
+                  0.1,
+                  0.6,
+                  0.3,
+                  0.04
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing",
+      "pieces": [],
+      "plain": "",
+      "markdown": "",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "",
+        "rows": []
+      }
+    },
+    {
+      "name": "boxes rounded to 4 places",
+      "pieces": [
+        {
+          "text": "pi",
+          "box": [
+            0.123456,
+            0.654321,
+            0.111111,
+            0.0333333
+          ]
+        }
+      ],
+      "plain": "pi",
+      "markdown": "pi",
+      "json": {
+        "format": "aktar-text",
+        "version": 1,
+        "text": "pi",
+        "rows": [
+          {
+            "cells": [
+              {
+                "text": "pi",
+                "box": [
+                  0.1235,
+                  0.6543,
+                  0.1111,
+                  0.0333
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

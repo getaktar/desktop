@@ -881,6 +881,9 @@ export interface Settings {
   deleteAfterDays: number;
   /** Settings > General > Search Text in Images. */
   searchTextInImages?: boolean;
+  /** What Copy Text from Screen copies (the Mac repo's
+   * docs/text-from-screen.md, "Formats"); missing is plain text. */
+  textFormat?: TextFormat;
   /** Statistics' Set Price, by destination ID. */
   statsPriceOverrides?: Record<string, { perGBMonth: number; currency: "USD" | "EUR"; baseMonthly: number | null }>;
   /** The last lifecycle rules check of each destination, by ID. Left out
@@ -940,6 +943,7 @@ export type SettingsPatch = Partial<
     | "autoInstallUpdates"
     | "deleteAfterDays"
     | "searchTextInImages"
+    | "textFormat"
     | "captureTool"
   >
 > & {
@@ -971,6 +975,8 @@ export interface CaptureToolStatus {
 }
 
 /** Which of an upload's links is copied (src-tauri/src/copied_link.rs). */
+export type TextFormat = "plain" | "markdown" | "json";
+
 export type CopiedLink = "best" | "page" | "file";
 export const copiedLinks: CopiedLink[] = ["best", "page", "file"];
 

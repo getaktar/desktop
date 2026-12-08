@@ -53,7 +53,7 @@ import { ShareXImportDialog, type ImportSource } from "../components/ShareXImpor
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
-import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings } from "../lib/api";
+import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings, type TextFormat } from "../lib/api";
 import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useTextIndexStatus, useUpdateStatus } from "../lib/hooks";
 import { libraryApi, type OlderUploads } from "../lib/library";
@@ -312,6 +312,19 @@ function GeneralSettings() {
               <option value="file">{t("Direct File Link")}</option>
               <option value="page">{t("Page Link")}</option>
               <option value="best">{t("Nothing Different")}</option>
+            </Select>
+          </CardRow>
+          <CardRow
+            title={t("Copy text as")}
+            subtitle={t("Markdown keeps tables as tables. JSON has every piece of text with its place in the picture.")}
+          >
+            <Select
+              value={settings.textFormat ?? "plain"}
+              onChange={(_, data) => api.updateSettings({ textFormat: data.value as TextFormat })}
+            >
+              <option value="plain">{t("Plain Text")}</option>
+              <option value="markdown">Markdown</option>
+              <option value="json">JSON</option>
             </Select>
           </CardRow>
         </Card>

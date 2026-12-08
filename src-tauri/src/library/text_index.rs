@@ -559,7 +559,7 @@ fn read(path: &Path) -> Result<Option<String>, Unreadable> {
         }
     }
     match crate::text_reader::read_in_background(path) {
-        crate::text_reader::Reading::Text(text) => Ok(Some(text)),
+        crate::text_reader::Reading::Text(text) | crate::text_reader::Reading::Formatted { text, .. } => Ok(Some(text)),
         crate::text_reader::Reading::Nothing => Ok(Some(String::new())),
         crate::text_reader::Reading::Unavailable(_) => Ok(None),
         crate::text_reader::Reading::Unreadable => Err(Unreadable),

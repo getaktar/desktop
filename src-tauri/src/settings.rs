@@ -53,6 +53,10 @@ pub struct Settings {
     /// "Copy text from screen" (`text_reader`). None when it isn't set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy_text_shortcut: Option<String>,
+    /// What Copy Text from Screen copies: plain text, Markdown or JSON
+    /// (`text_format`). An unknown value reads as plain text.
+    #[serde(deserialize_with = "crate::text_format::lenient")]
+    pub text_format: crate::text_format::TextFormat,
     /// Each destination's own "Upload clipboard to this destination"
     /// shortcut, by destination ID. Kept here rather than with the
     /// destination, so it never goes along to another device.
@@ -123,6 +127,7 @@ impl Default for Settings {
             undo_shortcut: None,
             read_qr_shortcut: None,
             copy_text_shortcut: None,
+            text_format: crate::text_format::TextFormat::Plain,
             destination_shortcuts: BTreeMap::new(),
             reuse_duplicate_links: true,
             copy_link_right_away: true,
@@ -160,6 +165,7 @@ pub struct SettingsPatch {
     pub auto_install_updates: Option<bool>,
     pub delete_after_days: Option<u32>,
     pub search_text_in_images: Option<bool>,
+    pub text_format: Option<crate::text_format::TextFormat>,
     pub capture_tool: Option<crate::capture_tools::CaptureTool>,
     /// An empty string goes back to the tool's own folder.
     pub capture_folder: Option<String>,
@@ -236,6 +242,9 @@ impl SettingsStore {
             }
             if let Some(value) = patch.search_text_in_images {
                 settings.search_text_in_images = value;
+            }
+            if let Some(value) = patch.text_format {
+                settings.text_format = value;
             }
             if let Some(value) = patch.delete_after_days.filter(|days| *days == 0 || crate::expiry::is_valid(*days)) {
                 settings.delete_after_days = value;
