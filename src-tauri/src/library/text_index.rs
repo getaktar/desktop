@@ -184,9 +184,10 @@ impl TextIndex {
         }
     }
 
-    /// Clear Index (and the start of Rebuild Index).
+    /// Clear Index (and the start of Rebuild Index). Transcripts (engine
+    /// `speech`, docs/local-transcripts.md) stay.
     pub fn clear(&self) {
-        if let Err(error) = self.lock().execute_batch("DELETE FROM upload_text; INSERT INTO upload_text_fts (upload_text_fts) VALUES ('rebuild');") {
+        if let Err(error) = self.lock().execute_batch("DELETE FROM upload_text WHERE engine IS NOT 'speech'; INSERT INTO upload_text_fts (upload_text_fts) VALUES ('rebuild');") {
             log::error!("Could not clear the text index: {error}");
         }
     }
@@ -195,7 +196,7 @@ impl TextIndex {
     pub fn counts(&self) -> (i64, i64) {
         self.lock()
             .query_row(
-                "SELECT COUNT(CASE WHEN status IN ('done', 'none') THEN 1 END), COUNT(CASE WHEN status = 'pending' THEN 1 END) FROM upload_text",
+                "SELECT COUNT(CASE WHEN status IN ('done', 'none') THEN 1 END), COUNT(CASE WHEN status = 'pending' THEN 1 END) FROM upload_text WHERE engine IS NOT 'speech'",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -614,7 +615,7 @@ pub mod power {
 }
 
 /// The worker thread runs below normal priority.
-fn lower_priority() {
+pub(crate) fn lower_priority() {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};

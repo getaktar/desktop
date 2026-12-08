@@ -179,6 +179,8 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
         let mut page = bulk::gallery_page(&files, created, None).with_look(host.page_theme.as_ref());
         if let Some(old) = &old {
             page.expires = old["expires"].as_str().map(str::to_string);
+            // A guide's title, numbers and captions, and a video's captions.
+            page.carry_over(old);
         }
         storage.put_page(&write_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     }

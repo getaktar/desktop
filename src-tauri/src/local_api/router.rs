@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! GET    /v1/status
+//! GET    /v1/tokens                                        (full access only; [{id, name, access, createdAt, lastUsedAt, isDefault}])
 //! GET    /v1/destinations
 //! GET    /v1/uploads?query=&destinationId=&limit=&tag=&collectionId=&starred=1
 //! PATCH  /v1/uploads/{id}                                  {"starred", "note", "addTags", "removeTags", "addCollections", "removeCollections"}
@@ -29,6 +30,11 @@
 //! POST   /v1/watched-folders/resume
 //! POST   /v1/watched-folders/{id}                          {"enabled"}
 //! ```
+//!
+//! Uploads have `fallbackFrom` (the destination's name) when the
+//! destination's fallback took them, and `mirrors` (`[{destination,
+//! status}]`, the copies as they stand at response time) when the
+//! destination sends copies (the Mac repo's docs/mirror-destinations.md).
 //!
 //! An upload's response is `{"upload": {..., "reused": false}, "reused": false}`; `reused`
 //! is true when the same file was already uploaded there and that upload's
@@ -90,6 +96,7 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
 
     match (request.method.as_str(), route) {
         ("GET", ["status"]) => status(core),
+        ("GET", ["tokens"]) => list_tokens(core, &request),
         ("GET", ["destinations"]) => {
             let destinations: Vec<DestinationDto> = core.destinations.all().iter().map(|d| destination_dto(core, d)).collect();
             Response::json(200, serde_json::json!({ "destinations": destinations }))
@@ -249,6 +256,17 @@ fn thumbnail_response(data: Option<Vec<u8>>, request: &Request) -> Response {
         Some(png) => Response::png(png),
         None => Response::no_content(),
     }
+}
+
+// MARK: - Tokens
+
+/// The tokens without their secrets (docs/api-tokens.md), so a client can
+/// say which one it uses. Tokens can't be made or revoked here.
+fn list_tokens(core: &SharedCore, request: &Request) -> Response {
+    if request.client.as_ref().is_some_and(|client| client.access != super::Access::Full) {
+        return Response::error(403, "Only a token with full access can list tokens.");
+    }
+    Response::json(200, core.local_api.tokens.lock().unwrap().list())
 }
 
 // MARK: - Status & history
@@ -886,6 +904,7 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                     key: key.clone(),
                     size,
                     last_modified: request.query.get("lastModified").and_then(|date| crate::util::parse_iso8601(date)),
+                    etag: None,
                 },
                 None => match storage.object_info(key).await {
                     Ok(Some(object)) => object,
@@ -970,7 +989,7 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                     }
                     core.history.object_moved(&body.from, &new_key, &destination, crate::expiry::is_active(core, &destination.id));
                     core.notify(events::HISTORY_CHANGED);
-                    let object = BucketObject { key: new_key, size: 0, last_modified: Some(crate::util::now_millis()) };
+                    let object = BucketObject { key: new_key, size: 0, last_modified: Some(crate::util::now_millis()), etag: None };
                     let mut reply = serde_json::to_value(object_dto(&object, &destination)).unwrap_or_default();
                     if let Some(fields) = reply.as_object_mut() {
                         fields.insert("shortLinkStatus".into(), serde_json::to_value(status).unwrap_or_default());
@@ -1319,6 +1338,20 @@ struct UploadDto {
     /// False when the upload's destination isn't on this device (a synced
     /// record): it can be copied and tagged, not changed in storage.
     destination_available: bool,
+    /// docs/mirror-destinations.md: the destination this upload was meant
+    /// for, when it failed there and its fallback took it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallback_from: Option<String>,
+    /// Its copies on the destination's mirrors and how they stand now
+    /// (right after an upload, usually pending). Left out when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mirrors: Vec<MirrorDto>,
+}
+
+#[derive(Serialize)]
+struct MirrorDto {
+    destination: String,
+    status: crate::history::CopyStatus,
 }
 
 #[derive(Serialize)]
@@ -1414,6 +1447,8 @@ fn upload_dto_with(record: &UploadRecord, template: &str, keys: bool) -> UploadD
         text_match: None,
         origin: record.origin_name.clone(),
         destination_available: true,
+        fallback_from: record.fallback_from.clone(),
+        mirrors: record.mirror_copies.iter().map(|copy| MirrorDto { destination: copy.destination_name.clone(), status: copy.status }).collect(),
     }
 }
 
@@ -1487,6 +1522,7 @@ mod tests {
             query_list: Vec::new(),
             body: Vec::new(),
             body_file: None,
+            client: None,
         }
     }
 
@@ -1791,6 +1827,11 @@ mod tests {
             expiry_by_app: false,
             origin: None,
             origin_name: None,
+            mirror_copies: Vec::new(),
+            fallback_from: None,
+            capture_id: None,
+            transcript_key: None,
+            transcript_lang: None,
         }
     }
 

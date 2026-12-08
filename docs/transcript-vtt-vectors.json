@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "notes": "Shared vectors for docs/local-transcripts.md. Segments in, WebVTT out (exact string). Rules: split a segment's text on whitespace (empty segments give no cue); wrap greedily into lines of at most 42 characters (a word longer than 42 stays whole on its own line), lengths counted in Unicode code points; group lines two by two into cues; a cue's start = segment start + duration * (characters before it) / (characters of the text joined with single spaces), where characters before = sum over earlier cues of (cue text length + 1) and a cue's text is its lines joined with one space; its end is the next cue's start or the segment end. A two-line cue longer than 7 seconds is split into two one-line cues at start + length * (first line length + 1) / (cue text length + 1). Times HH:MM:SS.mmm with milliseconds = floor(seconds * 1000 + 0.5). Escape & < > as &amp; &lt; &gt;. File = 'WEBVTT' + blank line + cues joined by a blank line + a final newline; no cue identifiers.",
+  "cases": [
+    {
+      "name": "one short segment",
+      "segments": [
+        {
+          "start": 0,
+          "end": 2.5,
+          "text": "Hello there."
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nHello there.\n"
+    },
+    {
+      "name": "two segments",
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 1.2,
+          "text": "First."
+        },
+        {
+          "start": 1.5,
+          "end": 3.0004,
+          "text": "Second one."
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:01.200\nFirst.\n\n00:00:01.500 --> 00:00:03.000\nSecond one.\n"
+    },
+    {
+      "name": "wraps to two lines",
+      "segments": [
+        {
+          "start": 10,
+          "end": 14,
+          "text": "This sentence is long enough that it has to wrap onto a second line."
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:10.000 --> 00:00:14.000\nThis sentence is long enough that it has\nto wrap onto a second line.\n"
+    },
+    {
+      "name": "splits into two cues",
+      "segments": [
+        {
+          "start": 0,
+          "end": 6,
+          "text": "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty."
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:03.682\nOne two three four five six seven eight\nnine ten eleven twelve thirteen fourteen\n\n00:00:03.682 --> 00:00:06.000\nfifteen sixteen seventeen eighteen\nnineteen twenty.\n"
+    },
+    {
+      "name": "long cue split by line when over 7 seconds",
+      "segments": [
+        {
+          "start": 0,
+          "end": 9,
+          "text": "A slow speaker says this line and then pauses before saying the next words."
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:04.618\nA slow speaker says this line and then\n\n00:00:04.618 --> 00:00:09.000\npauses before saying the next words.\n"
+    },
+    {
+      "name": "escaping",
+      "segments": [
+        {
+          "start": 3661.5,
+          "end": 3663,
+          "text": "a --> b & <c>"
+        }
+      ],
+      "vtt": "WEBVTT\n\n01:01:01.500 --> 01:01:03.000\na --&gt; b &amp; &lt;c&gt;\n"
+    },
+    {
+      "name": "whitespace and empty segments",
+      "segments": [
+        {
+          "start": 0,
+          "end": 1,
+          "text": "  spaced   out\nwords "
+        },
+        {
+          "start": 1,
+          "end": 2,
+          "text": "   "
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nspaced out words\n"
+    },
+    {
+      "name": "unicode",
+      "segments": [
+        {
+          "start": 0,
+          "end": 2,
+          "text": "Çok güzel, teşekkürler!"
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nÇok güzel, teşekkürler!\n"
+    },
+    {
+      "name": "word longer than a line",
+      "segments": [
+        {
+          "start": 0,
+          "end": 3,
+          "text": "see https://example.com/a/very/long/path/that/never/ends/at/all ok"
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:02.909\nsee\nhttps://example.com/a/very/long/path/that/never/ends/at/all\n\n00:00:02.909 --> 00:00:03.000\nok\n"
+    }
+  ]
+}

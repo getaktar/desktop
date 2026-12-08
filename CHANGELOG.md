@@ -9,6 +9,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Step capture (AKT-61): Start Steps from the tray, the panel, the
+  overlay's Steps button or a shortcut (Settings > Shortcuts > Start or
+  finish steps). Every Aktar capture is then added as a step (Add to Steps,
+  Enter) to a floating list with thumbnails, a one-line caption, Edit,
+  Move Up / Down or drag, Delete and Discard. Finish asks for the guide's
+  title and uploads one gallery page with the steps numbered and their
+  captions under them (`files[].note`, `"steps": true`, `title`); Copy as
+  Markdown copies `# title`, the page link and a `## 1. caption` +
+  image per step. A destination without share pages copies the links (or
+  the Markdown) instead, and says so.
+- Local transcripts (AKT-69): "Transcribe videos on this device"
+  (Settings > General, off by default) downloads whisper.cpp's base model
+  (148 MB, from the whisper.cpp repository on Hugging Face, checked
+  against a pinned SHA-256) and makes WebVTT captions for video and audio
+  uploads on this PC (at most 2 hours, one at a time, low priority). The
+  `.vtt` goes next to the file, the share page shows the captions, and
+  Library search finds what was said. Library: Show Transcript (Copy,
+  Save As… .vtt or .txt), Transcribe, Remove Captions. The captions follow
+  their file on delete, trash, restore, Move to Folder and Replace File.
+  Audio is read with Symphonia, or ffmpeg on PATH for the rest (Opus).
+  Needs a CPU with AVX2 (Haswell or later). History Sync carries
+  `transcriptKey` and `transcriptLang`.
+
+- "Check for sensitive info before uploading" (Settings > Capture, on by
+  default; the Mac app's docs/capture-editor.md, AKT-57): before an upload,
+  images (with Windows' text recognition or Tesseract) and text files up
+  to 1 MB, clipboard text included, are looked through on this PC for API
+  keys and tokens (AWS, GitHub, Slack, Stripe, Google, OpenAI and
+  Anthropic style), JWTs, private keys, email addresses, card numbers
+  (Luhn), IBANs (mod-97) and phone numbers. A prompt says what was found:
+  Blur and Upload (pixelate layers over what was found, kept in the
+  capture's document), Review in Editor, Upload As Is or Cancel; for text
+  Mask and Upload. Watched folders and the local API don't wait: their
+  notification says what was found. The check gives up after 3 seconds.
+  Checked against the shared docs/sensitive-info-vectors.json.
+- Scrolling capture (AKT-56): S on an area in the overlay, its toolbar
+  button or the tray's Scrolling Capture. The area is captured every
+  100 ms while you scroll, or with Auto-scroll (SendInput on Windows,
+  XTEST on X11), vertically or horizontally, with sticky headers kept
+  once, a live preview, Done (Enter) or Cancel (Esc), up to 30,000 px.
+  Not on Wayland. The stitching is checked against the shared
+  docs/scrolling-capture-vectors.json.
+- Aktar's own capture (the Mac app's docs/capture-editor.md, AKT-53 to
+  55 and 58 to 60), now "Capture with" Aktar on new installs; an existing
+  install keeps its tool (it has no `captureTool` in settings.json yet, so
+  it reads as the system tool, and with no settings.json at all a
+  destinations.json means an existing install). Every display is frozen
+  in a full-screen overlay: drag an area (Space moves it, Shift squares
+  it, arrows nudge by 1 px or 10 px with Shift), click a window (not on
+  Wayland), F or Enter for the whole display, R for the last area. The
+  magnifier shows the pixel position and color, C copies the color, M
+  measures. The toolbar under the area has Upload, Edit, Copy, Save… and
+  Pin; "After a capture" picks what Enter does (upload, the quick access
+  card or the editor). Capture delay 3, 5 or 10 seconds with a countdown.
+  Windows grabs with GDI, Linux with X11 or the screenshot portal (without
+  asking) on Wayland, falling back to the portal's dialog.
+- Captures are kept in the app's local data folder (Captures/<id>: the
+  original, the editor's document.json, the rendered image and a
+  thumbnail) for "Keep captures for" 7, 30 (default) or 90 days or
+  forever, counted from the last change; a starred upload keeps its
+  capture. Uploads remember their capture (`captureId` in history and in
+  History Sync), and Library > Edit Again opens it in the editor, where
+  Save and Replace replaces the uploaded file at the same link.
+- The capture editor: select, arrow, line, rectangle, ellipse, pen, text,
+  highlighter, numbered steps (renumbered after a delete), blur and
+  pixelate (computed from the pixels, so the export never holds the
+  original ones), crop and stamps, with colors, widths, fill, font size
+  and a text box; unlimited undo and redo, zoom and pan; a backdrop
+  (solid, gradient, blurred edges; padding, corner radius, shadow, aspect
+  ratio) applied at export. Upload or Save and Replace, Copy, Save As
+  (PNG, JPEG), Pin and Cancel, which asks when there are changes. The
+  document format is checked against the shared vectors
+  (docs/capture-editor-vectors.json, `pnpm test` and `cargo test`).
+- Pins: a capture in an always-on-top window. Drag to move, scroll to
+  scale, Alt+scroll for opacity, double-click to edit, Esc or the close
+  button, right-click for Copy, Upload, Edit, Save As… and Close.
+- The quick access card in the bottom-left corner of the screen with the
+  pointer: Upload or Copy Link, Copy, Edit, Pin, Save…, drag the image out
+  into another app, up to 4 stacked, hidden after 6 seconds unless the
+  pointer is on it. Recent Captures (the 20 newest) in the tray menu and
+  the panel.
 - Copy Text from Screen can copy Markdown (tables stay tables) or JSON
   (every piece of text with its place in the picture): Settings > General,
   Copy text as. Plain text stays the default. Windows reads each word's

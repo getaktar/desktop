@@ -12,6 +12,11 @@
 //! closes, is the snip. A bar closed without a snip (Esc) ends the wait
 //! without uploading anything, and so does a minute without one.
 //!
+//! Aktar's own overlay (`captures::overlay`, the Mac repo's
+//! docs/capture-editor.md) is the first choice: it freezes the screens and
+//! picks the area itself. When the screens can't be read (a portal that
+//! refuses on Wayland), that capture uses the system's tool instead.
+//!
 //! On Linux the desktop's screenshot dialog (GNOME's, KDE's) is asked for
 //! through xdg-desktop-portal, which works on Wayland too, and hands back
 //! the file it saved.
@@ -69,11 +74,45 @@ pub fn start(core: &SharedCore, paste: bool) {
         let tool = tool_to_use(&core);
         match tool.map(|(tool, path)| (tool, tool.kind(), path)) {
             None => system_capture(&core, target).await,
+            Some((_, Kind::Aktar, _)) => aktar_capture(&core, target, false).await,
             Some((tool, Kind::Run, path)) => run_tool(&core, target, tool, &path).await,
             Some((tool, Kind::EditAfter, path)) => edit_after(&core, target, tool, &path).await,
             Some((tool, Kind::Wait | Kind::Send, path)) => wait_for_tool(&core, target, tool, &path).await,
             Some((_, Kind::System, _)) => system_capture(&core, target).await,
         }
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The tray's Scrolling Capture (docs/capture-editor.md in the Mac repo):
+/// Aktar's overlay, whose area starts a scrolling capture, whatever
+/// "Capture with" says.
+pub fn start_scrolling(core: &SharedCore) {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    AGAIN.store(false, Ordering::SeqCst);
+    STOP.store(false, Ordering::SeqCst);
+    crate::panel::hide(&core.app);
+    let core = core.clone();
+    tauri::async_runtime::spawn(async move {
+        aktar_capture(&core, None, true).await;
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Aktar's own overlay, whatever "Capture with" says (a step capture's
+/// Capture button).
+pub fn start_own(core: &SharedCore) {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    AGAIN.store(false, Ordering::SeqCst);
+    STOP.store(false, Ordering::SeqCst);
+    crate::panel::hide(&core.app);
+    let core = core.clone();
+    tauri::async_runtime::spawn(async move {
+        aktar_capture(&core, None, false).await;
         RUNNING.store(false, Ordering::SeqCst);
     });
 }
@@ -108,6 +147,9 @@ pub fn deliver(paths: &[PathBuf]) -> bool {
 /// user is told.
 fn tool_to_use(core: &SharedCore) -> Option<(CaptureTool, PathBuf)> {
     let tool = core.settings.get().capture_tool;
+    if tool == CaptureTool::Aktar {
+        return Some((tool, PathBuf::new()));
+    }
     if tool == CaptureTool::System || !tool.is_on_this_platform() || !tool.can_start() {
         return None;
     }
@@ -333,6 +375,29 @@ async fn system_screenshot_file(core: &SharedCore) -> Option<PathBuf> {
 #[cfg(not(target_os = "linux"))]
 async fn system_screenshot_file(_core: &SharedCore) -> Option<PathBuf> {
     None
+}
+
+/// Aktar's own overlay, after the capture delay's countdown. The overlay
+/// takes it from there (upload, editor, quick access...); without stills
+/// of the screens, the system's tool takes this capture.
+async fn aktar_capture(core: &SharedCore, target: Option<isize>, scrolling: bool) {
+    let snapshot = take_snapshot().await;
+    tokio::time::sleep(PANEL_SETTLE).await;
+    let delay = core.settings.get().capture_delay;
+    if delay > 0 {
+        crate::captures::ui::countdown(&core.app, delay).await;
+    }
+    let origin = Origin { paste: paste_target(target), snapshot: Some(snapshot.clone()) };
+    if let Err(error) = crate::captures::overlay::run(core, origin, scrolling).await {
+        log::warn!("The capture overlay didn't start: {error}");
+        if scrolling {
+            crate::uploads::show_notification(core, &crate::t!("Capture couldn’t start"), &error);
+            return;
+        }
+        if let Some(input) = system_screenshot(core).await {
+            enqueue_capture(core, input, target, snapshot);
+        }
+    }
 }
 
 async fn system_capture(core: &SharedCore, target: Option<isize>) {

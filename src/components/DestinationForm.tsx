@@ -89,7 +89,8 @@ import {
   temporaryLinkLabel,
   usesShortCode,
 } from "../lib/format";
-import { usePresetInfos, useSettings, useShortLinkProviders } from "../lib/hooks";
+import { useDestinations, usePresetInfos, useSettings, useShortLinkProviders } from "../lib/hooks";
+import { copiesConfig, copyCandidates, CopiesFormSection } from "./CopiesFormSection";
 import { formProblem, formSettings, shortLinkFormState, type ShortLinkFormState } from "../lib/shortLinks";
 import { useI18n, type Translate } from "../lib/i18n";
 import { defaultThumbnailPrefix, normalizedThumbnailPrefix, thumbnailPrefixProblem } from "../lib/thumbnails";
@@ -300,6 +301,10 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   /** Deleted files go to the bucket's trash first (src-tauri/src/trash.rs). */
   const [trash, setTrash] = useState(true);
   const [encryption, setEncryption] = useState<EncryptionMode | null>(null);
+  /** Copies and Fallback (docs/mirror-destinations.md): local ids. */
+  const [mirrors, setMirrors] = useState<string[]>([]);
+  const [fallback, setFallback] = useState<string | null>(null);
+  const [allDestinations] = useDestinations();
   /** Page Look: how pages written for it look. */
   const [pageLook, setPageLook] = useState<PageLookDraft>(emptyPageLook);
   const [expiryDays, setExpiryDays] = useState(0);
@@ -408,6 +413,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setSharePage(initial?.sharePage ?? false);
     setTrash(usesTrash(initial ?? undefined));
     setEncryption(initial?.encryption ?? null);
+    // Never from an import or a prefilled form: they're this PC's ids.
+    setMirrors(existing?.mirrors ?? []);
+    setFallback(existing?.fallback ?? null);
     setPageLook(pageLookDraft(initial?.pageTheme));
     setExpiryDays(initial?.expiryDays ?? settings?.deleteAfterDays ?? 0);
     setImageMetadata(initial?.imageMetadata ?? "removeLocation");
@@ -612,6 +620,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     requestCorsOrigin: existing?.requestCorsOrigin ?? null,
     sshHostKey: isSsh ? sshHostKey : null,
     trash: trash ? null : false,
+    ...copiesConfig(mirrors, fallback, copyCandidates(allDestinations ?? [], existing?.id ?? null, Boolean(capabilities.sharePages && encryption))),
     httpUploader: isHttp ? httpUploader : null,
     uploadProvider: isHttp ? uploadProvider : null,
     ftpsMode: preset === "ftps" ? ftpsMode : null,
@@ -1621,6 +1630,15 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               </>
               )}
+              <CopiesFormSection
+                candidates={copyCandidates(allDestinations ?? [], existing?.id ?? null, Boolean(capabilities.sharePages && encryption))}
+                encrypted={Boolean(capabilities.sharePages && encryption)}
+                hasOthers={(allDestinations ?? []).some((destination) => destination.id !== existing?.id)}
+                mirrors={mirrors}
+                fallback={fallback}
+                onMirrorsChange={setMirrors}
+                onFallbackChange={setFallback}
+              />
               <Text weight="semibold" className="form-heading">
                 {t("Use For")}
               </Text>

@@ -1,14 +1,21 @@
 //! The local API that companion tools (the Raycast extension) talk to. It's
 //! off until the user turns it on in Settings > Integrations or approves a
 //! connection request, listens on 127.0.0.1 only, and every request needs
-//! the token, which lives in Credential Manager. The protocol is the same
+//! a token: the Default one or a named one per client (`tokens`), all in
+//! Credential Manager. Requests are written to the access log
+//! (`access_log`). The protocol is the same
 //! as the Mac app's, so the same extension works with both.
 
+mod access_log;
 mod router;
 mod server;
+mod tokens;
 
 pub(crate) use router::staged_name;
+pub use access_log::Entry as AccessLogEntry;
+pub use tokens::{Access, ApiToken, TokenInfo};
 
+use std::path::Path;
 use std::sync::Mutex;
 
 use rand::rand_core::UnwrapErr;
@@ -19,6 +26,8 @@ use tauri::async_runtime::JoinHandle;
 
 use crate::core::{events, SharedCore};
 use crate::credentials;
+use access_log::AccessLog;
+use tokens::{Client, Tokens};
 
 pub const API_VERSION: u32 = 1;
 
@@ -36,40 +45,70 @@ pub enum Status {
 pub struct LocalApiState {
     pub enabled: bool,
     pub port: u16,
+    /// The Default token, which Settings shows and copies as before.
     pub token: String,
     pub status: Status,
+    /// Default first, without their secrets.
+    pub tokens: Vec<TokenInfo>,
+    pub keep_access_log: bool,
 }
 
 pub struct LocalApiService {
     status: Mutex<Status>,
-    token: Mutex<String>,
+    tokens: Mutex<Tokens>,
     server: Mutex<Option<JoinHandle<()>>>,
-}
-
-impl Default for LocalApiService {
-    fn default() -> Self {
-        Self { status: Mutex::new(Status::Off), token: Mutex::new(String::new()), server: Mutex::new(None) }
-    }
+    access_log: AccessLog,
 }
 
 impl LocalApiService {
-    pub fn token(&self) -> String {
-        self.token.lock().unwrap().clone()
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            status: Mutex::new(Status::Off),
+            tokens: Mutex::new(Tokens::default()),
+            server: Mutex::new(None),
+            access_log: AccessLog::new(data_dir),
+        }
     }
+
+    /// The Default token: what the pairing flows hand out.
+    pub fn token(&self) -> String {
+        self.tokens.lock().unwrap().default.clone()
+    }
+}
+
+/// For `credentials`, which reads the stored array.
+pub fn decode_stored_tokens(data: &[u8]) -> Vec<ApiToken> {
+    tokens::decode_stored(data)
 }
 
 pub fn state(core: &SharedCore) -> LocalApiState {
     let settings = core.settings.get();
+    let tokens = core.local_api.tokens.lock().unwrap();
     LocalApiState {
         enabled: settings.local_api_enabled,
         port: settings.local_api_port,
-        token: core.local_api.token(),
+        token: tokens.default.clone(),
         status: core.local_api.status.lock().unwrap().clone(),
+        tokens: tokens.list(),
+        keep_access_log: settings.keep_access_log,
     }
 }
 
 pub fn start(core: &SharedCore) {
-    *core.local_api.token.lock().unwrap() = credentials::load_api_token().unwrap_or_default();
+    let named = credentials::load_api_tokens().unwrap_or_else(|error| {
+        log::warn!("Could not read the local API tokens: {error}");
+        Vec::new()
+    });
+    let default = credentials::load_api_token().unwrap_or_default();
+    *core.local_api.tokens.lock().unwrap() = Tokens::new(default, named, core.settings.get().api_default_token_last_used);
+    let trimmed = core.clone();
+    std::thread::spawn(move || {
+        if trimmed.settings.get().keep_access_log {
+            trimmed.local_api.access_log.trim();
+        } else {
+            trimmed.local_api.access_log.clear();
+        }
+    });
     restart(core);
 }
 
@@ -92,12 +131,111 @@ pub fn set_port(core: &SharedCore, port: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// Replaces the token; anything already connected has to reconnect.
+/// Replaces the Default token; anything connected with it has to
+/// reconnect. Named tokens stay.
 pub fn regenerate_token(core: &SharedCore) {
     let token = generate_token();
     credentials::save_api_token(&token);
-    *core.local_api.token.lock().unwrap() = token;
-    restart(core);
+    {
+        let mut tokens = core.local_api.tokens.lock().unwrap();
+        tokens.default = token;
+        tokens.default_last_used = None;
+    }
+    core.settings.update(|settings| settings.api_default_token_last_used = None);
+    core.notify(events::LOCAL_API_CHANGED);
+}
+
+/// Makes a named token and returns its secret, which is shown once and
+/// never again. The stored list is read again first, so a list that
+/// couldn't be read at launch is never written over.
+pub fn create_token(core: &SharedCore, name: &str, access: Access) -> Result<String, String> {
+    let stored = credentials::load_api_tokens().map_err(|error| error.to_string())?;
+    let mut tokens = core.local_api.tokens.lock().unwrap();
+    // Keep the uses noted since launch.
+    let mut named: Vec<ApiToken> = stored
+        .into_iter()
+        .map(|token| tokens.named.iter().find(|known| known.id == token.id).cloned().unwrap_or(token))
+        .collect();
+    let name = tokens::check_name(name, &named)?;
+    let secret = tokens::new_token();
+    named.push(ApiToken {
+        id: tokens::token_id(&secret),
+        name,
+        token: secret.clone(),
+        access,
+        created_at: crate::util::iso8601(crate::util::now_millis()),
+        last_used_at: None,
+    });
+    credentials::save_api_tokens(&named).map_err(|error| error.to_string())?;
+    tokens.named = named;
+    drop(tokens);
+    core.notify(events::LOCAL_API_CHANGED);
+    Ok(secret)
+}
+
+/// Deletes a named token at once: requests already running with it finish,
+/// later ones get 401.
+pub fn revoke_token(core: &SharedCore, id: &str) -> Result<(), String> {
+    let mut tokens = core.local_api.tokens.lock().unwrap();
+    let named: Vec<ApiToken> = tokens.named.iter().filter(|token| token.id != id).cloned().collect();
+    if named.len() == tokens.named.len() {
+        return Ok(());
+    }
+    // Removed from memory first, so it stops working even if the store
+    // can't be written.
+    tokens.named = named.clone();
+    drop(tokens);
+    core.notify(events::LOCAL_API_CHANGED);
+    credentials::save_api_tokens(&named).map_err(|error| error.to_string())
+}
+
+/// Notes the token's use; `lastUsedAt` is written at most once a minute.
+fn touch(core: &SharedCore, client: &Client) {
+    let mut tokens = core.local_api.tokens.lock().unwrap();
+    if !tokens.touch(client, crate::util::now_millis()) {
+        return;
+    }
+    if client.is_default {
+        let last_used = tokens.default_last_used.clone();
+        drop(tokens);
+        core.settings.update(|settings| settings.api_default_token_last_used = last_used);
+        return;
+    }
+    let named = tokens.named.clone();
+    drop(tokens);
+    std::thread::spawn(move || {
+        if let Err(error) = credentials::save_api_tokens(&named) {
+            log::debug!("Could not note a token's use: {error}");
+        }
+    });
+}
+
+/// Adds a request to the access log, unless the user turned it off.
+fn log_access(core: &SharedCore, entry: access_log::Entry) {
+    if core.settings.get().keep_access_log {
+        core.local_api.access_log.append(&entry);
+    }
+}
+
+pub fn access_log(core: &SharedCore) -> Vec<AccessLogEntry> {
+    core.local_api.access_log.latest(access_log::SHOWN)
+}
+
+pub fn clear_access_log(core: &SharedCore) {
+    core.local_api.access_log.clear();
+}
+
+pub fn access_log_path(core: &SharedCore) -> std::path::PathBuf {
+    core.local_api.access_log.path().to_path_buf()
+}
+
+/// Keep an Access Log: off also deletes the file.
+pub fn set_keep_access_log(core: &SharedCore, keep: bool) {
+    core.settings.update(|settings| settings.keep_access_log = keep);
+    if !keep {
+        core.local_api.access_log.clear();
+    }
+    core.notify(events::LOCAL_API_CHANGED);
 }
 
 fn generate_token() -> String {
@@ -120,14 +258,13 @@ fn restart(core: &SharedCore) {
         set_status(core, Status::Off);
         return;
     }
-    let token = {
-        let mut token = core.local_api.token.lock().unwrap();
-        if token.is_empty() {
-            *token = generate_token();
-            credentials::save_api_token(&token);
+    {
+        let mut tokens = core.local_api.tokens.lock().unwrap();
+        if tokens.default.is_empty() {
+            tokens.default = generate_token();
+            credentials::save_api_token(&tokens.default);
         }
-        token.clone()
-    };
+    }
     set_status(core, Status::Starting);
 
     let port = settings.local_api_port;
@@ -139,7 +276,7 @@ fn restart(core: &SharedCore) {
         match listen(port) {
             Ok(listener) => {
                 set_status(&server_core, Status::Running);
-                server::serve(listener, port, token, server_core).await;
+                server::serve(listener, port, server_core).await;
             }
             Err(error) => set_status(&server_core, Status::Failed { message: bind_error_message(&error) }),
         }

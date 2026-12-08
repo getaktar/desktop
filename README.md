@@ -85,6 +85,17 @@ haven't been tried yet.
 - The link is copied as soon as Aktar knows where the file goes, before the
   upload finishes; uploads made offline wait for the connection, and go on
   after a restart to the same link
+- Aktar's own capture: freeze every display, pick an area (with a
+  magnifier, color copy and a ruler), a window or the whole screen, then
+  upload, edit, copy, save or pin it; repeat the last area with R and set
+  a capture delay
+- A capture editor with arrows, lines, shapes, pen, text, highlighter,
+  numbered steps, blur and pixelate (the original pixels never reach the
+  export), crop, stamps and a backdrop (solid, gradient or blurred edges,
+  padding, rounded corners, shadow, aspect ratio); captures stay on this
+  PC for Edit Again, which replaces the uploaded file at the same link
+- Pins (always-on-top copies of a capture) and a quick access card after
+  each capture, with Recent Captures in the tray menu and the panel
 - Undo for 10 seconds after an upload: the file and its short link are
   deleted and the clipboard is put back
 - Bring your own storage: Amazon S3, Cloudflare R2, Backblaze B2,

@@ -429,6 +429,7 @@ fn object(key: String, metadata: &Value) -> BucketObject {
             .and_then(Value::as_str)
             .and_then(|date| chrono::DateTime::parse_from_rfc2822(date.trim()).ok())
             .map(|date| date.timestamp_millis()),
+        etag: None,
     }
 }
 

@@ -94,6 +94,9 @@ pub struct UploadInput {
     /// The password typed for an upload to an "Ask for a Password"
     /// destination; none uses a key in the link.
     pub password: Option<Password>,
+    /// The capture in the captures folder it was made from (Aktar's own
+    /// capture or editor), kept on its history record for Edit Again.
+    pub capture_id: Option<String>,
 }
 
 /// A typed password, never printed.
@@ -144,6 +147,10 @@ pub struct UploadGroup {
     pub name: String,
     pub index: usize,
     pub count: usize,
+    /// Step capture's Finish (docs/capture-editor.md, "Step capture"): the
+    /// guide's title and captions. Its group is a numbered gallery even
+    /// with one file, or its links (or Markdown) without share pages.
+    pub steps: Option<std::sync::Arc<crate::captures::steps::StepsGuide>>,
 }
 
 /// How long an upload is kept. Settled when it's queued, so a retry
@@ -181,6 +188,7 @@ impl UploadInput {
             waited: false,
             request: None,
             password: None,
+            capture_id: None,
         }
     }
 
@@ -253,6 +261,24 @@ pub(crate) struct Job {
     /// Retry dropped the copied link because the destination changed: the
     /// new link is copied with a word about it.
     pub(crate) link_changed: bool,
+    /// The upload failed on its destination and its fallback is taking it
+    /// (docs/mirror-destinations.md in the Mac repo).
+    pub(crate) fallback: Option<FallbackState>,
+    /// The sensitive info check (`crate::sensitive`) is done: `input` is
+    /// what was decided (a blurred or masked copy, perhaps), and isn't
+    /// looked at again on a retry or by the fallback.
+    pub(crate) sensitive_checked: bool,
+}
+
+/// An upload going to (or gone to) its destination's fallback.
+#[derive(Clone)]
+pub(crate) struct FallbackState {
+    /// The destination it was meant for.
+    pub(crate) primary: DestinationConfig,
+    /// Why it failed there.
+    pub(crate) error: String,
+    /// The primary's link, copied before the bytes went.
+    pub(crate) primary_early: Option<EarlyLink>,
 }
 
 impl Job {
@@ -274,6 +300,8 @@ impl Job {
             next_retry_at: None,
             sending: None,
             link_changed: false,
+            fallback: None,
+            sensitive_checked: false,
         }
     }
 
@@ -323,6 +351,8 @@ type GroupLinks = BTreeMap<usize, GroupEntry>;
 /// tile needs when its destination makes share pages.
 struct GroupEntry {
     text: String,
+    /// The file's own link, for a guide's Markdown.
+    url: String,
     gallery: Option<GalleryFile>,
 }
 
@@ -473,7 +503,7 @@ fn route_and_enqueue(core: &SharedCore, inputs: Vec<UploadInput>, destination: O
     let mut batches: Vec<(DestinationConfig, Vec<UploadInput>)> = Vec::new();
     for (index, (target, mut input)) in routed.into_iter().enumerate() {
         if let (Some(id), Some(position)) = (&group, singles.iter().position(|&single| single == index)) {
-            input.group = Some(UploadGroup { id: id.clone(), name: String::new(), index: position, count: singles.len() });
+            input.group = Some(UploadGroup { id: id.clone(), name: String::new(), index: position, count: singles.len(), steps: None });
         }
         match batches.iter_mut().find(|(destination, _)| destination.id == target.id) {
             Some((_, batch)) => batch.push(input),
@@ -481,6 +511,18 @@ fn route_and_enqueue(core: &SharedCore, inputs: Vec<UploadInput>, destination: O
         }
     }
     batches.into_iter().flat_map(|(destination, inputs)| enqueue_to(core, inputs, Some(destination), action)).collect()
+}
+
+/// Step capture's Finish: the steps' files as one group to `destination`
+/// (where "Use for" sends a PNG), in order, with the guide on the group.
+pub fn upload_steps(core: &SharedCore, mut inputs: Vec<UploadInput>, destination: DestinationConfig, guide: std::sync::Arc<crate::captures::steps::StepsGuide>) -> Vec<Queued> {
+    let id = crate::util::new_id();
+    core.uploads.open_groups.lock().unwrap().insert(id.clone(), GroupLinks::new());
+    let count = inputs.len();
+    for (index, input) in inputs.iter_mut().enumerate() {
+        input.group = Some(UploadGroup { id: id.clone(), name: guide.title.clone(), index, count, steps: Some(guide.clone()) });
+    }
+    enqueue_with(core, inputs, Some(destination), Origin::default())
 }
 
 /// Where `enqueue` would send `inputs` without a destination: the names of
@@ -548,7 +590,7 @@ fn enqueue_to(core: &SharedCore, inputs: Vec<UploadInput>, destination: Option<D
         let id = crate::util::new_id();
         core.uploads.open_groups.lock().unwrap().insert(id.clone(), GroupLinks::new());
         for (position, &index) in loose.iter().enumerate() {
-            inputs[index].group = Some(UploadGroup { id: id.clone(), name: String::new(), index: position, count: loose.len() });
+            inputs[index].group = Some(UploadGroup { id: id.clone(), name: String::new(), index: position, count: loose.len(), steps: None });
         }
     }
     let mut queued = Vec::new();
@@ -605,6 +647,7 @@ pub fn restore_outbox(core: &SharedCore) {
         let input = UploadInput {
             original_filename: entry.original_filename.clone(),
             short_link: entry.short_link_override,
+            capture_id: entry.capture_id.clone(),
             expiry: entry.expiry_days.map_or(Expiry::Never, Expiry::Days),
             ..UploadInput::from_path(path)
         };
@@ -656,7 +699,7 @@ fn expanding_folders(core: &SharedCore, inputs: Vec<UploadInput>, destination: &
                     let count = entries.len();
                     expanded.extend(entries.into_iter().enumerate().map(|(index, entry)| UploadInput {
                         folder_key: Some(format!("{prefix}{}", entry.relative_path)),
-                        group: Some(UploadGroup { id: id.clone(), name: name.clone(), index, count }),
+                        group: Some(UploadGroup { id: id.clone(), name: name.clone(), index, count, steps: None }),
                         expiry: input.expiry,
                         password: input.password.clone(),
                         ..UploadInput::from_path(entry.path)
@@ -745,6 +788,27 @@ pub fn replace_upload(core: &SharedCore, record_id: &str, path: PathBuf, filenam
         .find(|destination| destination.id == record.destination_id)
         .ok_or_else(|| t!("This upload’s destination was removed."))?;
     replace(core, destination, record.object_key, Some(record.id), path, filename)
+}
+
+/// "Save and Replace" from the editor (Edit Again): `path` is a copy of the
+/// edited capture in the temp folder, deleted once it's done, that goes up
+/// over the record's file under the record's own name.
+pub fn replace_upload_temporary(core: &SharedCore, record_id: &str, path: PathBuf) -> Result<Queued, String> {
+    let record = core.history.get(record_id).ok_or_else(|| t!("This upload is no longer in your history."))?;
+    let destination = core
+        .destinations
+        .all()
+        .into_iter()
+        .find(|destination| destination.id == record.destination_id)
+        .ok_or_else(|| t!("This upload’s destination was removed."))?;
+    let input = UploadInput {
+        object_key: Some(record.object_key),
+        replacing: Some(Replacing { record_id: Some(record.id) }),
+        original_filename: record.local_filename,
+        temporary: true,
+        ..UploadInput::from_path(path)
+    };
+    enqueue_to(core, vec![input], Some(destination), None).into_iter().next().ok_or_else(|| t!("The upload could not be queued."))
 }
 
 /// "Replace File" on a file in the bucket view.
@@ -1081,12 +1145,53 @@ fn drain(core: &SharedCore) {
             job.task = Some(tauri::async_runtime::spawn(async move {
                 match run(&task_core, &job_id, &input, &destination).await {
                     Ok(outcome) => finish(&task_core, &job_id, &destination, outcome).await,
-                    Err(failure) => fail(&task_core, &job_id, &input, failure),
+                    Err(failure) => match fallback_for(&task_core, &input, &destination, &failure) {
+                        Some(fallback) => run_fallback(&task_core, &job_id, &input, &destination, fallback, failure).await,
+                        None => fail(&task_core, &job_id, &input, failure),
+                    },
                 }
             }));
         }
     }
     core.notify(events::JOBS_CHANGED);
+}
+
+/// The destination an upload that failed on `destination` goes to instead
+/// (docs/mirror-destinations.md in the Mac repo), if it has one and the
+/// failure is one a fallback is for.
+fn fallback_for(core: &SharedCore, input: &UploadInput, destination: &DestinationConfig, failure: &Failure) -> Option<DestinationConfig> {
+    let offline = failure.offline || !crate::win32::is_online();
+    if !crate::mirrors::takes_fallback(input, failure.refused, offline) {
+        return None;
+    }
+    destination.fallback_destination(&core.destinations.all())
+}
+
+/// Uploads the same input to the fallback, with the fallback's own
+/// settings. The record is the fallback's; when that fails too, the upload
+/// fails with the primary's error and a line about the fallback's.
+async fn run_fallback(core: &SharedCore, job_id: &str, input: &UploadInput, primary: &DestinationConfig, fallback: DestinationConfig, failure: Failure) {
+    log::info!("Upload of {} to {} failed ({}); trying {}", input.original_filename, primary.name, failure.message, fallback.name);
+    update_job(core, job_id, |job| {
+        // The primary's copied link no longer leads anywhere this upload goes.
+        job.fallback = Some(FallbackState { primary: primary.clone(), error: failure.message.clone(), primary_early: job.early_link.take() });
+        job.destination = fallback.clone();
+        job.sending = None;
+    });
+    match run(core, job_id, input, &fallback).await {
+        Ok(outcome) => finish(core, job_id, &fallback, outcome).await,
+        Err(second) => {
+            update_job(core, job_id, |job| {
+                if let Some(state) = job.fallback.take() {
+                    job.early_link = state.primary_early;
+                }
+                job.destination = primary.clone();
+                job.sending = None;
+            });
+            let message = format!("{}\n{}", failure.message, t!("The fallback {0} failed too: {1}", fallback.name, second.message));
+            fail(core, job_id, input, Failure { message, ..failure });
+        }
+    }
 }
 
 /// Files made for one upload (a folder's ZIP, a converted photo, a photo
@@ -1146,6 +1251,8 @@ struct Outcome {
     /// The file whose bytes went up (after conversion, watermark and
     /// metadata removal; before encryption), staged for the text index.
     uploaded_path: PathBuf,
+    /// The file whose bytes went up, encrypted or not: what the mirrors get.
+    sent_path: PathBuf,
     _scratch: Scratch,
 }
 
@@ -1172,23 +1279,28 @@ pub(crate) struct SharedPage {
 pub struct Failure {
     pub message: String,
     pub transient: bool,
+    /// A rule refused the file (the Before Upload script, a key it can't
+    /// have): its fallback wouldn't take it either.
+    pub refused: bool,
+    /// Windows has no connection.
+    pub offline: bool,
 }
 
 impl From<String> for Failure {
     fn from(message: String) -> Self {
-        Self { message, transient: false }
+        Self { message, transient: false, refused: false, offline: false }
     }
 }
 
 impl From<StorageError> for Failure {
     fn from(error: StorageError) -> Self {
-        Self { transient: error.is_transient(), message: error.to_string() }
+        Self { transient: error.is_transient(), message: error.to_string(), refused: false, offline: false }
     }
 }
 
 impl From<remote_download::DownloadError> for Failure {
     fn from(error: remote_download::DownloadError) -> Self {
-        Self { transient: error.is_transient(), message: error.to_string() }
+        Self { transient: error.is_transient(), message: error.to_string(), refused: false, offline: false }
     }
 }
 
@@ -1196,13 +1308,21 @@ impl Failure {
     /// Windows has no connection: the upload waits for one rather than
     /// trying (and failing) first.
     fn offline() -> Self {
-        Self { message: t!("Waiting for a connection"), transient: true }
+        Self { message: t!("Waiting for a connection"), transient: true, refused: false, offline: true }
+    }
+
+    /// A rule refused the file.
+    fn refused(message: String) -> Self {
+        Self { message, transient: false, refused: true, offline: false }
     }
 }
 
 /// What a job brings to its try: kept from earlier ones (a downloaded
 /// link, the copied link's key) and the action it's part of.
 struct JobContext {
+    /// Going to the fallback: no link is copied before the bytes go (the
+    /// primary's was, perhaps).
+    fallback: bool,
     action_id: Option<String>,
     early_link: Option<EarlyLink>,
     downloaded: Option<Downloaded>,
@@ -1213,6 +1333,7 @@ fn job_context(core: &SharedCore, job_id: &str) -> JobContext {
     let jobs = core.uploads.jobs.lock().unwrap();
     let job = jobs.iter().find(|job| job.id == job_id);
     JobContext {
+        fallback: job.is_some_and(|job| job.fallback.is_some()),
         action_id: job.and_then(|job| job.action_id.clone()),
         early_link: job.and_then(|job| job.early_link.clone()),
         downloaded: job.and_then(|job| job.downloaded.clone()),
@@ -1260,13 +1381,16 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // nothing here can go to, or be found at, a key of Aktar's.
     let has_keys = destination.capabilities().keys;
     if !has_keys && input.replacing.is_some() {
-        return Err(t!("This destination’s server names its files, so they can’t be replaced.").into());
+        return Err(Failure::refused(t!("This destination’s server names its files, so they can’t be replaced.")));
     }
     let context = job_context(core, job_id);
 
+    // Once the sensitive info check is done, the job's input is what it
+    // decided (for a retry and the fallback too).
+    let checked = core.uploads.jobs.lock().unwrap().iter().find(|job| job.id == job_id).filter(|job| job.sensitive_checked).map(|job| job.input.clone());
+    let mut input = checked.clone().unwrap_or_else(|| input.clone());
     // A copied link: its file is downloaded first (once, kept for retries),
     // and then it's like any file.
-    let mut input = input.clone();
     if let Some(remote) = input.remote.clone() {
         let downloaded = match context.downloaded.clone() {
             Some(downloaded) => downloaded,
@@ -1274,6 +1398,36 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         };
         input.original_filename = display_name(&input.original_filename, &remote, &downloaded);
         input.path = downloaded.path;
+    }
+    // "Check for sensitive info before uploading" (crate::sensitive), once
+    // per job, before anything else changes the file. Not for a replace
+    // (its file is already up) or a collected file request.
+    if checked.is_none() && !input.path.is_dir() && input.replacing.is_none() && input.request.is_none() {
+        let automatic = input.watched.is_some() || input.waited;
+        let (path, name) = (input.path.clone(), input.original_filename.clone());
+        match crate::sensitive::check(core, &input, &path, &name, automatic).await {
+            crate::sensitive::Verdict::Go => update_job(core, job_id, |job| job.sensitive_checked = true),
+            crate::sensitive::Verdict::Replaced { path, filename, capture_id } => {
+                input.path = path;
+                input.original_filename = filename;
+                input.capture_id = capture_id;
+                input.remote = None;
+                input.temporary = true;
+                let decided = input.clone();
+                update_job(core, job_id, |job| {
+                    if job.input.temporary && job.input.path != decided.path {
+                        let _ = std::fs::remove_file(&job.input.path);
+                    }
+                    job.input = decided;
+                    job.sensitive_checked = true;
+                });
+            }
+            crate::sensitive::Verdict::Stop => {
+                // Cancel takes the job away and ends this task.
+                cancel(core, job_id);
+                return std::future::pending().await;
+            }
+        }
     }
     let input = &input;
     // A share page or encryption (docs/share-pages.md): a replace keeps
@@ -1324,7 +1478,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // change the file, rename it or stop here. Not for a watched folder's
     // files, a replace or a collected file request.
     if let Some(script) = destination.before_upload_script.as_deref().filter(|_| input.watched.is_none() && input.replacing.is_none() && input.request.is_none()) {
-        let hooked = crate::before_upload::run(script, &path, &filename, destination).await?;
+        let hooked = crate::before_upload::run(script, &path, &filename, destination).await.map_err(Failure::refused)?;
         scratch.hooked = Some(hooked.folder);
         path = hooked.path;
         filename = hooked.filename;
@@ -1468,6 +1622,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                 early_attempt: None,
                 page,
                 uploaded_path: plain_path.clone(),
+                sent_path: path.clone(),
                 _scratch: scratch,
             });
         }
@@ -1544,7 +1699,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // History sync's folder is never written by an upload (a path
     // template, a watched folder, the local API, the bucket browser).
     if has_keys {
-        crate::bucket::check_not_sync(&object_key)?;
+        crate::bucket::check_not_sync(&object_key).map_err(Failure::refused)?;
     }
     // A converted photo going to a name picked in the bucket browser must
     // not land on another file that has its new name.
@@ -1578,7 +1733,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // Instant link: the link is copied now, before the bytes go, and the
     // upload is kept until they're there (docs/capture-and-instant-links.md).
     let mut early = context.early_link.clone();
-    if early.is_none() && has_keys && destination.capabilities().key_links && encryption.is_none() && core.settings.get().copy_link_right_away && quick_share::can_copy_early(input, context.action_id.is_some()) {
+    if early.is_none() && !context.fallback && has_keys && destination.capabilities().key_links && encryption.is_none() && core.settings.get().copy_link_right_away && quick_share::can_copy_early(input, context.action_id.is_some()) {
         early = Some(quick_share::copy_early_link(core, job_id, input, destination, &provider, &object_key, &filename, wants_page).await);
     }
     // Offline, the upload waits for the network right away rather than
@@ -1715,6 +1870,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                     early_attempt,
                     page,
                     uploaded_path: plain_path.clone(),
+                    sent_path: path.clone(),
                     _scratch: scratch,
                 });
             }
@@ -1848,6 +2004,7 @@ impl PageSource<'_> {
                     mime_type: self.content_type.to_string(),
                     og_image: crate::share_page::og_image_for(self.content_type, self.size, self.file_link, thumb.as_deref()),
                     thumb,
+                    ..PageFile::default()
                 }]);
                 if let Some(text) = text {
                     page.text = Some(text);
@@ -2089,7 +2246,7 @@ async fn link_for(provider: &Backend, destination: &DestinationConfig, object_ke
 /// A temporary link valid `seconds` to `key`, or `public` when it can't be
 /// made. Callers only ask when the destination is set to temporary links
 /// (`DestinationConfig::temporary_link_seconds`), which only S3 makes.
-async fn signed_or(provider: &Backend, key: &str, seconds: u64, public: String) -> String {
+pub(crate) async fn signed_or(provider: &Backend, key: &str, seconds: u64, public: String) -> String {
     match provider.as_s3() {
         Some(s3) => s3.temporary_url(key, seconds).await.unwrap_or(public),
         None => public,
@@ -2202,7 +2359,8 @@ fn set_state(core: &SharedCore, job_id: &str, state: JobState) {
 /// History keeps the public URL; `outcome.link` is what's copied. An
 /// earlier upload whose link is reused stays the one history entry.
 async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig, outcome: Outcome) {
-    let Outcome { input, result, link, filename, content_hash, original_hash, reused, thumbnail, early, early_attempt, page, uploaded_path, _scratch } = outcome;
+    let Outcome { input, result, link, filename, content_hash, original_hash, reused, thumbnail, early, early_attempt, page, uploaded_path, sent_path, _scratch } = outcome;
+    let fallback = core.uploads.jobs.lock().unwrap().iter().find(|job| job.id == job_id).and_then(|job| job.fallback.clone());
     let input = &input;
     let was_reused = reused.is_some();
     let replaced = input.replacing.is_some();
@@ -2239,6 +2397,10 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             if let Some(page) = &page {
                 crate::cloudflare::purge_in_background(core, destination, &page.public_url);
             }
+            // Then the copies, at their keys.
+            if let Some(record) = &record {
+                crate::mirrors::replace(core, &record.id, &sent_path);
+            }
             record
         }
         None => {
@@ -2273,6 +2435,31 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             if !encrypted {
                 tauri::async_runtime::spawn(update_bucket_thumbnails(core.clone(), destination.clone(), result.object_key.clone(), thumbnail));
             }
+            if let Some(capture_id) = &input.capture_id {
+                core.history.set_capture_id(&record.id, Some(capture_id));
+                record.capture_id = Some(capture_id.clone());
+            }
+            if let Some(state) = &fallback {
+                core.history.set_fallback_from(&record.id, Some(&state.primary.name));
+                record.fallback_from = Some(state.primary.name.clone());
+            }
+            // The copies (docs/mirror-destinations.md): the primary's
+            // mirrors, less the fallback that took it. They run in the
+            // background and never hold the upload up.
+            let all = core.destinations.all();
+            let mirrors = match &fallback {
+                Some(state) => state.primary.mirror_destinations(&all, Some(&destination.id)),
+                None => destination.mirror_destinations(&all, None),
+            };
+            if !mirrors.is_empty() {
+                let source = if input.object_key.is_some() || input.folder_key.is_some() || encrypted {
+                    crate::mirrors::KeySource::Same(result.object_key.clone())
+                } else {
+                    crate::mirrors::KeySource::Template
+                };
+                crate::mirrors::start(core, &record, &mirrors, &source, &sent_path);
+                record = core.history.get(&record.id).unwrap_or(record);
+            }
             Some(record)
         }
     };
@@ -2283,6 +2470,11 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
     // (docs/library.md, part 5); a reused link uploaded nothing.
     if let Some(record) = record.as_ref().filter(|_| !was_reused) {
         crate::library::text_index::stage_upload(core, record, &uploaded_path);
+        // Captions made on this PC for a video or audio file
+        // (docs/local-transcripts.md); a replaced one is transcribed again.
+        if !encrypted && input.request.is_none() {
+            crate::transcripts::after_upload(core, record, &uploaded_path, input.replacing.is_some());
+        }
     }
     let record_id = record.map(|record| record.id).unwrap_or_default();
     // For Undo: the history entry this upload made (not a reused or
@@ -2303,8 +2495,12 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             quick_share::note_record(core, action_id, &record_id);
         }
     }
-    if in_outbox || early.is_some() {
+    if in_outbox || early.is_some() || fallback.as_ref().is_some_and(|state| state.primary_early.is_some()) {
         core.outbox.remove(job_id);
+    }
+    // The primary's copied link is no more: its short link goes.
+    if let Some((primary_early, state)) = fallback.as_ref().and_then(|state| state.primary_early.as_ref().map(|early| (early, state))) {
+        quick_share::delete_unstored_short_link(primary_early, &state.primary);
     }
     let (short_url, short_failure) = short_link_for(core, shortening, &record_id, &link, &public_link);
     if let Some(reason) = &short_failure {
@@ -2404,7 +2600,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         let links = groups.get_mut(&group.id);
         let open = links.is_some();
         if let Some(links) = links {
-            links.insert(group.index, GroupEntry { text, gallery });
+            links.insert(group.index, GroupEntry { text, url: link.clone(), gallery });
         }
         open
     });
@@ -2424,14 +2620,26 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             }
             // Copied before the bytes went.
             Some(_) => {}
-            None => quick_share::copy_link(core, action_id.as_deref(), &text),
+            None => match fallback.as_ref().and_then(|state| state.primary_early.as_ref()) {
+                // The primary's link was copied already: the fallback's
+                // takes its place only while the clipboard still holds it.
+                Some(primary_early) => {
+                    if quick_share::clipboard_still_holds(core, action_id.as_deref(), &primary_early.copied_text) {
+                        quick_share::copy_link(core, action_id.as_deref(), &text);
+                    }
+                }
+                None => quick_share::copy_link(core, action_id.as_deref(), &text),
+            },
         }
         // Retry dropped the link copied before: the new one is copied now
         // (or was, right away).
         if link_changed && early.as_ref().is_none_or(|early| early.object_key == result.object_key) {
             show_notification(core, &filename, &t!("The destination changed, so the link changed too. The new link is copied."));
         }
-        if settings.show_notification && short_failure.is_none() {
+        if let Some(state) = &fallback {
+            // Always said: the link is another destination's.
+            quick_share::notify(core, job_id, action_id.as_deref(), Some(&record_id), &t!("Uploaded"), &[&t!("Uploaded to {0} because {1} failed: {2}", destination.name, state.primary.name, state.error)]);
+        } else if settings.show_notification && short_failure.is_none() {
             if replaced {
                 show_notification(core, &t!("Replaced"), &t!("{0} keeps its link.", filename));
             } else if was_reused {
@@ -2668,6 +2876,11 @@ fn finish_group_if_done(core: &SharedCore, group: &UploadGroup, action_id: Optio
     if links.is_empty() || action_id.is_some_and(|action_id| quick_share::is_undoing(core, action_id)) {
         return;
     }
+    // A guide (step capture): a numbered gallery, else its links.
+    if let Some(guide) = group.steps.clone() {
+        finish_steps(core, group, action_id, links, guide);
+        return;
+    }
     // Several files to one destination with share pages: one gallery page,
     // and its link (docs/share-pages.md, part 2). Written off this thread.
     if let Some(files) = gallery_files(&links) {
@@ -2698,10 +2911,91 @@ fn gallery_files(links: &GroupLinks) -> Option<Vec<GalleryFile>> {
     (files.len() > 1 && files.iter().all(|file| file.destination.id == first.destination.id)).then_some(files)
 }
 
+/// Step capture's Finish (docs/capture-editor.md, "Step capture"): the
+/// steps that made it as one numbered gallery with the guide's title and
+/// captions (also for one step), its link or the guide's Markdown copied.
+/// On a destination without share pages, the links (or the Markdown
+/// without a page link) are copied together, and the notification says so.
+fn finish_steps(core: &SharedCore, group: &UploadGroup, action_id: Option<&str>, links: GroupLinks, guide: std::sync::Arc<crate::captures::steps::StepsGuide>) {
+    let positions: Vec<usize> = links.keys().copied().collect();
+    let urls: Vec<(usize, String)> = links.iter().map(|(index, entry)| (*index, entry.url.clone())).collect();
+    let texts: Vec<String> = links.values().map(|entry| entry.text.clone()).collect();
+    let files: Option<Vec<GalleryFile>> = links.into_values().map(|entry| entry.gallery).collect();
+    let (core, group, action_id) = (core.clone(), group.clone(), action_id.map(str::to_string));
+    tauri::async_runtime::spawn(async move {
+        let (text, note) = match files {
+            Some(files) => match write_steps_gallery(&core, &files, &positions, &guide).await {
+                Ok((page_link, file_links)) => {
+                    let text = if guide.copy_markdown {
+                        guide.markdown(Some(&page_link), &positions.iter().copied().zip(file_links).collect::<Vec<_>>())
+                    } else {
+                        let first = files.first().map(|file| &file.destination);
+                        let mode = first.and_then(|destination| destination.output_mode).unwrap_or(core.settings.get().output_mode);
+                        gallery_text(mode, &page_link, &guide.title)
+                    };
+                    (text, None)
+                }
+                Err(error) => {
+                    log::warn!("Could not write the steps' page: {error}");
+                    (texts.join("\n"), Some(t!("The page couldn’t be written, so the steps’ links are copied instead: {0}", error)))
+                }
+            },
+            None => {
+                let text = if guide.copy_markdown { guide.markdown(None, &urls) } else { texts.join("\n") };
+                (text, Some(t!("This destination doesn’t make share pages, so the steps’ links are copied together instead of one page.")))
+            }
+        };
+        quick_share::copy_link(&core, action_id.as_deref(), &text);
+        if core.settings.get().show_notification || note.is_some() {
+            let summary = if positions.len() == group.count { guide.title.clone() } else { t!("{0} ({1} of {2} files)", guide.title, positions.len(), group.count) };
+            let lines: Vec<&str> = match &note {
+                Some(note) => vec![&summary, note],
+                None => vec![&summary],
+            };
+            quick_share::notify(&core, &group.id, action_id.as_deref(), None, &t!("Uploaded"), &lines);
+        }
+        if let Some(action_id) = &action_id {
+            quick_share::extend_undo(&core, action_id);
+        }
+        close_panel_if_wanted(&core);
+    });
+}
+
+/// A guide's gallery page: `write_gallery` with the title, the numbers
+/// and each step's caption as its note. Returns the page's link and the
+/// files' links (as the page has them), in order.
+async fn write_steps_gallery(
+    core: &SharedCore,
+    files: &[GalleryFile],
+    positions: &[usize],
+    guide: &crate::captures::steps::StepsGuide,
+) -> Result<(String, Vec<String>), String> {
+    let (page, link) = write_gallery_page(core, files, |page| {
+        page.title = Some(guide.title.clone());
+        page.steps = true;
+        for (file, position) in page.files.iter_mut().flatten().zip(positions) {
+            file.note = guide.note(*position).map(str::to_string);
+        }
+    })
+    .await?;
+    Ok((link, page.files.unwrap_or_default().into_iter().map(|file| file.url).collect()))
+}
+
 /// Writes a gallery page next to the first file, points every file's
 /// history entry at it, and returns what to copy: its link, as a plain
 /// link in Markdown and HTML.
 async fn write_gallery(core: &SharedCore, files: &[GalleryFile]) -> Result<String, String> {
+    let first = files.first().ok_or_else(|| "no files".to_string())?;
+    let (_, link) = write_gallery_page(core, files, |_| {}).await?;
+    let title = format!("{} +{}", first.filename, files.len() - 1);
+    let mode = first.destination.output_mode.unwrap_or(core.settings.get().output_mode);
+    Ok(gallery_text(mode, &link, &title))
+}
+
+/// The gallery page itself (`shape` adds to it before it's written):
+/// written next to the first file, every file's history entry pointed at
+/// it. Returns the page and its link.
+async fn write_gallery_page(core: &SharedCore, files: &[GalleryFile], shape: impl FnOnce(&mut crate::share_page::Page)) -> Result<(crate::share_page::Page, String), String> {
     use crate::share_page::{Kind, Page, PageFile};
     let first = files.first().ok_or_else(|| "no files".to_string())?;
     let destination = &first.destination;
@@ -2733,6 +3027,7 @@ async fn write_gallery(core: &SharedCore, files: &[GalleryFile]) -> Result<Strin
             size: file.size,
             mime_type: file.mime_type.clone(),
             thumb,
+            ..PageFile::default()
         });
     }
     let expires = files
@@ -2743,6 +3038,7 @@ async fn write_gallery(core: &SharedCore, files: &[GalleryFile]) -> Result<Strin
     let mut page = Page::new(Kind::Gallery, &crate::i18n::current(), now).with_look(destination.page_theme.as_ref());
     page.files = Some(page_files);
     page.expires = expires.map(crate::share_page::iso8601);
+    shape(&mut page);
     let key = crate::share_page::gallery_key(&first.object_key);
     provider.put_page(&key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     let ids: Vec<String> = files.iter().map(|file| file.record_id.clone()).collect();
@@ -2750,9 +3046,7 @@ async fn write_gallery(core: &SharedCore, files: &[GalleryFile]) -> Result<Strin
     core.notify(events::HISTORY_CHANGED);
     let public = output::resolve_public_url(&destination.public_base_url, &key);
     let link = link_to(&key, public).await;
-    let title = format!("{} +{}", first.filename, files.len() - 1);
-    let mode = destination.output_mode.unwrap_or(core.settings.get().output_mode);
-    Ok(gallery_text(mode, &link, &title))
+    Ok((page, link))
 }
 
 /// A gallery's link as "Copy as" says, always as a plain link.
@@ -2789,7 +3083,7 @@ fn copy_group_links(core: &SharedCore, group: &UploadGroup, action_id: Option<&s
 /// watched folder's files have their own retries, and an upload someone
 /// waits for reports the failure. Anything else fails and waits for Retry.
 fn fail(core: &SharedCore, job_id: &str, input: &UploadInput, failure: Failure) {
-    let Failure { message, transient } = failure;
+    let Failure { message, transient, .. } = failure;
     let (name, action_id, link_copied) = core
         .uploads
         .jobs
@@ -2872,28 +3166,50 @@ pub async fn delete_remote(core: &SharedCore, record_id: &str) -> Result<(), Str
     delete_upload(core, record_id).await.map_err(|failure| failure.message)
 }
 
+/// `delete_remote`, choosing whether the upload's copies on its mirrors
+/// go too ("Also delete the copies on ...?"; they do by default).
+pub async fn delete_remote_with_copies(core: &SharedCore, record_id: &str, delete_copies: bool) -> Result<(), String> {
+    delete_record(core, record_id, true, true, delete_copies).await.map_err(|failure| failure.message)
+}
+
 /// `delete_remote`, saying whether a failure may go away on its own: a
 /// watched folder deleting the upload of a deleted file tries again then.
 pub async fn delete_upload(core: &SharedCore, record_id: &str) -> Result<(), Failure> {
-    delete_record(core, record_id, true, true).await
+    delete_record(core, record_id, true, true, true).await
 }
 
 /// Undo: the upload is withdrawn, as if it never happened, never through
 /// the trash.
 pub async fn withdraw_upload(core: &SharedCore, record_id: &str) -> Result<(), String> {
-    delete_record(core, record_id, true, false).await.map_err(|failure| failure.message)
+    delete_record(core, record_id, true, false, true).await.map_err(|failure| failure.message)
 }
 
 /// The expiry sweep's delete: the upload's short links are marked expired
-/// afterwards (rule 10) rather than deleted at the provider.
+/// afterwards (rule 10) rather than deleted at the provider. Its copies
+/// follow their own destinations' rules.
 pub async fn delete_expired(core: &SharedCore, record_id: &str) -> Result<(), String> {
-    delete_record(core, record_id, false, false).await.map_err(|failure| failure.message)
+    delete_record(core, record_id, false, false, false).await.map_err(|failure| failure.message)
 }
 
 /// `clean_up_short_links`: once the file is gone, its short links follow
 /// in the background (rule 5). `to_trash`: when the destination has Trash
-/// on, the file goes there (`trash::move_to_trash`).
-async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links: bool, to_trash: bool) -> Result<(), Failure> {
+/// on, the file goes there (`trash::move_to_trash`). `delete_copies`: the
+/// copies on its mirrors go too, each to its own destination's trash where
+/// that's on; a restore brings back only the upload itself.
+async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links: bool, to_trash: bool, delete_copies: bool) -> Result<(), Failure> {
+    let copies = core.history.get(record_id).map(|record| record.mirror_copies).unwrap_or_default();
+    let result = delete_record_only(core, record_id, clean_up_short_links, to_trash).await;
+    if result.is_ok() && delete_copies && !copies.is_empty() {
+        crate::mirrors::delete_copies(core, &copies).await;
+        // A record kept in the trash no longer has them.
+        if core.history.get(record_id).is_some() {
+            core.history.set_mirror_copies(record_id, &[]);
+        }
+    }
+    result
+}
+
+async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_links: bool, to_trash: bool) -> Result<(), Failure> {
     let Some(record) = core.history.get(record_id) else { return Ok(()) };
     let destination = core
         .destinations
@@ -2936,6 +3252,12 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
                     log::debug!("Could not remove the link of {}: {error}", record.object_key);
                 }
                 crate::bucket::delete_object(&storage, &record.object_key, &prefixes).await?;
+                // Its captions (docs/local-transcripts.md) go with it.
+                if let Some(key) = record.transcript_key.as_deref() {
+                    if let Err(error) = storage.delete(key).await {
+                        log::debug!("Could not delete the captions {key}: {error}");
+                    }
+                }
                 // Its page goes with it, unless other files share it (a
                 // gallery). One that's gone already is fine.
                 if let Some(page_key) = record.share_page_key.as_deref().filter(|key| !core.history.others_with_page(&destination.id, key, &record.id)) {
@@ -3191,6 +3513,11 @@ mod tests {
             expiry_by_app: false,
             origin: None,
             origin_name: None,
+            mirror_copies: Vec::new(),
+            fallback_from: None,
+            capture_id: None,
+            transcript_key: None,
+            transcript_lang: None,
         }
     }
 
@@ -3224,7 +3551,7 @@ mod tests {
         assert!(overwritten_later(&a, &[later("B", 2_000, Some("x")), a.clone()]));
         assert!(overwritten_later(&a, &[later("B", 2_000, None), a.clone()]));
 
-        let object = |size: i64, last_modified: Option<i64>| BucketObject { key: "a.png".into(), size, last_modified };
+        let object = |size: i64, last_modified: Option<i64>| BucketObject { key: "a.png".into(), size, last_modified, etag: None };
         assert!(object_is_the_upload(&a, &object(1, Some(1_000))));
         assert!(object_is_the_upload(&a, &object(1, Some(1_000 + REUSE_DATE_LEEWAY_MILLIS))));
         assert!(!object_is_the_upload(&a, &object(1, Some(1_001 + REUSE_DATE_LEEWAY_MILLIS))));

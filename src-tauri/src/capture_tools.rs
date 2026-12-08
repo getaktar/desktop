@@ -1,7 +1,8 @@
 //! Capture tools (the Mac app's docs/capture-tools.md): Capture can run the
 //! screenshot tool the user already likes, so what goes up is the edited
-//! image (arrows, blur, text), not the bare snip. Aktar has no editor of
-//! its own.
+//! image (arrows, blur, text), not the bare snip. Aktar's own overlay and
+//! editor (the Mac repo's docs/capture-editor.md, `captures`) is the first
+//! choice, and the default for new installs.
 //!
 //! No tool hands the edited file back to the app that started it, except a
 //! few command-line ones, so every tool here fits one of four kinds (see
@@ -15,10 +16,14 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-/// The tool Capture uses. `System` is the default: Windows' snipping bar,
-/// or the desktop's screenshot dialog on Linux.
+/// The tool Capture uses. `Aktar` is Aktar's own overlay and editor, the
+/// default for new installs (`settings::Settings::default`); an install
+/// from before it keeps `System`: Windows' snipping bar, or the desktop's
+/// screenshot dialog on Linux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CaptureTool {
+    #[serde(rename = "aktar")]
+    Aktar,
     #[default]
     #[serde(rename = "system")]
     System,
@@ -52,6 +57,8 @@ pub fn deserialize_lenient<'de, D: serde::Deserializer<'de>>(deserializer: D) ->
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
+    /// Aktar's own overlay (`captures::overlay`).
+    Aktar,
     /// Today's capture: the snipping bar or the screenshot portal.
     System,
     /// Aktar runs the tool and reads the file it wrote once it exits
@@ -70,10 +77,10 @@ pub enum Kind {
 }
 
 /// Windows' tools, in the order Settings lists them.
-pub const WINDOWS_TOOLS: [CaptureTool; 6] =
-    [CaptureTool::System, CaptureTool::ShareX, CaptureTool::Flameshot, CaptureTool::Greenshot, CaptureTool::Snagit, CaptureTool::PicPick];
+pub const WINDOWS_TOOLS: [CaptureTool; 7] =
+    [CaptureTool::Aktar, CaptureTool::System, CaptureTool::ShareX, CaptureTool::Flameshot, CaptureTool::Greenshot, CaptureTool::Snagit, CaptureTool::PicPick];
 /// Linux's tools, in the order Settings lists them.
-pub const LINUX_TOOLS: [CaptureTool; 5] = [CaptureTool::System, CaptureTool::Flameshot, CaptureTool::Satty, CaptureTool::Swappy, CaptureTool::Spectacle];
+pub const LINUX_TOOLS: [CaptureTool; 6] = [CaptureTool::Aktar, CaptureTool::System, CaptureTool::Flameshot, CaptureTool::Satty, CaptureTool::Swappy, CaptureTool::Spectacle];
 
 /// The longest Aktar waits for an image from a tool that's being edited
 /// in: editing takes its time.
@@ -100,6 +107,7 @@ impl CaptureTool {
     pub fn name(self) -> &'static str {
         match self {
             Self::System => "",
+            Self::Aktar => "Aktar",
             Self::Flameshot => "Flameshot",
             Self::ShareX => "ShareX",
             Self::Greenshot => "Greenshot",
@@ -114,6 +122,7 @@ impl CaptureTool {
     pub fn kind(self) -> Kind {
         match self {
             Self::System => Kind::System,
+            Self::Aktar => Kind::Aktar,
             Self::Flameshot => Kind::Run,
             Self::Satty | Self::Swappy => Kind::EditAfter,
             Self::Spectacle => Kind::Wait,
@@ -131,7 +140,7 @@ impl CaptureTool {
     /// Where to get it, for one that isn't installed.
     pub fn website(self) -> &'static str {
         match self {
-            Self::System => "",
+            Self::System | Self::Aktar => "",
             Self::Flameshot => "https://flameshot.org/",
             Self::ShareX => "https://getsharex.com/",
             Self::Greenshot => "https://getgreenshot.org/",
@@ -147,7 +156,7 @@ impl CaptureTool {
     /// install folders.
     fn executable_names(self) -> &'static [&'static str] {
         match self {
-            Self::System => &[],
+            Self::System | Self::Aktar => &[],
             Self::Flameshot if cfg!(windows) => &["flameshot.exe"],
             Self::Flameshot => &["flameshot"],
             Self::ShareX => &["ShareX.exe"],
@@ -202,7 +211,7 @@ impl CaptureTool {
 
     /// Where the tool's executable is on this computer, if it's installed.
     pub fn find(self) -> Option<PathBuf> {
-        if self == Self::System {
+        if matches!(self, Self::System | Self::Aktar) {
             return None;
         }
         let mut folders: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
@@ -244,7 +253,7 @@ impl CaptureTool {
             // A rectangular region in Spectacle's own window, where it can
             // be annotated; the image comes back through its Copy or Save.
             Self::Spectacle => arguments.extend(["--region".into(), "--new-instance".into()]),
-            Self::System | Self::Greenshot | Self::Snagit | Self::PicPick => {}
+            Self::System | Self::Aktar | Self::Greenshot | Self::Snagit | Self::PicPick => {}
         }
         arguments
     }
@@ -395,7 +404,7 @@ pub fn statuses() -> Vec<ToolStatus> {
                 name: tool.name(),
                 kind: tool.kind(),
                 can_start: tool.can_start(),
-                installed: tool == CaptureTool::System || tool.find().is_some(),
+                installed: matches!(tool, CaptureTool::System | CaptureTool::Aktar) || tool.find().is_some(),
                 website: tool.website(),
                 default_folder: tool.default_save_folder().map(|folder| folder.to_string_lossy().into_owned()),
                 upload_arguments: sends.then(|| upload_arguments(placeholder(tool))),
@@ -485,7 +494,7 @@ mod tests {
 
     #[test]
     fn ids_round_trip_through_serde() {
-        let ids = ["system", "flameshot", "sharex", "greenshot", "snagit", "picpick", "satty", "swappy", "spectacle"];
+        let ids = ["aktar", "system", "flameshot", "sharex", "greenshot", "snagit", "picpick", "satty", "swappy", "spectacle"];
         for id in ids {
             let tool: CaptureTool = serde_json::from_str(&format!("\"{id}\"")).unwrap();
             assert_eq!(serde_json::to_string(&tool).unwrap(), format!("\"{id}\""));
@@ -520,6 +529,9 @@ mod tests {
         assert_eq!(CaptureTool::Swappy.kind(), Kind::EditAfter);
         assert_eq!(CaptureTool::Spectacle.kind(), Kind::Wait);
         assert_eq!(CaptureTool::ShareX.kind(), Kind::Send);
+        assert_eq!(CaptureTool::Aktar.kind(), Kind::Aktar);
+        assert!(CaptureTool::Aktar.can_start() && CaptureTool::Aktar.is_on_this_platform());
+        assert_eq!(CaptureTool::for_this_platform()[0], CaptureTool::Aktar);
         assert!(CaptureTool::ShareX.can_start());
         assert!(!CaptureTool::Greenshot.can_start());
         assert!(!CaptureTool::Snagit.can_start());

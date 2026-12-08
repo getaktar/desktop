@@ -83,6 +83,14 @@ pub fn pieces_from_line(words: &[Word], image_width: f64, image_height: f64) -> 
 /// size comes from its level 1 row.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub fn pieces_from_tsv(tsv: &str) -> Vec<Piece> {
+    let (width, height, lines) = lines_from_tsv(tsv);
+    lines.iter().flat_map(|words| pieces_from_line(words, width, height)).collect()
+}
+
+/// Tesseract's `tsv` output as lines of words (in pixels), with the
+/// page's width and height.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn lines_from_tsv(tsv: &str) -> (f64, f64, Vec<Vec<Word>>) {
     let (mut width, mut height) = (0.0, 0.0);
     // Words by (page, block, paragraph, line).
     type Line = ((u32, u32, u32, u32), Vec<Word>);
@@ -110,7 +118,7 @@ pub fn pieces_from_tsv(tsv: &str) -> Vec<Piece> {
             _ => {}
         }
     }
-    lines.iter().flat_map(|(_, words)| pieces_from_line(words, width, height)).collect()
+    (width, height, lines.into_iter().map(|(_, words)| words).collect())
 }
 
 /// Rows top to bottom, each one's cells left to right ("Pieces and rows").

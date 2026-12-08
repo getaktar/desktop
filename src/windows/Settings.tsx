@@ -57,12 +57,14 @@ import { api, errorMessage, events, type AppShortcut, type CopiedLink, type Dest
 import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useTextIndexStatus, useUpdateStatus } from "../lib/hooks";
 import { libraryApi, type OlderUploads } from "../lib/library";
+import { transcriptsApi, useTranscripts } from "../lib/transcripts";
 import { useI18n, websiteURL } from "../lib/i18n";
 import { links } from "../lib/links";
 import { sharex, type PrefilledUploader, type ShareXStatus } from "../lib/sharex";
 import appIcon from "../../src-tauri/icons/128x128.png";
 import { WatchedFoldersSettings } from "./settings/WatchedFolders";
 import { SyncSettings } from "./settings/Sync";
+import { ApiTokensSection } from "./settings/ApiTokens";
 import { useSyncStatus } from "../lib/sync";
 import { isLinux } from "../lib/platform";
 
@@ -331,6 +333,7 @@ function GeneralSettings() {
       </SettingsSection>
       <RequestsSection settings={settings} />
       <TextInImagesSection settings={settings} />
+      <TranscriptsSection />
       <ThumbnailsSection />
     </SettingsPage>
   );
@@ -395,6 +398,12 @@ function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], ca
       title: t("Read QR code"),
       subtitle: t("Select an area with a QR code in it. Aktar shows what it says, with Open Link for a web link and Copy. Nothing is uploaded."),
       value: settings.readQrShortcut ?? null,
+    },
+    {
+      action: "steps" as const,
+      title: t("Start or finish steps"),
+      subtitle: t("Starts a step-by-step guide: every capture becomes a numbered step with a caption. Press it again to finish and upload the guide as one page."),
+      value: settings.stepsShortcut ?? null,
     },
   ];
 }
@@ -527,6 +536,73 @@ function TextInImagesSection({ settings }: { settings: Settings }) {
           void (action === "clear" ? libraryApi.clearIndex() : libraryApi.rebuildIndex());
         }}
       />
+    </SettingsSection>
+  );
+}
+
+/** Local transcripts (the Mac repo's docs/local-transcripts.md): off by
+ * default; on downloads the speech model first, with progress and Cancel. */
+function TranscriptsSection() {
+  const { t, locale } = useI18n();
+  const state = useTranscripts();
+  if (!state?.available) return null;
+  const downloading = state.downloading;
+  const running = Object.values(state.jobs).find((progress) => progress !== null);
+  const waiting = Object.keys(state.jobs).length;
+  const languageOptions: [string, string][] = [["", t("Automatic")], ...state.languages];
+  return (
+    <SettingsSection title={t("Transcripts")}>
+      <Card>
+        <ToggleRow
+          title={t("Transcribe videos on this device")}
+          subtitle={t(
+            "Aktar makes captions for videos and audio on this device. Nothing is sent anywhere. The speech model is downloaded once (about 150 MB) when you turn this on.",
+          )}
+          checked={state.enabled || downloading !== null}
+          onChange={(value) => void transcriptsApi.setEnabled(value)}
+        />
+        {downloading && (
+          <CardRow
+            title={t("Getting the speech model ready…")}
+            subtitle={t("{0} of {1}", formatBytes(downloading[0], locale), formatBytes(downloading[1], locale))}
+          >
+            <span className="button-row">
+              <progress className="transcripts-progress" value={downloading[0]} max={downloading[1]} />
+              <Button onClick={() => void transcriptsApi.cancelDownload()}>{t("Cancel")}</Button>
+            </span>
+          </CardRow>
+        )}
+        {state.downloadError && !downloading && <CardRow title={t("The speech model didn’t download")} subtitle={state.downloadError} />}
+        <CardRow title={t("Language")} subtitle={t("Automatic finds the language of each file.")}>
+          <Select
+            value={state.language ?? ""}
+            onChange={(_, data) => void api.updateSettings({ transcriptLanguage: data.value })}
+            aria-label={t("Language")}
+          >
+            {languageOptions.map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        </CardRow>
+        {waiting > 0 && (
+          <CardRow
+            title={running !== undefined ? `${t("Transcribing…")} ${Math.round((running ?? 0) * 100)}%` : t("Waiting to transcribe")}
+            subtitle={t("{0} waiting to be transcribed", (running !== undefined ? waiting - 1 : waiting).toLocaleString(locale))}
+          >
+            <Button onClick={() => Object.keys(state.jobs).forEach((id) => void transcriptsApi.cancel(id))}>{t("Cancel")}</Button>
+          </CardRow>
+        )}
+        {!state.ffmpeg && (
+          <CardRow title="ffmpeg" subtitle={t("Some formats, like Opus, are read with ffmpeg. Install it and Aktar finds it on PATH.")} />
+        )}
+        {state.modelReady && (
+          <CardRow title={t("Speech model")} subtitle={formatBytes(148_000_000, locale)}>
+            <Button onClick={() => void transcriptsApi.removeModel()}>{t("Remove")}</Button>
+          </CardRow>
+        )}
+      </Card>
     </SettingsSection>
   );
 }
@@ -1033,15 +1109,11 @@ function IntegrationsSettings() {
             >
               {copied ? t("Copied") : t("Copy")}
             </Button>
-            <Button
-              title={t("Create a new token. Anything already connected will have to connect again.")}
-              onClick={() => api.regenerateApiToken()}
-            >
-              {t("Regenerate")}
-            </Button>
           </CardRow>
         </Card>
       </SettingsSection>
+
+      {state.enabled && <ApiTokensSection state={state} />}
     </SettingsPage>
   );
 }

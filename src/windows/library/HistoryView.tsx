@@ -40,6 +40,9 @@ import { EditGalleryDialog } from "../../components/EditGalleryDialog";
 import { JobStatusLine } from "../../components/JobStatus";
 import { FallbackImage, Preview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
+import { TranscribingLine, TranscriptDialogHost, transcriptMenu } from "../../components/TranscriptViews";
+import { useTranscripts } from "../../lib/transcripts";
+import { capturesApi, useCaptureIds } from "../../lib/captures";
 import { shortLinkMenu } from "../../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../../components/temporaryLinkMenu";
 import {
@@ -55,6 +58,7 @@ import {
   usesTrash,
   type DestinationConfig,
   type Job,
+  type MirrorCopy,
   type UploadRecord,
 } from "../../lib/api";
 import { dayBucket, deleteMessage, durationLabel, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay, temporaryLinkTitle } from "../../lib/format";
@@ -117,6 +121,8 @@ export function HistoryView({
 }) {
   const { t, locale } = useI18n();
   const [records] = useHistory();
+  const captureIds = useCaptureIds();
+  const transcripts = useTranscripts();
   const bulk = useBulkActions();
   const [searchResult, setSearchResult] = useState<(SearchResult & { query: string }) | null>(null);
   const [newCollectionFor, setNewCollectionFor] = useState<string[] | null>(null);
@@ -268,7 +274,7 @@ export function HistoryView({
 
   const removeFromHistory = (targets: UploadRecord[]) => api.removeFromHistory(targets.map((record) => record.id));
 
-  const deleteRemote = async (targets: UploadRecord[]) => {
+  const deleteRemote = async (targets: UploadRecord[], deleteCopies = true) => {
     const before = filtered;
     const anchor = targets.length === 1 ? before.findIndex((record) => record.id === targets[0].id) : -1;
     setDeleting((current) => new Set([...current, ...targets.map((record) => record.id)]));
@@ -279,7 +285,10 @@ export function HistoryView({
     });
     // A failed call (not a failed deletion) fails every record in it.
     const failures = await api
-      .deleteRemote(targets.map((record) => record.id))
+      .deleteRemote(
+        targets.map((record) => record.id),
+        deleteCopies,
+      )
       .catch((error) => Object.fromEntries(targets.map((record) => [record.id, errorMessage(error)])) as Record<string, string>);
     setDeleting((current) => new Set([...current].filter((id) => !targets.some((record) => record.id === id))));
     setDeletionErrors((current) => ({ ...current, ...failures }));
@@ -346,6 +355,8 @@ export function HistoryView({
       ...(isHere(record)
         ? [
             ...(hasKeys(destinationOf(record, destinations)) ? [{ label: t("Replace File…"), onClick: () => replace(record) }] : []),
+            ...editAgainMenu(record, captureIds, hasKeys(destinationOf(record, destinations)), t),
+            ...transcriptMenu(record, transcripts, t),
             ...pageLinkMenu(record, t, setPendingClose, setEditingGallery),
             ...(canDeleteRemotely(destinationOf(record, destinations), record)
               ? [{ label: t("Delete Remote File…"), destructive: true, onClick: () => setPendingDeletion([record]) }]
@@ -414,6 +425,11 @@ export function HistoryView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // "Also delete the copies on {names}?" (docs/mirror-destinations.md).
+  const copyNames = [
+    ...new Set(pendingDeletion.flatMap((record) => (record.mirrorCopies ?? []).filter((copy) => copy.status === "done").map((copy) => copy.destinationName))),
+  ];
 
   const deleteTitle =
     pendingDeletion.length > 1
@@ -624,6 +640,7 @@ export function HistoryView({
                           onMouseDown={(event) => startDrag(event, record)}
                           selected={selection.selected.has(record.id)}
                           deleting={deleting.has(record.id)}
+                          transcribing={<TranscribingLine recordId={record.id} state={transcripts} />}
                           notHere={!isHere(record)}
                           subtitle={[
                             record.destinationName,
@@ -709,16 +726,35 @@ export function HistoryView({
       <ConfirmDialog
         open={pendingDeletion.length > 0}
         title={deleteTitle}
-        message={deleteMessage(
-          pendingDeletion.length,
-          // To the trash only when every one's destination keeps one.
-          pendingDeletion.every((record) => {
-            const destination = destinations.find((destination) => destination.id === record.destinationId);
-            return destination !== undefined && usesTrash(destination);
-          }),
-          t,
-        )}
-        confirmLabel={pendingDeletion.length > 1 ? t("Delete Remote Files") : t("Delete Remote File")}
+        message={[
+          deleteMessage(
+            pendingDeletion.length,
+            // To the trash only when every one's destination keeps one.
+            pendingDeletion.every((record) => {
+              const destination = destinations.find((destination) => destination.id === record.destinationId);
+              return destination !== undefined && usesTrash(destination);
+            }),
+            t,
+          ),
+          copyNames.length > 0 ? t("Also delete the copies on {0}?", copyNames.join(", ")) : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        confirmLabel={
+          copyNames.length > 0 ? t("Delete Copies Too") : pendingDeletion.length > 1 ? t("Delete Remote Files") : t("Delete Remote File")
+        }
+        alternative={
+          copyNames.length > 0
+            ? {
+                label: t("Keep Copies"),
+                onSelect: () => {
+                  const targets = pendingDeletion;
+                  setPendingDeletion([]);
+                  deleteRemote(targets, false);
+                },
+              }
+            : undefined
+        }
         destructive
         onCancel={() => setPendingDeletion([])}
         onConfirm={() => {
@@ -728,6 +764,7 @@ export function HistoryView({
         }}
       />
       <ZoomedPreview record={zoomed} onClose={() => setZoomed(null)} />
+      <TranscriptDialogHost />
       <PromptDialog
         open={newCollectionFor !== null}
         title={t("New Collection")}
@@ -780,6 +817,8 @@ function RecordRow(props: {
   snippet?: Snippet;
   selected: boolean;
   deleting: boolean;
+  /** "Transcribing…" while its captions are being made. */
+  transcribing?: React.ReactNode;
   /** Its destination isn't on this device (a synced record). */
   notHere?: boolean;
   subtitle: string;
@@ -816,6 +855,7 @@ function RecordRow(props: {
           </Text>
         )}
         <TagChips tagIds={props.record.tagIds ?? []} tags={props.tags} />
+        {props.transcribing}
       </span>
       <ExpiryBadge expiresAt={props.record.expiresAt} />
       {props.deleting && <Spinner size="extra-tiny" />}
@@ -876,6 +916,13 @@ function ActiveUploadRow({ job }: { job: Job }) {
   );
 }
 
+/** "Edit Again": an upload made from a capture still on this PC opens in
+ * the editor, and saving replaces the file (same key, same link). */
+function editAgainMenu(record: UploadRecord, captureIds: Set<string>, canReplace: boolean, t: (key: string) => string): MenuEntry[] {
+  if (!canReplace || !record.captureId || !captureIds.has(record.captureId)) return [];
+  return [{ label: t("Edit Again"), onClick: () => capturesApi.editRecord(record.id) }];
+}
+
 function UploadDetail(props: {
   record: UploadRecord;
   destinations: DestinationConfig[];
@@ -897,6 +944,8 @@ function UploadDetail(props: {
 }) {
   const { t, locale } = useI18n();
   const { record } = props;
+  const captureIds = useCaptureIds();
+  const transcripts = useTranscripts();
   /** For a WebDAV or SFTP folder whose public link doesn't load: read
    * through the destination (Rust refuses it for S3, which has links). */
   const throughStorage = useCallback(() => api.fetchObjectPreview(record.destinationId, record.objectKey), [record.destinationId, record.objectKey]);
@@ -932,6 +981,8 @@ function UploadDetail(props: {
       ? [notHereEntry(record, t)]
       : [
           ...(hasKeys(destinationOf(record, props.destinations)) ? [{ label: t("Replace File…"), onClick: props.onReplace }] : []),
+          ...editAgainMenu(record, captureIds, hasKeys(destinationOf(record, props.destinations)), t),
+          ...transcriptMenu(record, transcripts, t),
           ...pageLinkMenu(record, t, props.onCloseLink, props.onEditGallery),
           ...(!canDeleteRemotely(destinationOf(record, props.destinations), record)
             ? []
@@ -1009,11 +1060,17 @@ function UploadDetail(props: {
         <NoteEditor key={`note-${record.id}`} record={record} />
         <TagsEditor record={record} tags={props.tags} />
         <CollectionsEditor record={record} collections={props.collections} onNewCollection={props.onNewCollection} />
+        <CopiesSection record={record} />
         <section className="detail-section">
           <Text weight="semibold" className="secondary">
             {t("Details")}
           </Text>
           <DetailRow label={t("Destination")} value={record.destinationName} />
+          {record.fallbackFrom && (
+            <Text size={200} className="secondary">
+              {t("Uploaded to {0} because {1} failed", record.destinationName, record.fallbackFrom)}
+            </Text>
+          )}
           {sourceLabel(record, t) && <DetailRow label={t("Source")} value={sourceLabel(record, t) ?? ""} />}
           {record.requestNote && <DetailRow label={t("Message")} value={record.requestNote} multiline />}
           {record.sharePageClosed && <DetailRow label={t("Link")} value={t("Closed")} />}
@@ -1033,6 +1090,57 @@ function UploadDetail(props: {
         </section>
       </div>
     </div>
+  );
+}
+
+/** The record's copies on its destination's mirrors, each with its state
+ * and link (docs/mirror-destinations.md, "Library"). */
+function CopiesSection({ record }: { record: UploadRecord }) {
+  const { t } = useI18n();
+  const [error, setError] = useState<string | null>(null);
+  const copies = record.mirrorCopies ?? [];
+  if (copies.length === 0) return null;
+  const failed = copies.filter((copy) => copy.status === "failed").length;
+  const status = (copy: MirrorCopy) =>
+    copy.status === "done" ? t("Copied") : copy.status === "pending" ? t("Copying…") : (copy.error ?? t("Upload failed"));
+  return (
+    <section className="detail-section">
+      <Text weight="semibold" className="secondary">
+        {t("Copies")}
+      </Text>
+      {failed > 0 && (
+        <MessageBar intent="warning">
+          <MessageBarBody>{failed === 1 ? t("1 copy failed") : t("{0} copies failed", failed)}</MessageBarBody>
+          <MessageBarActions>
+            <Button
+              size="small"
+              onClick={() => {
+                setError(null);
+                api.retryMirrorCopies(record.id).catch((failure) => setError(errorMessage(failure)));
+              }}
+            >
+              {t("Retry Copies")}
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      )}
+      {error && <Text className="text-error">{error}</Text>}
+      {copies.map((copy) => (
+        <div key={copy.destinationId} className="copy-row">
+          <DetailRow label={copy.destinationName} value={status(copy)} tooltip={copy.objectKey} />
+          {copy.status === "done" && copy.url && (
+            <div className="button-row">
+              <Button size="small" icon={<CopyRegular />} onClick={() => api.copyText(copy.url)}>
+                {t("Copy")}
+              </Button>
+              <Button size="small" onClick={() => api.openUrl(copy.url)}>
+                {t("Open")}
+              </Button>
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }
 

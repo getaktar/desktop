@@ -412,7 +412,7 @@ impl WebdavProvider {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<i64>().ok())
             .unwrap_or_default();
-        Ok(Some(BucketObject { key: key.to_string(), size, last_modified: last_modified(response.headers()) }))
+        Ok(Some(BucketObject { key: key.to_string(), size, last_modified: last_modified(response.headers()), etag: None }))
     }
 
     /// `PROPFIND Depth: 1` on the folder: its folders and the files
@@ -457,7 +457,7 @@ impl WebdavProvider {
             if is_folder {
                 folders.push(key);
             } else {
-                objects.push(BucketObject { key, size: entry.size.unwrap_or_default(), last_modified: entry.last_modified });
+                objects.push(BucketObject { key, size: entry.size.unwrap_or_default(), last_modified: entry.last_modified, etag: None });
             }
         }
         folders.sort();

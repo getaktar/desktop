@@ -1,0 +1,437 @@
+{
+  "version": 1,
+  "notes": "Shared vectors for docs/capture-editor.md 'Document format'. Each platform must: parse 'document', serialise it again and get equal JSON (object key order free, numbers compared as numbers, unknown item types and unknown keys kept as they were); draw only known item types ('drawnItemIds', in array order); compute the export canvas: content = crop (or the whole image); without a backdrop the canvas is the content; with one, width = content width + 2 * padding and height = content height + 2 * padding, then for an aspect other than auto, if width/height is below the ratio, width = round(height * ratio), else if above, height = round(width / ratio), where round(x) = floor(x + 0.5); the content sits at contentX = floor((width - content width) / 2), contentY likewise. Step renumbering: after deleting an item, steps are numbered 1, 2, 3... in array order.",
+  "cases": [
+    {
+      "name": "every item type, no crop, no backdrop",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": null,
+        "backdrop": null,
+        "items": [
+          {
+            "id": "a1",
+            "type": "arrow",
+            "from": [
+              100,
+              100
+            ],
+            "to": [
+              400,
+              260.5
+            ],
+            "color": "#FF3B30",
+            "width": 4
+          },
+          {
+            "id": "l1",
+            "type": "line",
+            "from": [
+              0,
+              0
+            ],
+            "to": [
+              10,
+              10
+            ],
+            "color": "#000000",
+            "width": 2
+          },
+          {
+            "id": "r1",
+            "type": "rect",
+            "x": 10,
+            "y": 10,
+            "width": 4,
+            "height": 80,
+            "color": "#FF3B30",
+            "fill": null,
+            "cornerRadius": 0
+          },
+          {
+            "id": "e1",
+            "type": "ellipse",
+            "x": 300,
+            "y": 300,
+            "width": 8,
+            "height": 60,
+            "color": "#007AFF",
+            "fill": "#FFCC00"
+          },
+          {
+            "id": "p1",
+            "type": "pen",
+            "points": [
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                5.25,
+                6
+              ]
+            ],
+            "color": "#000000",
+            "width": 4
+          },
+          {
+            "id": "h1",
+            "type": "highlight",
+            "points": [
+              [
+                10,
+                500
+              ],
+              [
+                400,
+                500
+              ]
+            ],
+            "color": "#FFCC00",
+            "width": 24
+          },
+          {
+            "id": "t1",
+            "type": "text",
+            "x": 50,
+            "y": 300,
+            "text": "Hello\nworld çşğ",
+            "color": "#FFFFFF",
+            "fontSize": 32,
+            "background": "#FF3B30"
+          },
+          {
+            "id": "s1",
+            "type": "step",
+            "x": 600,
+            "y": 120,
+            "number": 1,
+            "color": "#FF3B30",
+            "size": 40
+          },
+          {
+            "id": "s2",
+            "type": "step",
+            "x": 700,
+            "y": 120,
+            "number": 2,
+            "color": "#FF3B30",
+            "size": 40
+          },
+          {
+            "id": "s3",
+            "type": "step",
+            "x": 800,
+            "y": 120,
+            "number": 3,
+            "color": "#FF3B30",
+            "size": 40
+          },
+          {
+            "id": "b1",
+            "type": "blur",
+            "x": 900,
+            "y": 40,
+            "width": 300,
+            "height": 60
+          },
+          {
+            "id": "x1",
+            "type": "pixelate",
+            "x": 900,
+            "y": 140,
+            "width": 300,
+            "height": 60
+          },
+          {
+            "id": "k1",
+            "type": "stamp",
+            "x": 1200,
+            "y": 200,
+            "size": 64,
+            "symbol": "thumbsup"
+          },
+          {
+            "id": "u1",
+            "type": "future-shape",
+            "x": 1,
+            "y": 2,
+            "color": "#123456",
+            "anything": {
+              "nested": [
+                1,
+                2
+              ]
+            }
+          }
+        ],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 2880,
+          "height": 1800,
+          "contentX": 0,
+          "contentY": 0
+        },
+        "drawnItemIds": [
+          "a1",
+          "l1",
+          "r1",
+          "e1",
+          "p1",
+          "h1",
+          "t1",
+          "s1",
+          "s2",
+          "s3",
+          "b1",
+          "x1",
+          "k1"
+        ],
+        "stepNumbersAfterDeleting": {
+          "id": "s2",
+          "numbers": {
+            "s1": 1,
+            "s3": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "crop only",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": {
+          "x": 100,
+          "y": 50,
+          "width": 1000,
+          "height": 600
+        },
+        "backdrop": null,
+        "items": [],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 1000,
+          "height": 600,
+          "contentX": 0,
+          "contentY": 0
+        }
+      }
+    },
+    {
+      "name": "backdrop auto",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": null,
+        "backdrop": {
+          "kind": "solid",
+          "colors": [
+            "#F2F2F7"
+          ],
+          "angle": 0,
+          "padding": 64,
+          "cornerRadius": 12,
+          "shadow": true,
+          "aspect": "auto"
+        },
+        "items": [],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 3008,
+          "height": 1928,
+          "contentX": 64,
+          "contentY": 64
+        }
+      }
+    },
+    {
+      "name": "crop + 16:9 (taller than wide enough)",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 1000,
+          "height": 600
+        },
+        "backdrop": {
+          "kind": "gradient",
+          "colors": [
+            "#FF2D55",
+            "#5856D6"
+          ],
+          "angle": 135,
+          "padding": 64,
+          "cornerRadius": 12,
+          "shadow": true,
+          "aspect": "16:9"
+        },
+        "items": [],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 1294,
+          "height": 728,
+          "contentX": 147,
+          "contentY": 64
+        }
+      }
+    },
+    {
+      "name": "wide content in 1:1",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 1000,
+          "height": 300
+        },
+        "backdrop": {
+          "kind": "blurred",
+          "colors": [],
+          "angle": 0,
+          "padding": 40,
+          "cornerRadius": 0,
+          "shadow": false,
+          "aspect": "1:1"
+        },
+        "items": [],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 1080,
+          "height": 1080,
+          "contentX": 40,
+          "contentY": 390
+        }
+      }
+    },
+    {
+      "name": "tall content in 4:5, padding 0",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 333,
+          "height": 1000
+        },
+        "backdrop": {
+          "kind": "solid",
+          "colors": [
+            "#000000"
+          ],
+          "angle": 0,
+          "padding": 0,
+          "cornerRadius": 0,
+          "shadow": false,
+          "aspect": "4:5"
+        },
+        "items": [],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 800,
+          "height": 1000,
+          "contentX": 233,
+          "contentY": 0
+        }
+      }
+    },
+    {
+      "name": "odd sizes in 9:16",
+      "document": {
+        "format": "aktar-capture",
+        "version": 1,
+        "image": {
+          "width": 2880,
+          "height": 1800,
+          "scale": 2
+        },
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 1001,
+          "height": 500
+        },
+        "backdrop": {
+          "kind": "solid",
+          "colors": [
+            "#000000"
+          ],
+          "angle": 0,
+          "padding": 1,
+          "cornerRadius": 0,
+          "shadow": false,
+          "aspect": "9:16"
+        },
+        "items": [],
+        "createdAt": "2026-12-08T10:00:00Z",
+        "updatedAt": "2026-12-08T10:05:00Z"
+      },
+      "expect": {
+        "canvas": {
+          "width": 1003,
+          "height": 1783,
+          "contentX": 1,
+          "contentY": 641
+        }
+      }
+    }
+  ]
+}

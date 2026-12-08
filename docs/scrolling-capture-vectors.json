@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "notes": "Shared vectors for docs/capture-editor.md 'Scrolling capture'. Build the frames yourself: a page pixel is gray(x, y) = ((x * 73856093) XOR (y * 19349663) XOR ((x * y) * 83492791)) mod 256 (unsigned 64-bit math), the same value in R, G and B. Vertical: frame i is width x height; its first 'sticky' rows are the header, gray(x, 1000000 + row), the same in every frame; row r >= sticky is gray(x, offsets[i] + (r - sticky)). Horizontal: the same with x and y swapped (frame column c is page column offsets[i] + c, no sticky band). Expected: the deltas the stitcher found between consecutive used frames, how many frames it used, the stitched length (height for vertical, width for horizontal: sticky + the scrolled content, i.e. sticky + last used offset + (height - sticky)), and whether it stopped early because a frame had no overlap. Frames identical to the previous used one are skipped.",
+  "cases": [
+    {
+      "name": "plain vertical scroll",
+      "direction": "vertical",
+      "width": 64,
+      "height": 120,
+      "sticky": 0,
+      "offsets": [
+        0,
+        40,
+        80,
+        130,
+        200
+      ],
+      "expect": {
+        "framesUsed": 5,
+        "deltas": [
+          40,
+          40,
+          50,
+          70
+        ],
+        "length": 320,
+        "stoppedEarly": false
+      }
+    },
+    {
+      "name": "sticky header of 16 rows",
+      "direction": "vertical",
+      "width": 64,
+      "height": 120,
+      "sticky": 16,
+      "offsets": [
+        0,
+        30,
+        60,
+        95
+      ],
+      "expect": {
+        "framesUsed": 4,
+        "deltas": [
+          30,
+          30,
+          35
+        ],
+        "length": 215,
+        "stoppedEarly": false
+      }
+    },
+    {
+      "name": "a frame without movement is skipped",
+      "direction": "vertical",
+      "width": 64,
+      "height": 120,
+      "sticky": 0,
+      "offsets": [
+        0,
+        50,
+        50,
+        90
+      ],
+      "expect": {
+        "framesUsed": 3,
+        "deltas": [
+          50,
+          40
+        ],
+        "length": 210,
+        "stoppedEarly": false
+      }
+    },
+    {
+      "name": "jump past the overlap stops",
+      "direction": "vertical",
+      "width": 64,
+      "height": 120,
+      "sticky": 0,
+      "offsets": [
+        0,
+        60,
+        300,
+        340
+      ],
+      "expect": {
+        "framesUsed": 2,
+        "deltas": [
+          60
+        ],
+        "length": 180,
+        "stoppedEarly": true
+      }
+    },
+    {
+      "name": "horizontal",
+      "direction": "horizontal",
+      "width": 120,
+      "height": 48,
+      "sticky": 0,
+      "offsets": [
+        0,
+        25,
+        70
+      ],
+      "expect": {
+        "framesUsed": 3,
+        "deltas": [
+          25,
+          45
+        ],
+        "length": 190,
+        "stoppedEarly": false
+      }
+    }
+  ]
+}

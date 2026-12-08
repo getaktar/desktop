@@ -68,18 +68,26 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "open-panel", t!("Upload"), true, None::<&str>)?,
             &MenuItem::with_id(app, "upload-clipboard", t!("Upload Clipboard"), true, None::<&str>)?,
             &MenuItem::with_id(app, "capture", t!("Capture and Upload"), true, None::<&str>)?,
+            &scrolling_capture_item(app)?,
+            &steps_item(app)?,
             &MenuItem::with_id(app, "copy-text", t!("Copy Text from Screen…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "read-qr", t!("Read QR Code…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "share-once", t!("Share Text Once…"), true, None::<&str>)?,
         ],
     )?;
+    // Recent Captures (docs/capture-editor.md in the Mac repo): the last 20
+    // of Aktar's own captures, each with its actions.
+    let core = crate::core::core(app);
+    let recent = crate::captures::recent(&core);
+    if !recent.is_empty() || core.settings.get().capture_tool == crate::capture_tools::CaptureTool::Aktar {
+        menu.append(&recent_captures(app, &recent)?)?;
+    }
     // While Capture waits for a tool's edited image (Spectacle, ShareX).
     if let Some(tool) = crate::capture::waiting_for() {
         menu.append(&MenuItem::with_id(app, "capture-stop-waiting", t!("Stop Waiting for {0}", tool.name()), true, None::<&str>)?)?;
     }
     // Once there's a folder to watch: pausing it, or resuming. (A pause on
     // battery power or a metered network ends on its own.)
-    let core = crate::core::core(app);
     let watching = core.watched.engine.store.get();
     if !watching.folders.is_empty() {
         if watching.paused_until.is_active(crate::util::now_millis()) {
@@ -109,11 +117,80 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
+/// "Scrolling Capture" (docs/capture-editor.md in the Mac repo), which
+/// says so where it can't run (Wayland).
+fn scrolling_capture_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    if crate::captures::scrolling::available() {
+        MenuItem::with_id(app, "capture-scrolling", t!("Scrolling Capture"), true, None::<&str>)
+    } else {
+        MenuItem::with_id(app, "capture-scrolling", t!("Scrolling Capture (Not available on Wayland)"), false, None::<&str>)
+    }
+}
+
+/// Step capture (docs/capture-editor.md in the Mac repo): Start Steps, or
+/// while a session runs, Finish Steps… (with the count).
+fn steps_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    if crate::captures::steps::active() {
+        MenuItem::with_id(app, "steps-finish", format!("{} ({})", t!("Finish Steps…"), t!("Steps: {0}", crate::captures::steps::count())), true, None::<&str>)
+    } else {
+        MenuItem::with_id(app, "steps-start", t!("Start Steps"), true, None::<&str>)
+    }
+}
+
+/// "Recent Captures": a submenu per capture (its time, and whether it's
+/// uploaded) with Upload or Copy Link, Copy, Edit, Pin and Save….
+fn recent_captures(app: &AppHandle, recent: &[crate::captures::CaptureInfo]) -> tauri::Result<Submenu<Wry>> {
+    let submenu = Submenu::new(app, t!("Recent Captures"), true)?;
+    if recent.is_empty() {
+        submenu.append(&MenuItem::with_id(app, "capture-none", t!("No captures yet"), false, None::<&str>)?)?;
+    }
+    for capture in recent {
+        let time = chrono::DateTime::from_timestamp_millis(capture.created_at).unwrap_or_default().with_timezone(&chrono::Local);
+        let mut title = time.format("%Y-%m-%d %H:%M:%S").to_string();
+        if capture.url.is_some() {
+            title = format!("{title} ({})", t!("Uploaded"));
+        }
+        let first = match capture.url {
+            Some(_) => MenuItem::with_id(app, format!("capture:copyLink:{}", capture.id), t!("Copy Link"), true, None::<&str>)?,
+            None => MenuItem::with_id(app, format!("capture:upload:{}", capture.id), t!("Upload"), true, None::<&str>)?,
+        };
+        let item = Submenu::with_items(
+            app,
+            title,
+            true,
+            &[
+                &first,
+                &MenuItem::with_id(app, format!("capture:copy:{}", capture.id), t!("Copy"), true, None::<&str>)?,
+                &MenuItem::with_id(app, format!("capture:edit:{}", capture.id), t!("Edit"), true, None::<&str>)?,
+                &MenuItem::with_id(app, format!("capture:pin:{}", capture.id), t!("Pin"), true, None::<&str>)?,
+                &MenuItem::with_id(app, format!("capture:save:{}", capture.id), t!("Save…"), true, None::<&str>)?,
+            ],
+        )?;
+        submenu.append(&item)?;
+    }
+    Ok(submenu)
+}
+
 fn handle_menu(app: &AppHandle, id: &str) {
+    if let Some((action, capture_id)) = id.strip_prefix("capture:").and_then(|rest| rest.split_once(':')) {
+        let core = crate::core::core(app);
+        let (action, capture_id) = (action.to_string(), capture_id.to_string());
+        tauri::async_runtime::spawn(async move {
+            match crate::captures::run_action(&core, &capture_id, &action, Default::default()).await {
+                Ok(()) if action == "upload" => crate::captures::changed(&core),
+                Ok(()) => {}
+                Err(error) => crate::uploads::show_notification(&core, &t!("Recent Captures"), &error),
+            }
+        });
+        return;
+    }
     match id {
         "open-panel" => panel::show(app),
         "upload-clipboard" => crate::uploads::upload_clipboard_in_background(&crate::core::core(app), false),
         "capture" => crate::capture::start(&crate::core::core(app), false),
+        "capture-scrolling" => crate::capture::start_scrolling(&crate::core::core(app)),
+        "steps-start" => crate::captures::steps::start(&crate::core::core(app)),
+        "steps-finish" => crate::captures::steps::request_finish(&crate::core::core(app)),
         "read-qr" => crate::qr_reader::start(&crate::core::core(app)),
         "copy-text" => crate::text_reader::start(&crate::core::core(app)),
         "share-once" => crate::share_once::request_from_tray(app),

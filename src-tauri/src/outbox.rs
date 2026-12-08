@@ -85,6 +85,9 @@ pub struct OutboxEntry {
     /// The upload's own Short Links override (the local API's short=).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_link_override: Option<bool>,
+    /// The capture it was made from (`UploadInput::capture_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_id: Option<String>,
     pub early_link: EarlyLink,
     /// When the first try started: an object at the key written after this
     /// is the upload's own, from a try whose answer was lost.
@@ -332,6 +335,7 @@ mod tests {
             stored_name: "photo.png".into(),
             expiry_days: Some(7),
             short_link_override: None,
+            capture_id: None,
             early_link: EarlyLink {
                 object_key: "tmp/7d/AbC1234.png".into(),
                 link: "https://cdn.example.com/tmp/7d/AbC1234.png".into(),

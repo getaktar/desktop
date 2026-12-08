@@ -559,6 +559,8 @@ pub(crate) fn new_destination(name: String, preset: ProviderPreset) -> Destinati
         immich_links: None,
         upload_provider: None,
         page_theme: None,
+        mirrors: None,
+        fallback: None,
     }
 }
 

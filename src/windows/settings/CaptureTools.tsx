@@ -3,8 +3,8 @@ import { CopyRegular, FolderOpenRegular, OpenRegular } from "@fluentui/react-ico
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
-import { Card, CardRow, SettingsSection } from "../../components/SettingsLayout";
-import { api, type CaptureToolStatus, type Settings } from "../../lib/api";
+import { Card, CardRow, SettingsSection, ToggleRow } from "../../components/SettingsLayout";
+import { api, type AfterCapture, type CaptureToolStatus, type Settings } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { isLinux } from "../../lib/platform";
 
@@ -30,8 +30,9 @@ export function CaptureToolsSection({ settings, tools }: { settings: Settings; t
   const { t } = useI18n();
   if (!tools || tools.length === 0) return null;
   const selected = tools.find((tool) => tool.id === settings.captureTool) ?? tools[0];
-  // Installed tools first, after the system's own.
-  const ordered = [...tools].sort((a, b) => Number(a.id !== "system") - Number(b.id !== "system") || Number(b.installed) - Number(a.installed));
+  // Aktar's own, the system's, then installed tools first.
+  const rank = (tool: CaptureToolStatus) => (tool.id === "aktar" ? 0 : tool.id === "system" ? 1 : 2);
+  const ordered = [...tools].sort((a, b) => rank(a) - rank(b) || Number(b.installed) - Number(a.installed));
 
   return (
     <SettingsSection title={t("Capture")}>
@@ -52,8 +53,15 @@ export function CaptureToolsSection({ settings, tools }: { settings: Settings; t
             </Button>
           </CardRow>
         )}
+        {selected.id === "aktar" && <AktarCaptureRows settings={settings} />}
         {selected.kind === "wait" && <SaveFolderRow tool={selected} folder={settings.captureFolder ?? null} />}
         {selected.kind === "send" && <SendSetup tool={selected} />}
+        <ToggleRow
+          title={t("Check for sensitive info before uploading")}
+          subtitle={t("Looks for API keys, tokens, email addresses, card numbers and the like in images and text before they go up, on this PC. Uploads nobody waits for (watched folders, the local API) go on, and a notification says what was found.")}
+          checked={settings.checkSensitiveInfo ?? true}
+          onChange={(value) => api.updateSettings({ checkSensitiveInfo: value })}
+        />
       </Card>
       {selected.id === "spectacle" && (
         <Text size={200} className="secondary break">
@@ -64,13 +72,55 @@ export function CaptureToolsSection({ settings, tools }: { settings: Settings; t
   );
 }
 
+/** Aktar's own capture (the Mac repo's docs/capture-editor.md,
+ * "Settings"): what a capture does, its delay, how long captures stay. */
+function AktarCaptureRows({ settings }: { settings: Settings }) {
+  const { t } = useI18n();
+  const delays = [0, 3, 5, 10];
+  const keep = [7, 30, 90, 0];
+  return (
+    <>
+      <CardRow title={t("After a capture")} subtitle={t("What Enter, a click on a window and F do. The toolbar under the area has every action.")}>
+        <Select value={settings.afterCapture} onChange={(_, data) => api.updateSettings({ afterCapture: data.value as AfterCapture })}>
+          <option value="upload">{t("Upload right away")}</option>
+          <option value="quickAccess">{t("Show the quick access overlay")}</option>
+          <option value="editor">{t("Open the editor")}</option>
+        </Select>
+      </CardRow>
+      <CardRow title={t("Capture delay")}>
+        <Select value={String(settings.captureDelay)} onChange={(_, data) => api.updateSettings({ captureDelay: Number(data.value) })}>
+          {delays.map((seconds) => (
+            <option key={seconds} value={seconds}>
+              {seconds === 0 ? t("None") : t("{0} seconds", seconds)}
+            </option>
+          ))}
+        </Select>
+      </CardRow>
+      <CardRow title={t("Keep captures for")} subtitle={t("Captures stay on this PC so you can edit them again. Starred uploads keep theirs.")}>
+        <Select value={String(settings.keepCapturesDays)} onChange={(_, data) => api.updateSettings({ keepCapturesDays: Number(data.value) })}>
+          {keep.map((days) => (
+            <option key={days} value={days}>
+              {days === 0 ? t("Forever") : t("{0} days", days)}
+            </option>
+          ))}
+        </Select>
+      </CardRow>
+    </>
+  );
+}
+
 function toolLabel(tool: CaptureToolStatus, t: Translate) {
+  if (tool.id === "aktar") return "Aktar";
   if (tool.id === "system") return isLinux ? t("Desktop’s screenshot tool") : "Snipping Tool";
   return tool.installed ? tool.name : t("{0} (not installed)", tool.name);
 }
 
 function toolDescription(tool: CaptureToolStatus, t: Translate) {
   switch (tool.id) {
+    case "aktar":
+      return isLinux
+        ? t("Aktar’s own capture: select an area, a window or the screen, then upload, edit, copy, save or pin it. On Wayland the desktop may ask to share the screen, and windows can’t be picked.")
+        : t("Aktar’s own capture: select an area, a window or the screen, then upload, edit, copy, save or pin it.");
     case "system":
       return isLinux
         ? t("Your desktop’s own screenshot dialog. No editing: pick another tool to annotate before uploading.")

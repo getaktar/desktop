@@ -38,9 +38,22 @@ pub struct Settings {
     /// "Capture, upload and paste the link".
     pub capture_paste_shortcut: Option<String>,
     /// "Capture with": the screenshot tool Capture runs (the Mac app's
-    /// docs/capture-tools.md). The system's own by default.
-    #[serde(deserialize_with = "crate::capture_tools::deserialize_lenient")]
+    /// docs/capture-tools.md and docs/capture-editor.md). Aktar's own for
+    /// a new install; settings written before it was offered have no value
+    /// and keep the system's tool (`legacy_capture_tool`).
+    #[serde(default = "legacy_capture_tool", deserialize_with = "crate::capture_tools::deserialize_lenient")]
     pub capture_tool: crate::capture_tools::CaptureTool,
+    /// "After a capture" (docs/capture-editor.md, "Settings"): what Enter
+    /// in Aktar's overlay does.
+    #[serde(deserialize_with = "crate::captures::lenient_after_capture")]
+    pub after_capture: crate::captures::AfterCapture,
+    /// "Capture delay" in seconds: 0, 3, 5 or 10.
+    pub capture_delay: u32,
+    /// "Keep captures for" in days: 7, 30 or 90, or 0 to keep them.
+    pub keep_captures_days: u32,
+    /// "Check for sensitive info before uploading" (docs/capture-editor.md,
+    /// "Sensitive info"): on unless turned off.
+    pub check_sensitive_info: bool,
     /// The folder a tool Aktar waits for saves to (Spectacle), when it's
     /// not the tool's default.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,6 +66,19 @@ pub struct Settings {
     /// "Copy text from screen" (`text_reader`). None when it isn't set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy_text_shortcut: Option<String>,
+    /// "Start or finish steps" (`captures::steps`). None when it isn't set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps_shortcut: Option<String>,
+    /// Step capture's Finish: "Copy as Markdown", as it was last left.
+    pub steps_copy_markdown: bool,
+    /// "Transcribe videos on this device" (the Mac repo's
+    /// docs/local-transcripts.md): off unless turned on, which downloads
+    /// the speech model first (`transcripts::model`).
+    pub transcribe_videos: bool,
+    /// The transcripts' language (a whisper language code); none is
+    /// Automatic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_language: Option<String>,
     /// What Copy Text from Screen copies: plain text, Markdown or JSON
     /// (`text_format`). An unknown value reads as plain text.
     #[serde(deserialize_with = "crate::text_format::lenient")]
@@ -74,6 +100,13 @@ pub struct Settings {
     pub shift_copied_link: Option<crate::copied_link::CopiedLink>,
     pub local_api_enabled: bool,
     pub local_api_port: u16,
+    /// Settings > Integrations > Keep an Access Log (docs/api-tokens.md in
+    /// the Mac repo). On by default.
+    pub keep_access_log: bool,
+    /// When the Default API token was last used (ISO 8601); the named
+    /// tokens keep theirs with them in the credential store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_default_token_last_used: Option<String>,
     pub auto_check_updates: bool,
     pub auto_install_updates: bool,
     /// Unix milliseconds of the last automatic update check.
@@ -126,11 +159,19 @@ impl Default for Settings {
             paste_shortcut: None,
             capture_shortcut: None,
             capture_paste_shortcut: None,
-            capture_tool: crate::capture_tools::CaptureTool::System,
+            capture_tool: crate::capture_tools::CaptureTool::Aktar,
+            after_capture: crate::captures::AfterCapture::Upload,
+            capture_delay: 0,
+            keep_captures_days: crate::captures::DEFAULT_KEEP_DAYS,
+            check_sensitive_info: true,
             capture_folder: None,
             undo_shortcut: None,
             read_qr_shortcut: None,
             copy_text_shortcut: None,
+            steps_shortcut: None,
+            steps_copy_markdown: false,
+            transcribe_videos: false,
+            transcript_language: None,
             text_format: crate::text_format::TextFormat::Plain,
             destination_shortcuts: BTreeMap::new(),
             reuse_duplicate_links: true,
@@ -138,6 +179,8 @@ impl Default for Settings {
             shift_copied_link: None,
             local_api_enabled: false,
             local_api_port: DEFAULT_LOCAL_API_PORT,
+            keep_access_log: true,
+            api_default_token_last_used: None,
             auto_check_updates: true,
             auto_install_updates: false,
             last_update_check: None,
@@ -175,6 +218,31 @@ pub struct SettingsPatch {
     pub capture_tool: Option<crate::capture_tools::CaptureTool>,
     /// An empty string goes back to the tool's own folder.
     pub capture_folder: Option<String>,
+    pub after_capture: Option<crate::captures::AfterCapture>,
+    pub capture_delay: Option<u32>,
+    pub keep_captures_days: Option<u32>,
+    pub check_sensitive_info: Option<bool>,
+    /// An empty string is Automatic.
+    pub transcript_language: Option<String>,
+}
+
+/// "Capture with" in settings from before Aktar's own capture: the system's
+/// tool, as those installs had.
+fn legacy_capture_tool() -> crate::capture_tools::CaptureTool {
+    crate::capture_tools::CaptureTool::System
+}
+
+impl Settings {
+    /// Settings when there's no settings file: a new install's, with
+    /// Aktar's own capture. An install that has destinations but never
+    /// wrote its settings is an existing one and keeps the system's tool.
+    pub fn for_first_launch(directory: &Path) -> Self {
+        let mut settings = Settings::default();
+        if directory.join("destinations.json").exists() {
+            settings.capture_tool = legacy_capture_tool();
+        }
+        settings
+    }
 }
 
 pub struct SettingsStore {
@@ -185,10 +253,10 @@ pub struct SettingsStore {
 impl SettingsStore {
     pub fn load(directory: &Path) -> Self {
         let path = directory.join("settings.json");
-        let mut settings: Settings = std::fs::read(&path)
-            .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default();
+        let mut settings: Settings = match std::fs::read(&path).ok().and_then(|data| serde_json::from_slice(&data).ok()) {
+            Some(settings) => settings,
+            None => Settings::for_first_launch(directory),
+        };
         if settings.local_api_port < 1024 {
             settings.local_api_port = DEFAULT_LOCAL_API_PORT;
         }
@@ -243,6 +311,21 @@ impl SettingsStore {
             if let Some(value) = patch.capture_tool.filter(|tool| tool.is_on_this_platform()) {
                 settings.capture_tool = value;
             }
+            if let Some(value) = patch.after_capture {
+                settings.after_capture = value;
+            }
+            if let Some(value) = patch.capture_delay.filter(|delay| crate::captures::DELAYS.contains(delay)) {
+                settings.capture_delay = value;
+            }
+            if let Some(value) = patch.keep_captures_days.filter(|days| crate::captures::KEEP_DAYS.contains(days)) {
+                settings.keep_captures_days = value;
+            }
+            if let Some(value) = patch.check_sensitive_info {
+                settings.check_sensitive_info = value;
+            }
+            if let Some(value) = patch.transcript_language {
+                settings.transcript_language = Some(value).filter(|code| crate::transcripts::languages::is_supported(code));
+            }
             if let Some(value) = patch.capture_folder {
                 settings.capture_folder = Some(value).filter(|folder| !folder.trim().is_empty());
             }
@@ -278,5 +361,27 @@ mod tests {
         assert_eq!(settings.paste_shortcut, None);
         assert_eq!(settings.capture_shortcut, None);
         assert_eq!(settings.undo_shortcut, None);
+        // The access log is on for settings from before it.
+        assert!(settings.keep_access_log);
+        // Installs from before Aktar's own capture keep the system's tool.
+        assert_eq!(settings.capture_tool, crate::capture_tools::CaptureTool::System);
+        assert_eq!(settings.after_capture, crate::captures::AfterCapture::Upload);
+        assert_eq!(settings.keep_captures_days, 30);
+        assert!(settings.check_sensitive_info);
+        assert_eq!(settings.capture_delay, 0);
+    }
+
+    #[test]
+    fn a_new_install_captures_with_aktar() {
+        let directory = std::env::temp_dir().join(format!("aktar-settings-test-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(SettingsStore::load(&directory).get().capture_tool, crate::capture_tools::CaptureTool::Aktar);
+        // Destinations but no settings file: an existing install.
+        std::fs::write(directory.join("destinations.json"), "[]").unwrap();
+        assert_eq!(SettingsStore::load(&directory).get().capture_tool, crate::capture_tools::CaptureTool::System);
+        // A value that was written stays.
+        std::fs::write(directory.join("settings.json"), r#"{"captureTool":"aktar"}"#).unwrap();
+        assert_eq!(SettingsStore::load(&directory).get().capture_tool, crate::capture_tools::CaptureTool::Aktar);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

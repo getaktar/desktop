@@ -241,6 +241,9 @@ fn encode_payload(payload: &TransferPayload, now: i64) -> Vec<u8> {
         object.remove("isDefault");
         // Remembered per device: the other one sets its own CORS rule up.
         object.remove("requestCorsOrigin");
+        // Ids of this device's other destinations (docs/mirror-destinations.md).
+        object.remove("mirrors");
+        object.remove("fallback");
         // Kept as written: a custom body template's nulls are its own.
         let short_links = object.remove("shortLinks").filter(|value| !value.is_null());
         remove_nulls(object);
@@ -429,6 +432,9 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         upload_provider: trimmed(object.get("uploadProvider")),
         // Optional; an older app leaves it out (docs/share-pages.md, part 7).
         page_theme: object.get("pageTheme").and_then(crate::share_page::theme::PageTheme::from_value),
+        // Local ids (docs/mirror-destinations.md): never in a transfer.
+        mirrors: None,
+        fallback: None,
     };
     // Values this app doesn't offer (a "Delete after" or link duration)
     // are dropped, the same as in destinations.json.
@@ -831,6 +837,30 @@ mod tests {
         let json: Value = serde_json::from_slice(&encode_payload(&without, 1_000)).unwrap();
         assert!(json["destination"].get("shortLinks").is_none());
         assert!(json["credentials"].get("shortLinkToken").is_none());
+    }
+
+    #[test]
+    fn mirrors_and_fallback_never_travel() {
+        // docs/mirror-destinations.md: they're this device's ids.
+        let mut destination = open(FULL, CODE).unwrap().destination;
+        destination.mirrors = Some(vec!["B".into()]);
+        destination.fallback = Some("C".into());
+        let payload = TransferPayload {
+            sync: None,
+            destination,
+            credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
+            custom_template: None,
+        };
+        let data = encode_payload(&payload, 1_000);
+        let json: Value = serde_json::from_slice(&data).unwrap();
+        assert!(json["destination"].get("mirrors").is_none());
+        assert!(json["destination"].get("fallback").is_none());
+        // Nor are they taken from a payload that has them.
+        let mut sent = json.clone();
+        sent["destination"]["mirrors"] = serde_json::json!(["B"]);
+        sent["destination"]["fallback"] = "C".into();
+        let decoded = decode_payload(&serde_json::to_vec(&sent).unwrap(), 1_000).unwrap().destination;
+        assert_eq!((decoded.mirrors, decoded.fallback), (None, None));
     }
 
     #[test]

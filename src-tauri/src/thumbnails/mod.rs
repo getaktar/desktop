@@ -201,6 +201,8 @@ mod tests {
             immich_links: None,
             upload_provider: None,
             page_theme: None,
+            mirrors: None,
+            fallback: None,
         }
     }
 

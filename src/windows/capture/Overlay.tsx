@@ -1,0 +1,514 @@
+// The capture overlay (the Mac repo's docs/capture-editor.md, "Capture
+// overlay"): one full-screen window per monitor, drawing that monitor's
+// still. Drag an area (Space moves it, Shift squares it), click a window,
+// F or Enter for the whole monitor, R for the last area, C copies the
+// color under the pointer, M measures, S starts a scrolling capture of
+// the area (not on Wayland), arrows nudge, Esc cancels. Every
+// coordinate here is a still pixel (physical pixels, what gets saved).
+
+import { Button, Tooltip } from "@fluentui/react-components";
+import { ArrowAutofitHeightRegular, CopyRegular, DismissRegular, EditRegular, PinRegular, SaveRegular, ArrowUploadRegular, CheckmarkRegular, TextNumberListLtrRegular } from "@fluentui/react-icons";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { capturesApi, type Area, type OverlayAction, type OverlayInfo } from "../../lib/captures";
+import { useI18n } from "../../lib/i18n";
+
+type Point = { x: number; y: number };
+type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+type Gesture =
+  | { kind: "none" }
+  | { kind: "drawing"; anchor: Point; start: Point; moved: boolean; space: Point | null }
+  | { kind: "moving"; start: Point; area: Area }
+  | { kind: "resizing"; handle: Handle; area: Area }
+  | { kind: "ruler"; from: Point };
+
+const MAGNIFIER_ZOOM = 8;
+const MAGNIFIER_GRID = 11;
+/** How far (CSS pixels) a press may move and still be a click. */
+const CLICK_SLOP = 4;
+
+function normalized(from: Point, to: Point, square: boolean): Area {
+  let width = to.x - from.x;
+  let height = to.y - from.y;
+  if (square) {
+    const side = Math.max(Math.abs(width), Math.abs(height));
+    width = Math.sign(width || 1) * side;
+    height = Math.sign(height || 1) * side;
+  }
+  const x = width < 0 ? from.x + width : from.x;
+  const y = height < 0 ? from.y + height : from.y;
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(Math.abs(width)), height: Math.round(Math.abs(height)) };
+}
+
+function clampArea(area: Area, width: number, height: number): Area {
+  const w = Math.min(area.width, width);
+  const h = Math.min(area.height, height);
+  return { x: Math.max(0, Math.min(width - w, area.x)), y: Math.max(0, Math.min(height - h, area.y)), width: w, height: h };
+}
+
+function inside(point: Point, area: Area) {
+  return point.x >= area.x && point.y >= area.y && point.x < area.x + area.width && point.y < area.y + area.height;
+}
+
+function hex(value: number) {
+  return value.toString(16).padStart(2, "0").toUpperCase();
+}
+
+export default function Overlay() {
+  const { t } = useI18n();
+  const stillRef = useRef<HTMLCanvasElement>(null);
+  const marksRef = useRef<HTMLCanvasElement>(null);
+  const magnifierRef = useRef<HTMLCanvasElement>(null);
+  const [info, setInfo] = useState<OverlayInfo | null>(null);
+  const pixels = useRef<Uint8ClampedArray | null>(null);
+  const [cursor, setCursor] = useState<Point | null>(null);
+  const [area, setArea] = useState<Area | null>(null);
+  const [ruler, setRuler] = useState<{ on: boolean; from: Point | null; to: Point | null }>({ on: false, from: null, to: null });
+  const [toast, setToast] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const gesture = useRef<Gesture>({ kind: "none" });
+  const shift = useRef(false);
+  const focused = useRef(false);
+
+  // CSS pixels to still pixels.
+  const ratio = info ? info.width / window.innerWidth : 1;
+  const toStill = useCallback((clientX: number, clientY: number): Point => ({ x: Math.floor(clientX * ratio), y: Math.floor(clientY * ratio) }), [ratio]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const loaded = await capturesApi.overlayInfo();
+      if (!loaded || cancelled) return;
+      const buffer = await capturesApi.overlayStill();
+      const data = new Uint8ClampedArray(buffer);
+      pixels.current = data;
+      const canvas = stillRef.current!;
+      canvas.width = loaded.width;
+      canvas.height = loaded.height;
+      canvas.getContext("2d")!.putImageData(new ImageData(data, loaded.width, loaded.height), 0, 0);
+      setInfo(loaded);
+      await capturesApi.overlayReady();
+    })().catch(() => capturesApi.overlayCancel());
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast((current) => (current === text ? null : current)), 1600);
+  }, []);
+
+  const finish = useCallback(
+    async (taken: Area, action: OverlayAction | "scroll") => {
+      if (busy || taken.width < 1 || taken.height < 1) return;
+      // Started as a scrolling capture: the default is to start it.
+      const scrolling = action === "scroll" || (action === "default" && info?.scrolling);
+      if (scrolling && !info?.scrollingAvailable) {
+        showToast(t("Not available on Wayland"));
+        return;
+      }
+      setBusy(true);
+      try {
+        if (scrolling) await capturesApi.scrollStart(taken);
+        else await capturesApi.overlayFinish(taken, action as OverlayAction);
+      } catch {
+        capturesApi.overlayCancel();
+      }
+    },
+    [busy, info, showToast, t],
+  );
+
+  const fullScreen = useCallback(() => info && finish({ x: 0, y: 0, width: info.width, height: info.height }, "default"), [info, finish]);
+
+  const hoveredWindow = useCallback(
+    (point: Point | null) => {
+      if (!info?.windowMode || !point) return null;
+      return info.windows.find((frame) => inside(point, frame)) ?? null;
+    },
+    [info],
+  );
+
+  const handleAt = useCallback(
+    (point: Point, current: Area): Handle | null => {
+      const slop = 6 * ratio;
+      const xs: Record<string, number> = { w: current.x, e: current.x + current.width, c: current.x + current.width / 2 };
+      const ys: Record<string, number> = { n: current.y, s: current.y + current.height, c: current.y + current.height / 2 };
+      const handles: [Handle, number, number][] = [
+        ["nw", xs.w, ys.n],
+        ["n", xs.c, ys.n],
+        ["ne", xs.e, ys.n],
+        ["e", xs.e, ys.c],
+        ["se", xs.e, ys.s],
+        ["s", xs.c, ys.s],
+        ["sw", xs.w, ys.s],
+        ["w", xs.w, ys.c],
+      ];
+      return handles.find(([, x, y]) => Math.abs(point.x - x) <= slop && Math.abs(point.y - y) <= slop)?.[0] ?? null;
+    },
+    [ratio],
+  );
+
+  // Marks: the dimming, the area or the window under the pointer, the ruler.
+  useEffect(() => {
+    const canvas = marksRef.current;
+    if (!canvas || !info) return;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = Math.round(window.innerWidth * scale);
+    canvas.height = Math.round(window.innerHeight * scale);
+    const ctx = canvas.getContext("2d")!;
+    const k = (scale * window.innerWidth) / info.width;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.clearRect(0, 0, info.width, info.height);
+    const shown = area ?? (gesture.current.kind === "none" && !ruler.on ? hoveredWindow(cursor) : null);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+    ctx.beginPath();
+    ctx.rect(0, 0, info.width, info.height);
+    if (shown) ctx.rect(shown.x + shown.width, shown.y, -shown.width, shown.height);
+    ctx.fill("evenodd");
+    const line = 1 / k;
+    if (shown) {
+      ctx.strokeStyle = area ? "#ffffff" : "#3b82f6";
+      ctx.lineWidth = (area ? 1 : 3) * line;
+      ctx.strokeRect(shown.x + ctx.lineWidth / 2, shown.y + ctx.lineWidth / 2, shown.width - ctx.lineWidth, shown.height - ctx.lineWidth);
+      if (area && gesture.current.kind !== "drawing") {
+        ctx.fillStyle = "#ffffff";
+        const size = 7 * line;
+        for (const [x, y] of [
+          [area.x, area.y],
+          [area.x + area.width / 2, area.y],
+          [area.x + area.width, area.y],
+          [area.x + area.width, area.y + area.height / 2],
+          [area.x + area.width, area.y + area.height],
+          [area.x + area.width / 2, area.y + area.height],
+          [area.x, area.y + area.height],
+          [area.x, area.y + area.height / 2],
+        ]) {
+          ctx.fillRect(x - size / 2, y - size / 2, size, size);
+        }
+      }
+    }
+    if (ruler.from && ruler.to) {
+      ctx.strokeStyle = "#ffcc00";
+      ctx.lineWidth = 2 * line;
+      ctx.beginPath();
+      ctx.moveTo(ruler.from.x + 0.5, ruler.from.y + 0.5);
+      ctx.lineTo(ruler.to.x + 0.5, ruler.to.y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([4 * line, 4 * line]);
+      ctx.lineWidth = line;
+      ctx.strokeRect(Math.min(ruler.from.x, ruler.to.x), Math.min(ruler.from.y, ruler.to.y), Math.abs(ruler.to.x - ruler.from.x), Math.abs(ruler.to.y - ruler.from.y));
+    }
+  }, [info, area, cursor, ruler, hoveredWindow]);
+
+  // The magnifier: 11 x 11 still pixels at 8x, the middle one outlined.
+  useEffect(() => {
+    const canvas = magnifierRef.current;
+    const still = stillRef.current;
+    if (!canvas || !still || !cursor || !info) return;
+    const size = MAGNIFIER_GRID * MAGNIFIER_ZOOM;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = size * scale;
+    canvas.height = size * scale;
+    canvas.style.width = `${size}px`;
+    canvas.style.height = `${size}px`;
+    const ctx = canvas.getContext("2d")!;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, size, size);
+    const half = Math.floor(MAGNIFIER_GRID / 2);
+    ctx.drawImage(still, cursor.x - half, cursor.y - half, MAGNIFIER_GRID, MAGNIFIER_GRID, 0, 0, size, size);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+    ctx.lineWidth = 1;
+    for (let at = 1; at < MAGNIFIER_GRID; at++) {
+      ctx.beginPath();
+      ctx.moveTo(at * MAGNIFIER_ZOOM + 0.5, 0);
+      ctx.lineTo(at * MAGNIFIER_ZOOM + 0.5, size);
+      ctx.moveTo(0, at * MAGNIFIER_ZOOM + 0.5);
+      ctx.lineTo(size, at * MAGNIFIER_ZOOM + 0.5);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "#ffffff";
+    ctx.strokeRect(half * MAGNIFIER_ZOOM + 0.5, half * MAGNIFIER_ZOOM + 0.5, MAGNIFIER_ZOOM - 1, MAGNIFIER_ZOOM - 1);
+  }, [cursor, info]);
+
+  const colorAt = (point: Point | null) => {
+    if (!point || !info || !pixels.current || point.x < 0 || point.y < 0 || point.x >= info.width || point.y >= info.height) return null;
+    const at = (point.y * info.width + point.x) * 4;
+    const data = pixels.current;
+    return `#${hex(data[at])}${hex(data[at + 1])}${hex(data[at + 2])}`;
+  };
+
+  const onPointerDown = (event: React.PointerEvent) => {
+    if (!info || busy || event.button !== 0 || (event.target as HTMLElement).closest(".overlay-toolbar")) return;
+    (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    const point = toStill(event.clientX, event.clientY);
+    if (ruler.on) {
+      gesture.current = { kind: "ruler", from: point };
+      setRuler({ on: true, from: point, to: point });
+      return;
+    }
+    if (area) {
+      const handle = handleAt(point, area);
+      if (handle) {
+        gesture.current = { kind: "resizing", handle, area };
+        return;
+      }
+      if (inside(point, area)) {
+        gesture.current = { kind: "moving", start: point, area };
+        return;
+      }
+    }
+    gesture.current = { kind: "drawing", anchor: point, start: { x: event.clientX, y: event.clientY }, moved: false, space: null };
+  };
+
+  const onPointerMove = (event: React.PointerEvent) => {
+    if (!info) return;
+    if (!focused.current) {
+      focused.current = true;
+      capturesApi.overlayFocus();
+    }
+    shift.current = event.shiftKey;
+    const point = toStill(event.clientX, event.clientY);
+    setCursor(point);
+    const current = gesture.current;
+    switch (current.kind) {
+      case "drawing": {
+        if (!current.moved && Math.hypot(event.clientX - current.start.x, event.clientY - current.start.y) < CLICK_SLOP) return;
+        current.moved = true;
+        if (current.space) {
+          // Space held: the area moves with the pointer.
+          const dx = point.x - current.space.x;
+          const dy = point.y - current.space.y;
+          current.anchor = { x: current.anchor.x + dx, y: current.anchor.y + dy };
+          current.space = point;
+          setArea((previous) => (previous ? clampArea({ ...previous, x: previous.x + dx, y: previous.y + dy }, info.width, info.height) : previous));
+          return;
+        }
+        setArea(clampArea(normalized(current.anchor, point, event.shiftKey), info.width, info.height));
+        return;
+      }
+      case "moving":
+        setArea(clampArea({ ...current.area, x: current.area.x + point.x - current.start.x, y: current.area.y + point.y - current.start.y }, info.width, info.height));
+        return;
+      case "resizing": {
+        const { area: before, handle } = current;
+        let left = before.x;
+        let top = before.y;
+        let right = before.x + before.width;
+        let bottom = before.y + before.height;
+        if (handle.includes("w")) left = point.x;
+        if (handle.includes("e")) right = point.x;
+        if (handle.includes("n")) top = point.y;
+        if (handle.includes("s")) bottom = point.y;
+        setArea(clampArea(normalized({ x: left, y: top }, { x: right, y: bottom }, false), info.width, info.height));
+        return;
+      }
+      case "ruler":
+        setRuler({ on: true, from: current.from, to: point });
+        return;
+      default:
+    }
+  };
+
+  const onPointerUp = (event: React.PointerEvent) => {
+    const current = gesture.current;
+    gesture.current = { kind: "none" };
+    if (current.kind === "drawing" && !current.moved) {
+      // A click: the window under the pointer, at once with the default.
+      const frame = hoveredWindow(toStill(event.clientX, event.clientY));
+      if (frame) finish(frame, "default");
+      else setArea(null);
+    }
+    setCursor(toStill(event.clientX, event.clientY));
+  };
+
+  const onDoubleClick = (event: React.MouseEvent) => {
+    if (area && inside(toStill(event.clientX, event.clientY), area)) finish(area, "default");
+  };
+
+  useEffect(() => {
+    const onKeyDown = async (event: KeyboardEvent) => {
+      if (!info || busy) return;
+      shift.current = event.shiftKey;
+      const key = event.key;
+      if (key === "Escape") {
+        event.preventDefault();
+        if (ruler.on) setRuler({ on: false, from: null, to: null });
+        else capturesApi.overlayCancel();
+        return;
+      }
+      if (key === " ") {
+        event.preventDefault();
+        const current = gesture.current;
+        if (current.kind === "drawing" && !current.space && cursor) current.space = cursor;
+        return;
+      }
+      if (key === "Enter") {
+        event.preventDefault();
+        if (area) finish(area, "default");
+        else fullScreen();
+        return;
+      }
+      if (key.startsWith("Arrow") && area) {
+        event.preventDefault();
+        const step = event.shiftKey ? 10 : 1;
+        const dx = key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0;
+        const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0;
+        setArea(clampArea({ ...area, x: area.x + dx, y: area.y + dy }, info.width, info.height));
+        return;
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      switch (key.toLowerCase()) {
+        case "f":
+          fullScreen();
+          break;
+        case "r":
+          if (info.lastArea) finish(info.lastArea, "default");
+          else if (!(await capturesApi.overlayRepeat())) showToast(t("No earlier area yet"));
+          break;
+        case "c": {
+          if (!cursor) break;
+          const copied = await capturesApi.overlayColor(cursor.x, cursor.y);
+          if (copied) showToast(t("Copied {0}", copied));
+          break;
+        }
+        case "m":
+          setRuler((current) => ({ on: !current.on, from: null, to: null }));
+          setArea(null);
+          break;
+        case "s":
+          if (area) finish(area, "scroll");
+          else showToast(t("Select the area to scroll first."));
+          break;
+        default:
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      shift.current = event.shiftKey;
+      if (event.key === " " && gesture.current.kind === "drawing") gesture.current.space = null;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [info, busy, area, cursor, ruler.on, finish, fullScreen, showToast, t]);
+
+  const css = (value: number) => value / ratio;
+  const color = colorAt(cursor);
+  const drawing = gesture.current.kind === "drawing" || gesture.current.kind === "resizing";
+  const selected = area && !drawing && area.width > 0 && area.height > 0 && !busy;
+  // While steps are being taken, Enter adds the capture as the next step.
+  const steps = info?.steps ?? false;
+  const defaultAction = steps ? "addStep" : (info?.afterCapture ?? "upload");
+
+  // The toolbar goes under the area, or above it near the bottom.
+  const toolbarStyle = (() => {
+    if (!area) return {};
+    const below = css(area.y + area.height) + 8;
+    const top = below + 48 > window.innerHeight ? Math.max(8, css(area.y) - 52) : below;
+    const left = Math.min(Math.max(8, css(area.x)), window.innerWidth - 300);
+    return { left, top };
+  })();
+
+  // The magnifier sits beside the pointer, flipped near the edges.
+  const magnifierStyle = (() => {
+    if (!cursor) return { display: "none" };
+    const x = css(cursor.x);
+    const y = css(cursor.y);
+    const width = MAGNIFIER_GRID * MAGNIFIER_ZOOM + 8;
+    const height = width + 40;
+    return {
+      left: x + 24 + width > window.innerWidth ? x - 24 - width : x + 24,
+      top: y + 24 + height > window.innerHeight ? y - 24 - height : y + 24,
+    };
+  })();
+
+  const rulerText = ruler.from && ruler.to
+    ? (() => {
+        const width = Math.abs(ruler.to.x - ruler.from.x);
+        const height = Math.abs(ruler.to.y - ruler.from.y);
+        return t("{0} × {1} px, length {2} px", width, height, Math.round(Math.hypot(width, height)));
+      })()
+    : null;
+
+  const button = (action: OverlayAction | "scroll", label: string, icon: React.ReactElement, primary: boolean) => (
+    <Tooltip content={label} relationship="label" key={action}>
+      <Button appearance={primary ? "primary" : "subtle"} icon={icon} onClick={() => area && finish(area, action)} aria-label={label}>
+        {primary ? label : undefined}
+      </Button>
+    </Tooltip>
+  );
+
+  return (
+    <div
+      className="overlay-root"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onDoubleClick={onDoubleClick}
+      onPointerLeave={() => setCursor(null)}
+    >
+      <canvas ref={stillRef} className="overlay-still" />
+      <canvas ref={marksRef} className="overlay-marks" />
+      {area && (drawing || selected) && (
+        <div className="overlay-label" style={{ left: css(area.x), top: Math.max(0, css(area.y) - 24) }}>
+          {area.width} × {area.height}
+        </div>
+      )}
+      {rulerText && ruler.to && (
+        <div className="overlay-label" style={{ left: css(ruler.to.x) + 12, top: css(ruler.to.y) + 12 }}>
+          {rulerText}
+        </div>
+      )}
+      {selected && (
+        <div className="overlay-toolbar" style={toolbarStyle} onPointerDown={(event) => event.stopPropagation()}>
+          {info?.scrolling ? (
+            button("scroll", t("Scrolling Capture"), <ArrowAutofitHeightRegular />, true)
+          ) : (
+            <>
+              {steps && button("addStep", t("Add to Steps"), <TextNumberListLtrRegular />, true)}
+              {defaultAction === "quickAccess" && button("quickAccess", t("Done"), <CheckmarkRegular />, true)}
+              {button("upload", t("Upload"), <ArrowUploadRegular />, defaultAction === "upload")}
+              {button("edit", t("Edit"), <EditRegular />, defaultAction === "editor")}
+              {button("copy", t("Copy"), <CopyRegular />, false)}
+              {button("save", t("Save…"), <SaveRegular />, false)}
+              {button("pin", t("Pin"), <PinRegular />, false)}
+              {!steps && button("steps", t("Steps"), <TextNumberListLtrRegular />, false)}
+              {info?.scrollingAvailable
+                ? button("scroll", t("Scrolling Capture (S)"), <ArrowAutofitHeightRegular />, false)
+                : (
+                  <Tooltip content={t("Scrolling Capture (Not available on Wayland)")} relationship="label">
+                    <Button appearance="subtle" icon={<ArrowAutofitHeightRegular />} disabled aria-label={t("Scrolling Capture (Not available on Wayland)")} />
+                  </Tooltip>
+                )}
+            </>
+          )}
+          <Tooltip content={t("Cancel")} relationship="label">
+            <Button appearance="subtle" icon={<DismissRegular />} onClick={() => capturesApi.overlayCancel()} aria-label={t("Cancel")} />
+          </Tooltip>
+        </div>
+      )}
+      {cursor && !selected && (
+        <div className="overlay-magnifier" style={magnifierStyle}>
+          <canvas ref={magnifierRef} />
+          <div>
+            {cursor.x}, {cursor.y}
+          </div>
+          {color && (
+            <div>
+              <span className="swatch" style={{ background: color }} />
+              {color}
+            </div>
+          )}
+        </div>
+      )}
+      {toast && <div className="overlay-toast">{toast}</div>}
+      {ruler.on && !ruler.from && <div className="overlay-toast">{t("Ruler: drag to measure. M to leave.")}</div>}
+      {info?.scrolling && !area && !toast && !ruler.on && <div className="overlay-toast">{t("Select the area to scroll, then press Enter.")}</div>}
+    </div>
+  );
+}

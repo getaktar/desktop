@@ -141,7 +141,7 @@ impl ScpProvider {
 
     pub async fn object_info(&self, key: &str) -> Result<Option<BucketObject>, StorageError> {
         let info = self.client.info(key).await.map_err(storage_error)?;
-        Ok(info.map(|info| BucketObject { key: key.to_string(), size: info.size, last_modified: info.last_modified }))
+        Ok(info.map(|info| BucketObject { key: key.to_string(), size: info.size, last_modified: info.last_modified, etag: None }))
     }
 
     pub async fn list(&self, _prefix: &str, _continuation_token: Option<String>) -> Result<BucketListing, StorageError> {

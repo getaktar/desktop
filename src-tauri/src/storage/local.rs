@@ -317,7 +317,7 @@ impl LocalProvider {
         let path = self.path(key)?;
         let key = key.to_string();
         blocking(move || match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => Ok(Some(BucketObject { key, size: metadata.len() as i64, last_modified: modified_millis(&metadata) })),
+            Ok(metadata) if metadata.is_file() => Ok(Some(BucketObject { key, size: metadata.len() as i64, last_modified: modified_millis(&metadata), etag: None })),
             Ok(_) => Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io_error(error)),
@@ -348,7 +348,7 @@ impl LocalProvider {
                 if metadata.is_dir() {
                     folders.push(format!("{listed_prefix}{listed}/"));
                 } else {
-                    objects.push(BucketObject { key: format!("{listed_prefix}{listed}"), size: metadata.len() as i64, last_modified: modified_millis(&metadata) });
+                    objects.push(BucketObject { key: format!("{listed_prefix}{listed}"), size: metadata.len() as i64, last_modified: modified_millis(&metadata), etag: None });
                 }
             }
             folders.sort();

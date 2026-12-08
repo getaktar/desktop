@@ -10,6 +10,8 @@ use crate::t;
 const CREDENTIALS_SERVICE: &str = "com.getaktar.windows.credentials";
 const LOCAL_API_SERVICE: &str = "com.getaktar.windows.local-api";
 const LOCAL_API_ACCOUNT: &str = "token";
+/// The named tokens, a JSON array (`local_api::tokens`).
+const LOCAL_API_TOKENS_ACCOUNT: &str = "tokens";
 /// History sync's data key, group and epoch (never the passphrase).
 const SYNC_SERVICE: &str = "com.getaktar.windows.sync";
 const SYNC_ACCOUNT: &str = "key";
@@ -90,53 +92,61 @@ const ENTRY_LIMIT: usize = 2400;
 
 /// The entry that holds part `index` (from 1) of a destination's
 /// credentials when they don't fit in one.
-fn chunk_account(destination_id: &str, index: usize) -> String {
-    format!("{destination_id}#{index}")
+fn chunk_account(account: &str, index: usize) -> String {
+    format!("{account}#{index}")
 }
 
 pub fn save(credentials: &StorageCredentials, destination_id: &str) -> Result<(), CredentialError> {
     let json = serde_json::to_vec(credentials).map_err(|error| CredentialError::Store(error.to_string()))?;
-    // Raw UTF-8 bytes: Credential Manager caps a secret at 2560 bytes, and
-    // storing it as a password (UTF-16) would halve the room a long STS
-    // session token needs. What doesn't fit (a long private key) goes in
-    // numbered entries next to it, and the entry itself says how many:
-    // the JSON is the same, only split.
+    save_chunked(CREDENTIALS_SERVICE, destination_id, &json)
+}
+
+/// Raw UTF-8 bytes: Credential Manager caps a secret at 2560 bytes, and
+/// storing it as a password (UTF-16) would halve the room a long STS
+/// session token needs. What doesn't fit (a long private key, many API
+/// tokens) goes in numbered entries next to it, and the entry itself says
+/// how many: the JSON is the same, only split.
+fn save_chunked(service: &str, account: &str, json: &[u8]) -> Result<(), CredentialError> {
     let chunks: Vec<&[u8]> = if json.len() > ENTRY_LIMIT { json.chunks(ENTRY_LIMIT).collect() } else { Vec::new() };
     for (index, chunk) in chunks.iter().enumerate() {
-        entry(CREDENTIALS_SERVICE, &chunk_account(destination_id, index + 1))?.set_secret(chunk)?;
+        entry(service, &chunk_account(account, index + 1))?.set_secret(chunk)?;
     }
     if chunks.is_empty() {
-        entry(CREDENTIALS_SERVICE, destination_id)?.set_secret(&json)?;
+        entry(service, account)?.set_secret(json)?;
     } else {
         let index = serde_json::json!({ "aktarChunks": chunks.len() });
-        entry(CREDENTIALS_SERVICE, destination_id)?.set_secret(index.to_string().as_bytes())?;
+        entry(service, account)?.set_secret(index.to_string().as_bytes())?;
     }
-    delete_chunks(destination_id, chunks.len() + 1);
+    delete_chunks(service, account, chunks.len() + 1);
     Ok(())
 }
 
 /// Removes the numbered entries from `from` on.
-fn delete_chunks(destination_id: &str, from: usize) {
+fn delete_chunks(service: &str, account: &str, from: usize) {
     for index in from.. {
-        let Ok(entry) = entry(CREDENTIALS_SERVICE, &chunk_account(destination_id, index)) else { return };
+        let Ok(entry) = entry(service, &chunk_account(account, index)) else { return };
         if entry.delete_credential().is_err() {
             return;
         }
     }
 }
 
-pub fn load(destination_id: &str) -> Result<StorageCredentials, CredentialError> {
-    let json = entry(CREDENTIALS_SERVICE, destination_id)?.get_secret()?;
-    let json = match chunk_count(&json) {
+fn load_chunked(service: &str, account: &str) -> Result<Vec<u8>, CredentialError> {
+    let json = entry(service, account)?.get_secret()?;
+    Ok(match chunk_count(&json) {
         None => json,
         Some(count) => {
             let mut joined = Vec::new();
             for index in 1..=count {
-                joined.extend(entry(CREDENTIALS_SERVICE, &chunk_account(destination_id, index))?.get_secret()?);
+                joined.extend(entry(service, &chunk_account(account, index))?.get_secret()?);
             }
             joined
         }
-    };
+    })
+}
+
+pub fn load(destination_id: &str) -> Result<StorageCredentials, CredentialError> {
+    let json = load_chunked(CREDENTIALS_SERVICE, destination_id)?;
     serde_json::from_slice(&json).map_err(|error| CredentialError::Store(error.to_string()))
 }
 
@@ -149,11 +159,27 @@ fn chunk_count(json: &[u8]) -> Option<usize> {
 }
 
 pub fn delete(destination_id: &str) -> Result<(), CredentialError> {
-    delete_chunks(destination_id, 1);
+    delete_chunks(CREDENTIALS_SERVICE, destination_id, 1);
     match entry(CREDENTIALS_SERVICE, destination_id)?.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(error) => Err(error.into()),
     }
+}
+
+/// The local API's named tokens (the Mac repo's docs/api-tokens.md): one
+/// item holding the JSON array, next to the Default token. None stored is
+/// an empty list.
+pub fn load_api_tokens() -> Result<Vec<crate::local_api::ApiToken>, CredentialError> {
+    match load_chunked(LOCAL_API_SERVICE, LOCAL_API_TOKENS_ACCOUNT) {
+        Ok(json) => Ok(crate::local_api::decode_stored_tokens(&json)),
+        Err(CredentialError::NotFound) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn save_api_tokens(tokens: &[crate::local_api::ApiToken]) -> Result<(), CredentialError> {
+    let json = serde_json::to_vec(tokens).map_err(|error| CredentialError::Store(error.to_string()))?;
+    save_chunked(LOCAL_API_SERVICE, LOCAL_API_TOKENS_ACCOUNT, &json)
 }
 
 pub fn load_api_token() -> Option<String> {

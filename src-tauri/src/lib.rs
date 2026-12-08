@@ -3,8 +3,10 @@
 
 mod before_upload;
 mod bucket;
+mod cleanup;
 mod capture;
 mod capture_tools;
+mod captures;
 mod clipboard;
 mod clipboard_text;
 mod cloudflare;
@@ -32,6 +34,7 @@ mod image_processing;
 #[cfg(target_os = "linux")]
 mod linux;
 mod local_api;
+mod mirrors;
 mod multipart;
 mod outbox;
 mod output;
@@ -46,6 +49,7 @@ mod request_webhook;
 mod routing;
 mod s3_providers;
 mod upload_providers;
+mod sensitive;
 mod settings;
 mod share_once;
 mod share_page;
@@ -58,6 +62,7 @@ mod sync;
 mod system;
 mod thumbnails;
 mod transfer;
+mod transcripts;
 mod trash;
 mod text_format;
 mod text_reader;
@@ -294,6 +299,10 @@ pub fn run() {
             commands::clear_thumbnails,
             commands::thumbnail_cleanup_prefix,
             commands::delete_remote,
+            commands::retry_mirror_copies,
+            commands::cleanup_scan,
+            commands::cleanup_check,
+            commands::cleanup_delete,
             commands::trash_list,
             commands::trash_restore_target,
             commands::trash_restore,
@@ -323,6 +332,57 @@ pub fn run() {
             commands::get_settings,
             commands::update_settings,
             commands::capture_tools,
+            captures::commands::capture_overlay_info,
+            captures::commands::capture_overlay_still,
+            captures::commands::capture_overlay_ready,
+            captures::commands::capture_overlay_focus,
+            captures::commands::capture_overlay_color,
+            captures::commands::capture_overlay_finish,
+            captures::commands::capture_overlay_repeat,
+            captures::commands::capture_overlay_cancel,
+            captures::commands::captures_recent,
+            captures::commands::capture_info,
+            captures::commands::capture_ids,
+            captures::commands::capture_thumbnail,
+            captures::commands::capture_action,
+            captures::commands::capture_edit_record,
+            captures::commands::editor_load,
+            captures::commands::editor_original,
+            captures::commands::capture_image,
+            captures::commands::editor_save,
+            captures::commands::pin_menu,
+            captures::commands::quick_access_list,
+            captures::commands::quick_access_dismiss,
+            captures::commands::quick_access_place,
+            captures::commands::capture_drag,
+            captures::commands::capture_scroll_start,
+            captures::commands::capture_scroll_info,
+            captures::commands::capture_scroll_preview,
+            captures::commands::capture_scroll_set,
+            captures::commands::capture_scroll_finish,
+            captures::commands::steps_state,
+            captures::commands::steps_start,
+            captures::commands::steps_request_finish,
+            captures::commands::steps_take_finish_request,
+            captures::commands::steps_remove,
+            captures::commands::steps_move,
+            captures::commands::steps_caption,
+            captures::commands::steps_edit,
+            captures::commands::steps_capture,
+            captures::commands::steps_discard,
+            captures::commands::steps_finish,
+            transcripts::commands::transcripts_state,
+            transcripts::commands::transcripts_set_enabled,
+            transcripts::commands::transcripts_cancel_download,
+            transcripts::commands::transcripts_remove_model,
+            transcripts::commands::transcripts_transcribe,
+            transcripts::commands::transcripts_cancel,
+            transcripts::commands::transcript_read,
+            transcripts::commands::transcript_save_as,
+            transcripts::commands::transcript_remove,
+            sensitive::sensitive_request,
+            sensitive::sensitive_preview,
+            sensitive::sensitive_resolve,
             commands::set_shortcut,
             commands::set_shortcut_paused,
             commands::set_language,
@@ -332,6 +392,12 @@ pub fn run() {
             commands::set_local_api_enabled,
             commands::set_local_api_port,
             commands::regenerate_api_token,
+            commands::create_api_token,
+            commands::revoke_api_token,
+            commands::api_access_log,
+            commands::clear_api_access_log,
+            commands::set_keep_api_access_log,
+            commands::export_api_access_log,
             commands::copy_text,
             commands::copy_secret,
             commands::clear_clipboard_if,
@@ -428,9 +494,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     updater::schedule(&core);
     expiry::schedule_sweep(&core);
     trash::schedule(&core);
+    mirrors::resume(&core);
     library::purge_at_launch(&core);
     sync::schedule(&core);
     library::text_index::start(&core);
+    transcripts::start(&core);
     multipart::clean_up(&core);
     watched::start(&core);
     // Uploads whose link was copied before Aktar last quit go on, and
@@ -438,6 +506,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     uploads::restore_outbox(&core);
     quick_share::watch_network(&core);
     file_requests::schedule(&core);
+    // "Keep captures for" (docs/capture-editor.md in the Mac repo).
+    captures::schedule_cleanup(&core);
 
     // The installer registers aktar:// for installed builds; a dev build
     // registers itself so links can be tested.

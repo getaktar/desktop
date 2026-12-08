@@ -550,6 +550,98 @@
           }
         ]
       }
+    },
+    {
+      "name": "file part with mirrorCopies and fallbackFrom: the later stamp's whole value wins",
+      "inputs": [
+        {
+          "record": [
+            {
+              "id": "R1",
+              "parts": {
+                "file": {
+                  "u": 100,
+                  "d": "AAAAAAAA-0000-4000-8000-000000000001",
+                  "v": {
+                    "objectKey": "a.png",
+                    "publicURL": "https://files.example.com/a.png",
+                    "destinationID": "11111111-1111-4111-8111-111111111111",
+                    "createdAt": 1700000000000,
+                    "mirrorCopies": [
+                      {
+                        "destinationId": "22222222-2222-4222-8222-222222222222",
+                        "destinationName": "Backup",
+                        "objectKey": "backup/a.png",
+                        "url": "https://backup.example.com/backup/a.png",
+                        "status": "pending"
+                      }
+                    ],
+                    "fallbackFrom": "Primary"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "record": [
+            {
+              "id": "R1",
+              "parts": {
+                "file": {
+                  "u": 200,
+                  "d": "BBBBBBBB-0000-4000-8000-000000000002",
+                  "v": {
+                    "objectKey": "a.png",
+                    "publicURL": "https://files.example.com/a.png",
+                    "destinationID": "11111111-1111-4111-8111-111111111111",
+                    "createdAt": 1700000000000,
+                    "mirrorCopies": [
+                      {
+                        "destinationId": "22222222-2222-4222-8222-222222222222",
+                        "destinationName": "Backup",
+                        "objectKey": "backup/a.png",
+                        "url": "https://backup.example.com/backup/a.png",
+                        "status": "done"
+                      }
+                    ],
+                    "fallbackFrom": "Primary"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "record": [
+          {
+            "id": "R1",
+            "parts": {
+              "file": {
+                "u": 200,
+                "d": "BBBBBBBB-0000-4000-8000-000000000002",
+                "v": {
+                  "objectKey": "a.png",
+                  "publicURL": "https://files.example.com/a.png",
+                  "destinationID": "11111111-1111-4111-8111-111111111111",
+                  "createdAt": 1700000000000,
+                  "mirrorCopies": [
+                    {
+                      "destinationId": "22222222-2222-4222-8222-222222222222",
+                      "destinationName": "Backup",
+                      "objectKey": "backup/a.png",
+                      "url": "https://backup.example.com/backup/a.png",
+                      "status": "done"
+                    }
+                  ],
+                  "fallbackFrom": "Primary"
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ],
   "dedupe": {

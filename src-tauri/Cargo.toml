@@ -12,6 +12,14 @@ rust-version = "1.89"
 name = "aktar_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["local-transcripts"]
+# Local transcripts (the Mac repo's docs/local-transcripts.md): whisper.cpp
+# through whisper-rs, built from C++ with CMake (and bindgen, which falls
+# back to the crate's bundled bindings without libclang). Off, the setting
+# isn't offered; everything else builds without a C++ toolchain.
+local-transcripts = ["dep:whisper-rs"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -121,6 +129,12 @@ notify = "9"
 # Windows), never a permanent delete.
 trash = "5"
 rqrr = "0.11"
+# Local transcripts: audio decoded to 16 kHz mono in pure Rust (MP4/MOV,
+# MKV/WebM, Ogg, WAV/AIFF/CAF; AAC, ALAC, MP3, FLAC, Vorbis, PCM). Opus
+# (most WebM) goes through ffmpeg when it's on PATH.
+symphonia = { version = "0.6", default-features = false, features = ["opt-simd", "aac", "alac", "adpcm", "flac", "mp3", "pcm", "vorbis", "isomp4", "mkv", "ogg", "wav", "aiff", "caf"] }
+# whisper.cpp (CPU only), see [features]. Its log goes to `log`.
+whisper-rs = { version = "0.16", optional = true, features = ["log_backend"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
@@ -154,6 +168,14 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 libc = "0.2"
 # The portal's change signals are streams. Already built for zbus.
 futures-util = { version = "0.3", default-features = false }
+# The capture overlay (src/captures/grab_linux.rs): monitors, full-screen
+# windows on a given monitor and dragging a capture out of the quick
+# access card through GTK, and on X11 the screen and its windows through
+# the X protocol. Both already built (Tauri, arboard). XTEST sends
+# Auto-scroll's wheel clicks in a scrolling capture on X11 (part of
+# x11rb-protocol, nothing new to fetch).
+gtk = "0.18"
+x11rb = { version = "0.13", features = ["xtest"] }
 
 [target.'cfg(windows)'.dependencies]
 # Credential Manager.
@@ -161,12 +183,16 @@ windows-native-keyring-store = { version = "1", default-features = false }
 # The clipboard as it is (for Undo), key presses (upload and paste,
 # capture) and who's in front come from DataExchange, Memory, Threading
 # and Diagnostics_Debug (see src/win32.rs). ShareX's secret keys are read
-# with DPAPI (Security_Cryptography, see src/sharex/platform.rs).
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Registry", "Win32_Globalization", "Win32_Networking_WinSock", "Win32_Storage_Packaging_Appx", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography"] }
+# with DPAPI (Security_Cryptography, see src/sharex/platform.rs). The
+# capture overlay's stills, monitors and windows come from Graphics_Gdi,
+# Graphics_Dwm and UI_HiDpi (see src/captures/grab_windows.rs).
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Registry", "Win32_Globalization", "Win32_Networking_WinSock", "Win32_Storage_Packaging_Appx", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_HiDpi"] }
 # WinRT, for the Microsoft Store (MSIX) build: its startup task, how it was
-# launched, and notifications under the package's own identity. The same
+# launched, and notifications under the package's own identity, and the
+# quick access card's drag of a capture (System_Ole, see
+# src/captures/drag_windows.rs). The same
 # version Tauri already builds, so nothing extra is compiled.
-windows = { version = "0.62", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams", "UI_Notifications", "Data_Xml_Dom", "Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams", "UI_Notifications", "Data_Xml_Dom", "Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Ole", "Win32_System_SystemServices"] }
 # For `#[implement]`: the Store package's File Explorer menu is a COM
 # server (see src/explorer_command.rs).
 windows-core = "0.62"

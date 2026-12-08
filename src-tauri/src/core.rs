@@ -85,6 +85,10 @@ pub struct Core {
     pub launched_at: std::time::Instant,
     /// History sync (docs/history-sync.md in the Mac repo).
     pub sync: crate::sync::SyncService,
+    /// Aktar's own captures (docs/capture-editor.md in the Mac repo).
+    pub captures: crate::captures::CaptureStore,
+    /// Local transcripts (`transcripts`): the model, the queue.
+    pub transcripts: crate::transcripts::Transcripts,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -118,7 +122,7 @@ impl Core {
             upload_sessions: SessionStore::load(&local_data_dir),
             outbox: Outbox::new(local_data_dir.join("outbox")),
             requests: crate::file_requests::RequestStore::load(&data_dir),
-            local_api: LocalApiService::default(),
+            local_api: LocalApiService::new(&data_dir),
             updater: UpdateService::default(),
             watched,
             bucket_thumbnails,
@@ -126,6 +130,8 @@ impl Core {
             bulk_operations: Default::default(),
             launched_at: std::time::Instant::now(),
             sync: Default::default(),
+            captures: crate::captures::CaptureStore::new(local_data_dir.join("Captures")),
+            transcripts: crate::transcripts::Transcripts::new(local_data_dir.join("Transcripts")),
         }))
     }
 

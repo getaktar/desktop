@@ -519,6 +519,14 @@ async fn move_record(core: &SharedCore, record: &UploadRecord, wanted: &str, cla
     }
     crate::thumbnails::remote::forget(core, &destination.id, &record.object_key);
     core.history.object_moved(&record.object_key, &key, &destination, crate::expiry::is_active(core, &destination.id));
+    // Its captions (docs/local-transcripts.md) move with it.
+    if let Some(old) = record.transcript_key.as_deref() {
+        let moved = crate::transcripts::transcript_key(&key);
+        match crate::trash::move_key(&storage, old, &moved).await {
+            Ok(()) => core.history.set_transcript(&record.id, Some(&moved), record.transcript_lang.as_deref()),
+            Err(error) => log::warn!("Could not move the captions {old}: {error}"),
+        }
+    }
     Ok(key)
 }
 
@@ -656,12 +664,12 @@ async fn move_back(core: &SharedCore, record_id: &str, now_at: &str, back_to: &s
 
 /// Delete Remote Files, as today (`uploads::delete_remote`, through the
 /// trash where it's on), reported with the result sheet.
-pub async fn delete_remote(core: &SharedCore, operation_id: &str, ids: Vec<String>) -> Report {
+pub async fn delete_remote(core: &SharedCore, operation_id: &str, ids: Vec<String>, delete_copies: bool) -> Report {
     let items = record_items(core, &ids);
     let names: HashMap<String, String> = ids.iter().filter_map(|id| core.history.get(id)).map(|record| (record.id, record.local_filename)).collect();
     let (results, not_started) = run_each(core, operation_id, items, |id| {
         let core = core.clone();
-        Box::pin(async move { crate::uploads::delete_remote(&core, &id).await })
+        Box::pin(async move { crate::uploads::delete_remote_with_copies(&core, &id, delete_copies).await })
     })
     .await;
     let mut report = report_from(core, operation_id, results, not_started).0;
@@ -844,6 +852,8 @@ pub struct GalleryFile {
     pub thumb: Option<String>,
     /// When the link stops working: the file's expiry, or a signature's.
     pub expires_at: Option<i64>,
+    /// Its captions (docs/local-transcripts.md), carried into the page.
+    pub captions: Vec<crate::share_page::Caption>,
 }
 
 /// The destinations of a selection that can hold a gallery page (kinds
@@ -891,6 +901,7 @@ pub(crate) async fn gallery_file(core: &SharedCore, record: &UploadRecord, now: 
             mime_type: record.mime_type.clone(),
             thumb: record.remote_thumbnail_url.clone(),
             expires_at: record.expires_at,
+            captions: Vec::new(),
         });
     }
     let url = signed(record.object_key.clone(), record.public_url.clone()).await;
@@ -902,6 +913,12 @@ pub(crate) async fn gallery_file(core: &SharedCore, record: &UploadRecord, now: 
         }
         _ => None,
     };
+    let mut captions = Vec::new();
+    if let Some(key) = record.transcript_key.clone() {
+        let public = crate::output::resolve_public_url(&destination.public_base_url, &key);
+        let lang = record.transcript_lang.clone();
+        captions.push(crate::share_page::Caption { url: signed(key, public).await, label: lang.as_deref().map(crate::transcripts::languages::label), lang });
+    }
     Ok(GalleryFile {
         record_id: record.id.clone(),
         name: record.local_filename.clone(),
@@ -910,6 +927,7 @@ pub(crate) async fn gallery_file(core: &SharedCore, record: &UploadRecord, now: 
         mime_type: record.mime_type.clone(),
         thumb,
         expires_at,
+        captions,
     })
 }
 
@@ -928,6 +946,8 @@ pub fn gallery_page(files: &[GalleryFile], now: i64, page_expires_at: Option<i64
                 size: file.size,
                 mime_type: file.mime_type.clone(),
                 thumb: file.thumb.clone(),
+                captions: file.captions.clone(),
+                ..PageFile::default()
             })
             .collect(),
     );
@@ -1212,6 +1232,7 @@ mod tests {
                 mime_type: "image/png".into(),
                 thumb: Some("https://bucket.example.com/.thumbnails/a.png.webp?X-Amz-Signature=2".into()),
                 expires_at: Some(9_000_000),
+                captions: Vec::new(),
             },
             // A custom uploader's file with its own thumbnail.
             GalleryFile {
@@ -1222,6 +1243,7 @@ mod tests {
                 mime_type: "image/jpeg".into(),
                 thumb: Some("https://i.example.net/b_thumb.jpg".into()),
                 expires_at: None,
+                captions: Vec::new(),
             },
         ];
         let page = gallery_page(&files, 1_000, Some(5_000_000));

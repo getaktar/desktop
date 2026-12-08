@@ -508,6 +508,15 @@ pub struct DestinationConfig {
     /// default look. A field this version can't read is left out.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub page_theme: Option<crate::share_page::theme::PageTheme>,
+    /// "Also Copy To" (the Mac repo's docs/mirror-destinations.md): the
+    /// ids of up to 3 other destinations that get a copy of every upload.
+    /// Local ids: never in a transfer or an import.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub mirrors: Option<Vec<String>>,
+    /// "If an Upload Fails, Use": the id of the destination that takes an
+    /// upload this one couldn't. None is none.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
 }
 
 /// A destination as the windows get it: its settings, plus its kind and
@@ -744,6 +753,7 @@ impl DestinationConfig {
     /// Settings that can't be right (edited by hand, or from a newer
     /// version) are dropped, so they fall back to the defaults.
     pub(crate) fn sanitize(&mut self) {
+        self.sanitize_links();
         // Only S3 has buckets, regions and path styles; the file keeps
         // the fields, empty (docs/storage-backends.md). SFTP, SCP, FTP and
         // pCloud keep their folder in `bucket`, GitHub its `owner/repo`.
@@ -886,6 +896,81 @@ impl DestinationConfig {
     }
 }
 
+/// The most mirrors a destination can have.
+pub const MAX_MIRRORS: usize = 3;
+
+impl DestinationConfig {
+    /// The rules a destination's mirrors and fallback follow on their own:
+    /// not itself, the fallback not also a mirror, no repeats, at most 3
+    /// mirrors. Ids that don't exist are dropped by `prune_links`.
+    fn sanitize_links(&mut self) {
+        let fallback = self.fallback.take().map(|id| id.trim().to_string()).filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case(&self.id));
+        let mut mirrors: Vec<String> = Vec::new();
+        for id in self.mirrors.take().unwrap_or_default() {
+            let id = id.trim().to_string();
+            let taken = id.is_empty()
+                || id.eq_ignore_ascii_case(&self.id)
+                || fallback.as_deref().is_some_and(|fallback| fallback.eq_ignore_ascii_case(&id))
+                || mirrors.iter().any(|mirror| mirror.eq_ignore_ascii_case(&id));
+            if !taken && mirrors.len() < MAX_MIRRORS {
+                mirrors.push(id);
+            }
+        }
+        self.fallback = fallback;
+        self.mirrors = Some(mirrors).filter(|mirrors| !mirrors.is_empty());
+    }
+
+    /// Encrypted files only go to destinations that encrypt too.
+    fn can_hold_copies_of(&self, other: &DestinationConfig) -> bool {
+        other.encryption.is_none() || self.encryption.is_some()
+    }
+
+    /// The destinations its uploads are copied to, as they are now: only
+    /// ones that exist, can hold its files and aren't `except` (the
+    /// fallback that took the upload). Mirrors' own mirrors are never
+    /// followed.
+    pub fn mirror_destinations(&self, all: &[DestinationConfig], except: Option<&str>) -> Vec<DestinationConfig> {
+        self.mirrors
+            .iter()
+            .flatten()
+            .filter(|id| except.is_none_or(|except| !except.eq_ignore_ascii_case(id)) && !id.eq_ignore_ascii_case(&self.id))
+            .filter_map(|id| all.iter().find(|destination| destination.id.eq_ignore_ascii_case(id)))
+            .filter(|mirror| mirror.can_hold_copies_of(self))
+            .take(MAX_MIRRORS)
+            .cloned()
+            .collect()
+    }
+
+    /// The destination that takes an upload this one couldn't, as it is
+    /// now; its own fallback is never followed.
+    pub fn fallback_destination(&self, all: &[DestinationConfig]) -> Option<DestinationConfig> {
+        let id = self.fallback.as_deref()?;
+        all.iter()
+            .find(|destination| destination.id.eq_ignore_ascii_case(id) && !destination.id.eq_ignore_ascii_case(&self.id))
+            .filter(|fallback| fallback.can_hold_copies_of(self))
+            .cloned()
+    }
+}
+
+/// Drops mirror and fallback ids that name no destination (one deleted
+/// since, say) or one that can't hold an encrypted destination's files.
+fn prune_links(destinations: &mut [DestinationConfig]) {
+    let known: Vec<(String, bool)> = destinations.iter().map(|destination| (destination.id.to_ascii_uppercase(), destination.encryption.is_some())).collect();
+    let allowed = |id: &str, encrypted: bool| known.iter().any(|(known, encrypts)| known.eq_ignore_ascii_case(id) && (*encrypts || !encrypted));
+    for destination in destinations.iter_mut() {
+        let encrypted = destination.encryption.is_some();
+        if let Some(mirrors) = &mut destination.mirrors {
+            mirrors.retain(|id| allowed(id, encrypted));
+        }
+        if destination.mirrors.as_ref().is_some_and(Vec::is_empty) {
+            destination.mirrors = None;
+        }
+        if destination.fallback.as_deref().is_some_and(|id| !allowed(id, encrypted)) {
+            destination.fallback = None;
+        }
+    }
+}
+
 /// A Cloudflare zone ID: 32 hex digits, as the dashboard shows it. None
 /// when it can't be one.
 pub fn normalized_zone_id(raw: &str) -> Option<String> {
@@ -957,6 +1042,7 @@ impl DestinationStore {
         let path = directory.join("destinations.json");
         let mut wrapper = read_wrapper(&path);
         wrapper.destinations.iter_mut().for_each(DestinationConfig::sanitize);
+        prune_links(&mut wrapper.destinations);
         sync_default_flags(&mut wrapper);
         Self { path, inner: Mutex::new(wrapper) }
     }
@@ -1042,6 +1128,7 @@ impl DestinationStore {
     fn mutate(&self, change: impl FnOnce(&mut Wrapper)) {
         let mut inner = self.inner.lock().unwrap();
         change(&mut inner);
+        prune_links(&mut inner.destinations);
         sync_default_flags(&mut inner);
         crate::util::write_json_atomically(&self.path, &inner.stored());
     }
@@ -1408,6 +1495,59 @@ mod tests {
     }
 
     const BASE: &str = r#""name":"N","preset":"minIO","endpoint":"e","region":"r","bucket":"b","publicBaseURL":"p","objectPathTemplate":"{uuid}.{ext}","forcePathStyle":true"#;
+
+    #[test]
+    fn mirrors_and_fallback_follow_their_rules() {
+        // docs/mirror-destinations.md, Settings: not itself, the fallback not
+        // also a mirror, at most 3, no repeats.
+        let linked = destination("minIO", serde_json::json!({"mirrors": ["M", "A", "a", "B", "C", "D", " "], "fallback": "B"}));
+        assert_eq!(linked.mirrors, Some(vec!["A".into(), "C".into(), "D".into()]));
+        assert_eq!(linked.fallback.as_deref(), Some("B"));
+        let own = destination("minIO", serde_json::json!({"fallback": "m"}));
+        assert_eq!(own.fallback, None);
+        // Older files have neither; nothing is written for none.
+        let plain = destination("minIO", serde_json::json!({}));
+        assert_eq!((plain.mirrors.clone(), plain.fallback.clone()), (None, None));
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("mirrors").is_none() && json.get("fallback").is_none());
+        // A value an older or newer app wrote wrong is none, not a broken file.
+        let odd = destination("minIO", serde_json::json!({"mirrors": "A", "fallback": 7}));
+        assert_eq!((odd.mirrors, odd.fallback), (None, None));
+    }
+
+    #[test]
+    fn drops_links_to_destinations_that_are_gone() {
+        let directory = std::env::temp_dir().join(format!("aktar-destinations-links-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = format!(
+            r#"{{"destinations":[{{"id":"A",{BASE},"mirrors":["B","GONE"],"fallback":"GONE"}},{{"id":"B",{BASE},"fallback":"A"}},{{"id":"E",{BASE},"encryption":"link","mirrors":["A","B"],"fallback":"B"}}],"defaultID":"A"}}"#
+        );
+        std::fs::write(directory.join("destinations.json"), file).unwrap();
+        let store = DestinationStore::load(&directory);
+        let a = store.find(Some("A")).unwrap();
+        assert_eq!(a.mirrors, Some(vec!["B".into()]));
+        assert_eq!(a.fallback, None);
+        // Encrypted files only go to destinations that encrypt too.
+        let e = store.find(Some("E")).unwrap();
+        assert_eq!((e.mirrors.clone(), e.fallback.clone()), (None, None));
+        // Removing a destination drops it from the others.
+        store.remove("B");
+        assert_eq!(store.find(Some("A")).unwrap().mirrors, None);
+        // At upload time: only ones that exist, never a chain.
+        let mut all = store.all();
+        let mut c = all[0].clone();
+        c.id = "C".into();
+        c.mirrors = Some(vec!["A".into()]);
+        c.fallback = Some("A".into());
+        all.push(c.clone());
+        let mut a = all[0].clone();
+        a.mirrors = Some(vec!["C".into(), "Z".into()]);
+        a.fallback = Some("C".into());
+        assert_eq!(a.mirror_destinations(&all, None).iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["C"]);
+        assert!(a.mirror_destinations(&all, Some("C")).is_empty(), "the fallback that took it gets no copy");
+        assert_eq!(a.fallback_destination(&all).unwrap().id, "C");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn keeps_destinations_it_cannot_read() {

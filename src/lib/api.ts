@@ -331,6 +331,11 @@ export interface DestinationConfig {
   /** The look of every page written for this destination; missing is the
    * default look (docs/share-pages.md, "Page look per destination"). */
   pageTheme?: PageTheme | null;
+  /** "Also Copy To": up to 3 other destinations' ids that get a copy of
+   * every upload (the Mac repo's docs/mirror-destinations.md). */
+  mirrors?: string[] | null;
+  /** "If an Upload Fails, Use": another destination's id. */
+  fallback?: string | null;
 }
 
 /** The presets a page look can start from; "" is the default. */
@@ -676,7 +681,7 @@ export interface Job {
 }
 
 /** The app's own shortcuts, for `setActionShortcut`. */
-export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode" | "copyText";
+export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode" | "copyText" | "steps";
 
 export interface UploadRecord {
   id: string;
@@ -735,6 +740,27 @@ export interface UploadRecord {
    * another device. */
   origin?: string | null;
   originName?: string | null;
+  /** Its copies on the destination's mirrors (docs/mirror-destinations.md). */
+  mirrorCopies?: MirrorCopy[];
+  /** The destination it was meant for, when that failed and this one (its
+   * fallback) took it. */
+  fallbackFrom?: string | null;
+  /** The capture it was made from (`Captures/<id>/` on the device that
+   * made it), for Edit Again. */
+  captureId?: string | null;
+  /** Local transcripts (the Mac repo's docs/local-transcripts.md): the
+   * key of its WebVTT captions next to the file, and their language. */
+  transcriptKey?: string | null;
+  transcriptLang?: string | null;
+}
+
+export interface MirrorCopy {
+  destinationId: string;
+  destinationName: string;
+  objectKey: string;
+  url: string;
+  status: "done" | "failed" | "pending";
+  error?: string | null;
 }
 
 // MARK: - Watched folders (src-tauri/src/watched/model.rs)
@@ -876,8 +902,25 @@ export interface Settings {
   readQrShortcut?: string | null;
   /** "Copy text from screen"; missing when it isn't set. */
   copyTextShortcut?: string | null;
+  /** "Start or finish steps"; missing when it isn't set. */
+  stepsShortcut?: string | null;
+  /** Step capture's Finish: "Copy as Markdown", as last left. */
+  stepsCopyMarkdown?: boolean;
+  /** "Transcribe videos on this device" (turned on through
+   * `transcriptsApi.setEnabled`, which downloads the model first). */
+  transcribeVideos?: boolean;
+  /** The transcripts' language (a whisper code); missing is Automatic. */
+  transcriptLanguage?: string | null;
   /** "Capture with": the screenshot tool Capture runs. */
   captureTool: CaptureToolId;
+  /** "After a capture": what Enter in Aktar's overlay does. */
+  afterCapture: AfterCapture;
+  /** "Capture delay" in seconds: 0, 3, 5 or 10. */
+  captureDelay: number;
+  /** "Keep captures for" in days: 7, 30 or 90, 0 keeps them. */
+  keepCapturesDays: number;
+  /** "Check for sensitive info before uploading". */
+  checkSensitiveInfo: boolean;
   /** The folder a tool Aktar waits for saves to, when it isn't the
    * tool's own default; left out then. */
   captureFolder?: string;
@@ -970,18 +1013,27 @@ export type SettingsPatch = Partial<
     | "checkReceivedWithVirusTotal"
     | "textFormat"
     | "captureTool"
+    | "afterCapture"
+    | "captureDelay"
+    | "keepCapturesDays"
+    | "checkSensitiveInfo"
   >
 > & {
   /** An empty string goes back to the tool's own folder. */
   captureFolder?: string;
+  /** An empty string is Automatic. */
+  transcriptLanguage?: string;
 };
 
-export type CaptureToolId = "system" | "flameshot" | "sharex" | "greenshot" | "snagit" | "picpick" | "satty" | "swappy" | "spectacle";
+/** "After a capture" (the Mac repo's docs/capture-editor.md). */
+export type AfterCapture = "upload" | "quickAccess" | "editor";
+
+export type CaptureToolId = "aktar" | "system" | "flameshot" | "sharex" | "greenshot" | "snagit" | "picpick" | "satty" | "swappy" | "spectacle";
 
 /** How an image comes back from a tool (src-tauri/src/capture_tools.rs):
  * Aktar runs it and reads its file, runs it as an editor after the system
  * capture, waits for its Copy or Save, or the tool sends it to Aktar. */
-export type CaptureToolKind = "system" | "run" | "editAfter" | "wait" | "send";
+export type CaptureToolKind = "aktar" | "system" | "run" | "editAfter" | "wait" | "send";
 
 export interface CaptureToolStatus {
   id: CaptureToolId;
@@ -1089,11 +1141,38 @@ export type LocalApiStatus =
   | { kind: "running" }
   | { kind: "failed"; message: string };
 
+export type ApiTokenAccess = "full" | "read";
+
+/** A local API token without its secret (the Mac repo's docs/api-tokens.md). */
+export interface ApiTokenInfo {
+  id: string;
+  name: string;
+  access: ApiTokenAccess;
+  /** ISO 8601; null for the Default token. */
+  createdAt: string | null;
+  lastUsedAt: string | null;
+  isDefault: boolean;
+}
+
+export interface AccessLogEntry {
+  at: string;
+  tokenId: string | null;
+  client: string | null;
+  method: string;
+  path: string;
+  status: number;
+  bytes: number;
+}
+
 export interface LocalApiState {
   enabled: boolean;
   port: number;
+  /** The Default token. */
   token: string;
   status: LocalApiStatus;
+  /** Default first. */
+  tokens: ApiTokenInfo[];
+  keepAccessLog: boolean;
 }
 
 export type UpdateStatus =
@@ -1470,7 +1549,11 @@ export const api = {
   clearThumbnails: () => invoke<void>("clear_thumbnails"),
   /** A fresh presigned link to an upload in history. */
   recordTemporaryLink: (id: string, seconds: number) => invoke<string>("record_temporary_link", { id, seconds }),
-  deleteRemote: (ids: string[]) => invoke<Record<string, string>>("delete_remote", { ids }),
+  /** `deleteCopies`: the copies on the destination's mirrors go too (the
+   * default). */
+  deleteRemote: (ids: string[], deleteCopies = true) => invoke<Record<string, string>>("delete_remote", { ids, deleteCopies }),
+  /** Retry Copies: the record's failed copies are tried again. */
+  retryMirrorCopies: (id: string) => invoke<void>("retry_mirror_copies", { id }),
   removeFromHistory: (ids: string[]) => invoke<void>("remove_from_history", { ids }),
   trashList: () => invoke<TrashGroup[]>("trash_list"),
   trashRestoreTarget: (destinationId: string, trashKey: string) =>
@@ -1535,6 +1618,15 @@ export const api = {
   setLocalApiEnabled: (enabled: boolean) => invoke<void>("set_local_api_enabled", { enabled }),
   setLocalApiPort: (port: number) => invoke<void>("set_local_api_port", { port }),
   regenerateApiToken: () => invoke<void>("regenerate_api_token"),
+  /** Makes a named token; returns its secret, shown once. */
+  createApiToken: (name: string, access: ApiTokenAccess) => invoke<string>("create_api_token", { name, access }),
+  revokeApiToken: (id: string) => invoke<void>("revoke_api_token", { id }),
+  /** The newest 200 entries, newest first. */
+  apiAccessLog: () => invoke<AccessLogEntry[]>("api_access_log"),
+  clearApiAccessLog: () => invoke<void>("clear_api_access_log"),
+  setKeepApiAccessLog: (keep: boolean) => invoke<void>("set_keep_api_access_log", { keep }),
+  /** False when the save dialog was cancelled. */
+  exportApiAccessLog: () => invoke<boolean>("export_api_access_log"),
 
   copyText: (text: string) => invoke<void>("copy_text", { text }),
   /** Copies a transfer link or the API token, kept out of clipboard history. */

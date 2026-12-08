@@ -155,6 +155,10 @@ let settings: Settings = {
   capturePasteShortcut: null,
   undoShortcut: null,
   captureTool: "system",
+  afterCapture: "upload",
+  captureDelay: 0,
+  keepCapturesDays: 30,
+  checkSensitiveInfo: true,
   reuseDuplicateLinks: true,
   copyLinkRightAway: true,
   localApiEnabled: true,
@@ -171,6 +175,11 @@ const localApi: LocalApiState = {
   port: 47913,
   token: "example-token-not-real",
   status: { kind: "running" },
+  tokens: [
+    { id: "4f1c2a9be0d34a51", name: "Default", access: "full", createdAt: null, lastUsedAt: new Date(Date.now() - 3 * hour).toISOString(), isDefault: true },
+    { id: "9a7e03c1d2b84f66", name: "Obsidian", access: "full", createdAt: new Date(Date.now() - 48 * hour).toISOString(), lastUsedAt: null, isDefault: false },
+  ],
+  keepAccessLog: true,
 };
 
 const update: UpdateStatus = storeScene
@@ -710,6 +719,23 @@ export function installMockBackend(route: string) {
           return 4_812_800;
         case "capture_tools":
           return mockCaptureTools();
+        case "captures_recent":
+        case "capture_ids":
+          return [];
+        case "steps_state":
+          return { active: false, steps: [], destinationName: null, makesPage: true, copyMarkdown: false };
+        case "transcripts_state":
+          return {
+            available: true,
+            enabled: false,
+            language: null,
+            modelReady: false,
+            downloading: null,
+            downloadError: null,
+            jobs: {},
+            ffmpeg: false,
+            languages: [["en", "English"], ["tr", "Türkçe"]],
+          };
         case "clear_thumbnails":
           return null;
         case "thumbnail_cleanup_prefix":
@@ -797,6 +823,11 @@ export function installMockBackend(route: string) {
           return true;
         case "local_api_state":
           return localApi;
+        case "api_access_log":
+          return [
+            { at: new Date().toISOString(), tokenId: "4f1c2a9be0d34a51", client: "Default", method: "GET", path: "/v1/uploads", status: 200, bytes: 0 },
+            { at: new Date().toISOString(), tokenId: null, client: null, method: "POST", path: "/v1/uploads", status: 401, bytes: 0 },
+          ];
         case "update_status":
           return update;
         case "list_objects":
@@ -1137,6 +1168,7 @@ function mockCaptureTools(): CaptureToolStatus[] {
   });
   const none = { uploadProgram: null, uploadArguments: null, uploadCommand: null };
   return [
+    { id: "aktar", name: "Aktar", kind: "aktar", canStart: true, installed: true, website: "", defaultFolder: null, ...none },
     { id: "system", name: "", kind: "system", canStart: true, installed: true, website: "", defaultFolder: null, ...none },
     { id: "sharex", name: "ShareX", kind: "send", canStart: true, installed: true, website: "https://getsharex.com/", defaultFolder: null, ...send("$input") },
     { id: "flameshot", name: "Flameshot", kind: "run", canStart: true, installed: true, website: "https://flameshot.org/", defaultFolder: null, ...none },

@@ -43,7 +43,7 @@ fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(des
 
 /// What goes in a page's data as `theme`: the look without `hideBrand`,
 /// empty fields left out.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Theme {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,

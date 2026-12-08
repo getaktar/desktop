@@ -258,7 +258,7 @@ impl SftpProvider {
     /// isn't one).
     pub async fn object_info(&self, key: &str) -> Result<Option<BucketObject>, StorageError> {
         let info = self.client.info(key).await.map_err(storage_error)?;
-        Ok(info.map(|info| BucketObject { key: key.to_string(), size: info.size, last_modified: info.last_modified }))
+        Ok(info.map(|info| BucketObject { key: key.to_string(), size: info.size, last_modified: info.last_modified, etag: None }))
     }
 
     /// The folders and files directly in the folder, in one page; `.`,
@@ -277,7 +277,7 @@ impl SftpProvider {
             if entry.is_folder {
                 folders.push(format!("{prefix}{}/", entry.name));
             } else {
-                objects.push(BucketObject { key: format!("{prefix}{}", entry.name), size: entry.size, last_modified: entry.last_modified });
+                objects.push(BucketObject { key: format!("{prefix}{}", entry.name), size: entry.size, last_modified: entry.last_modified, etag: None });
             }
         }
         folders.sort();

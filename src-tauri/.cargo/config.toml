@@ -1,0 +1,7 @@
+# whisper.cpp (whisper-rs-sys, local transcripts) reads CMake options from
+# the environment. GGML_NATIVE=OFF builds for any x86-64 CPU with AVX2, BMI2, FMA and F16C
+# (Haswell and later; `transcripts::engine::available` checks for them)
+# (or arm64) instead of the build machine's own, so a release (and a QA
+# build made on a newer PC) runs everywhere.
+[env]
+GGML_NATIVE = "OFF"

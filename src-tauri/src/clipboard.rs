@@ -91,6 +91,12 @@ pub fn copy_image(image: &image::GrayImage) -> Result<(), String> {
     with(|clipboard| clipboard.set_image(data)).and_then(|copied| copied).map_err(|error| error.to_string())
 }
 
+/// Puts a color image on the clipboard (a capture).
+pub fn copy_rgba(image: &image::RgbaImage) -> Result<(), String> {
+    let data = ImageData { width: image.width() as usize, height: image.height() as usize, bytes: image.as_raw().as_slice().into() };
+    with(|clipboard| clipboard.set_image(data)).and_then(|copied| copied).map_err(|error| error.to_string())
+}
+
 /// Inspects the clipboard for something uploadable (the Mac app's
 /// docs/capture-and-instant-links.md, "Clipboard text and links"), in this
 /// order:

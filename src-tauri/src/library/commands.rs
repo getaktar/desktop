@@ -251,10 +251,10 @@ pub async fn bulk_delete_after(core: Core<'_>, operation_id: String, ids: Vec<St
 }
 
 #[tauri::command]
-pub async fn bulk_delete(core: Core<'_>, operation_id: String, ids: Vec<String>) -> Result<Report, String> {
+pub async fn bulk_delete(core: Core<'_>, operation_id: String, ids: Vec<String>, delete_copies: Option<bool>) -> Result<Report, String> {
     check_count(&ids)?;
     let ids = bulk::split(&core, Action::Delete, &ids, 0).eligible;
-    Ok(bulk::delete_remote(&core, &operation_id, ids).await)
+    Ok(bulk::delete_remote(&core, &operation_id, ids, delete_copies.unwrap_or(true)).await)
 }
 
 #[tauri::command]

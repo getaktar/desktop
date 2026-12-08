@@ -223,6 +223,34 @@ fn read_pieces(path: &Path) -> Result<Vec<crate::text_format::Piece>, Reading> {
     }
 }
 
+/// Each line the engine read, as its words with their boxes in pixels
+/// (the sensitive info check, `crate::sensitive`).
+#[cfg(windows)]
+pub(crate) fn read_lines(path: &Path) -> Result<Vec<Vec<crate::text_format::Word>>, Reading> {
+    use crate::text_format::Word;
+    let recognized = (|| -> windows::core::Result<Option<Vec<Vec<Word>>>> {
+        let Some((result, _, _)) = windows_recognize(path)? else { return Ok(None) };
+        let mut lines = Vec::new();
+        for line in result.Lines()? {
+            let mut words = Vec::new();
+            for word in line.Words()? {
+                let rect = word.BoundingRect()?;
+                words.push(Word { text: word.Text()?.to_string(), left: f64::from(rect.X), top: f64::from(rect.Y), width: f64::from(rect.Width), height: f64::from(rect.Height) });
+            }
+            lines.push(words);
+        }
+        Ok(Some(lines))
+    })();
+    match recognized {
+        Ok(Some(lines)) => Ok(lines),
+        Ok(None) => Err(Reading::Nothing),
+        Err(error) => {
+            log::warn!("Text recognition failed: {error}");
+            Err(Reading::Unreadable)
+        }
+    }
+}
+
 /// The languages Tesseract has installed, or None when it isn't there.
 #[cfg(target_os = "linux")]
 fn tesseract_languages() -> Option<Vec<String>> {
@@ -257,6 +285,12 @@ fn read(path: &Path, background: bool) -> Reading {
 #[cfg(target_os = "linux")]
 fn read_pieces(path: &Path) -> Result<Vec<crate::text_format::Piece>, Reading> {
     tesseract(path, false, true).map(|tsv| crate::text_format::pieces_from_tsv(&tsv))
+}
+
+/// Tesseract's lines of words with their places.
+#[cfg(target_os = "linux")]
+pub(crate) fn read_lines(path: &Path) -> Result<Vec<Vec<crate::text_format::Word>>, Reading> {
+    tesseract(path, false, true).map(|tsv| crate::text_format::lines_from_tsv(&tsv).2)
 }
 
 /// Runs `tesseract <image> stdout` (plus `tsv` for words with their
@@ -323,6 +357,11 @@ fn convert_for_tesseract(path: &Path) -> Option<Result<std::path::PathBuf, ()>> 
 #[cfg(not(any(windows, target_os = "linux")))]
 fn read(_path: &Path, _background: bool) -> Reading {
     Reading::Nothing
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) fn read_lines(_path: &Path) -> Result<Vec<Vec<crate::text_format::Word>>, Reading> {
+    Err(Reading::Nothing)
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

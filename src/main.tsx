@@ -9,10 +9,22 @@ import Onboarding from "./windows/Onboarding";
 import Panel from "./windows/Panel";
 import SettingsWindow from "./windows/Settings";
 import Update from "./windows/Update";
+import Countdown from "./windows/capture/Countdown";
+import Editor from "./windows/capture/Editor";
+import Overlay from "./windows/capture/Overlay";
+import Pin from "./windows/capture/Pin";
+import QuickAccess from "./windows/capture/QuickAccess";
+import Scrolling from "./windows/capture/Scrolling";
+import Steps from "./windows/capture/Steps";
+import SensitivePrompt from "./windows/SensitivePrompt";
 import "./styles.css";
 
-// Every window loads the same page; the route is the window's job.
-const route = window.location.hash.replace(/^#\/?/, "") || "panel";
+// Every window loads the same page; the route is the window's job (with
+// its own query after "?": #/editor?capture=...).
+const route = window.location.hash.replace(/^#\/?/, "").split("?")[0] || "panel";
+// Pins, the quick access card and the countdown are see-through windows.
+if (route === "pin" || route === "quick-access" || route === "countdown") document.documentElement.classList.add("see-through");
+if (route === "overlay") document.documentElement.classList.add("overlay");
 
 // `pnpm dev:mock` runs the UI in a browser against a fake backend.
 if (import.meta.env.MODE === "mock") {
@@ -43,6 +55,22 @@ function Root() {
         return <Onboarding />;
       case "update":
         return <Update />;
+      case "overlay":
+        return <Overlay />;
+      case "editor":
+        return <Editor />;
+      case "pin":
+        return <Pin />;
+      case "quick-access":
+        return <QuickAccess />;
+      case "countdown":
+        return <Countdown />;
+      case "scrolling":
+        return <Scrolling />;
+      case "steps":
+        return <Steps />;
+      case "sensitive":
+        return <SensitivePrompt />;
       default:
         return <Panel />;
     }

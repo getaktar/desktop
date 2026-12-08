@@ -31,6 +31,7 @@ import {
   ScanTextRegular,
   ScreenshotRegular,
   SettingsRegular,
+  TextNumberListLtrRegular,
   MailInboxArrowDownRegular,
   ChatLockRegular,
   TimerRegular,
@@ -86,6 +87,7 @@ import { sharex, type ShareXStatus } from "../lib/sharex";
 import { useI18n } from "../lib/i18n";
 import { LargeBatchBanners, PauseControl, watchingStatus } from "./settings/WatchedFolders";
 import { isLinux } from "../lib/platform";
+import { capturesApi, imageUrl, stepsApi, useRecentCaptures, useSteps, type CaptureAction, type CaptureInfo } from "../lib/captures";
 
 export default function Panel() {
   const { t } = useI18n();
@@ -386,7 +388,9 @@ export default function Panel() {
                     size="small"
                     icon={<ScreenshotRegular />}
                     title={
-                      isLinux
+                      settings?.captureTool === "aktar"
+                        ? t("Select an area, a window or the screen and upload it")
+                        : isLinux
                         ? t("Take a screenshot with your desktop’s screenshot tool and upload it")
                         : t("Snip an area, a window or the whole screen with Windows’ snipping tool and upload it")
                     }
@@ -412,6 +416,10 @@ export default function Panel() {
           )}
 
           <WatchRow />
+
+          {settings?.captureTool === "aktar" && <StepsRow />}
+
+          {settings?.captureTool === "aktar" && <RecentCaptures />}
 
           <div className="recent">
             <div className="recent-header">
@@ -459,9 +467,104 @@ export default function Panel() {
   );
 }
 
+/** Recent Captures: Aktar's own captures still on this PC (the 20 newest
+ * are in the tray menu too), each with its actions. */
+function RecentCaptures() {
+  const { t } = useI18n();
+  const captures = useRecentCaptures();
+  if (captures.length === 0) return null;
+  return (
+    <div className="recent">
+      <div className="recent-header">
+        <Text weight="semibold" size={300}>
+          {t("Recent Captures")}
+        </Text>
+      </div>
+      <div className="recent-captures">
+        {captures.slice(0, 8).map((capture) => (
+          <CaptureTile key={capture.id} capture={capture} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CaptureTile({ capture }: { capture: CaptureInfo }) {
+  const { t } = useI18n();
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let created: string | null = null;
+    capturesApi
+      .thumbnail(capture.id)
+      .then((bytes) => {
+        created = imageUrl(bytes);
+        setUrl(created);
+      })
+      .catch(() => {});
+    return () => {
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [capture.id, capture.edited]);
+  const run = (action: CaptureAction) => () => capturesApi.action(capture.id, action).catch(() => {});
+  const items: MenuEntry[] = [
+    capture.url ? { label: t("Copy Link"), onClick: run("copyLink") } : { label: t("Upload"), onClick: run("upload") },
+    { label: t("Copy"), onClick: run("copy") },
+    { label: t("Edit"), onClick: run("edit") },
+    { label: t("Pin"), onClick: run("pin") },
+    { label: t("Save…"), onClick: run("save") },
+  ];
+  return (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <button type="button" className="recent-capture" title={new Date(capture.createdAt).toLocaleString()}>
+          {url && <img src={url} alt="" draggable={false} />}
+          {capture.url && <span className="uploaded-dot" aria-label={t("Uploaded")} />}
+        </button>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          <MenuEntries items={items} />
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  );
+}
+
 /** "Watching 2 folders" (or "Watching paused"), what's waiting and going
  * up, and Pause or Resume; with the large batches waiting for a go-ahead.
  * Only once there's a watched folder. */
+/** Step capture (the Mac repo's docs/capture-editor.md, "Step capture"):
+ * Start Steps, or while it runs the count, Show and Finish…. */
+function StepsRow() {
+  const { t } = useI18n();
+  const steps = useSteps();
+  if (!steps) return null;
+  return (
+    <div className="watch-row">
+      <TextNumberListLtrRegular fontSize={18} className={steps.active ? "accent" : "secondary"} />
+      <div className="recent-text">
+        <Text size={200} className="ellipsis">
+          {steps.active ? t("Steps: {0}", steps.steps.length) : t("Steps")}
+        </Text>
+      </div>
+      {steps.active ? (
+        <>
+          <Button size="small" appearance="subtle" onClick={() => void stepsApi.start()}>
+            {t("Show")}
+          </Button>
+          <Button size="small" disabled={steps.steps.length === 0} onClick={() => void stepsApi.requestFinish()}>
+            {t("Finish…")}
+          </Button>
+        </>
+      ) : (
+        <Button size="small" appearance="subtle" onClick={() => void stepsApi.start()}>
+          {t("Start Steps")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function WatchRow() {
   const { t, locale } = useI18n();
   const [overview] = useWatched();

@@ -25,6 +25,7 @@ import {
   SearchRegular,
   WarningRegular,
   AddRegular,
+  BroomRegular,
 } from "@fluentui/react-icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -40,6 +41,7 @@ import {
 } from "../../components/Dialogs";
 import { ObjectThumbnail, ProviderIcon, useObjectThumbnail } from "../../components/FileVisuals";
 import { Preview } from "../../components/Preview";
+import { BucketCleanupDialog, cleanupAvailable } from "./BucketCleanup";
 import {
   api,
   canDo,
@@ -145,6 +147,7 @@ export function BucketView({
     if (newKey) selection.set([newKey]);
   };
   const [pendingDeletion, setPendingDeletion] = useState<string[]>([]);
+  const [cleaningUp, setCleaningUp] = useState(false);
   const searchBox = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -392,7 +395,13 @@ export function BucketView({
           <Tooltip content={t("Refresh")} relationship="label">
             <Button appearance="subtle" icon={<ArrowClockwiseRegular />} disabled={model.isLoading} onClick={model.refresh} />
           </Tooltip>
+          {cleanupAvailable(destination) && (
+            <Tooltip content={t("Clean Up…")} relationship="label">
+              <Button appearance="subtle" icon={<BroomRegular />} onClick={() => setCleaningUp(true)} />
+            </Tooltip>
+          )}
         </div>
+        <BucketCleanupDialog destination={destination} open={cleaningUp} onClose={() => setCleaningUp(false)} onDeleted={model.refresh} />
         <div className="search-row">
           <SearchBox
             ref={searchBox}

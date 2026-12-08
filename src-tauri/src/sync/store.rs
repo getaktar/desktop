@@ -672,6 +672,16 @@ struct LocalFile {
     request_note: Option<String>,
     deletion_url: Option<String>,
     thumbnail_url: Option<String>,
+    /// docs/mirror-destinations.md: optional and informational. The JSON
+    /// array as the history column keeps it.
+    mirror_copies: Option<String>,
+    fallback_from: Option<String>,
+    /// docs/capture-editor.md: the capture's folder on the device that
+    /// made it; optional.
+    capture_id: Option<String>,
+    /// docs/local-transcripts.md: the captions' key and language; optional.
+    transcript_key: Option<String>,
+    transcript_lang: Option<String>,
 }
 
 fn text(v: &Value, name: &str) -> Option<String> {
@@ -735,6 +745,14 @@ fn file_of(v: &Value) -> Option<(LocalFile, String)> {
         request_note: text(v, "requestNote"),
         deletion_url: text(v, "deletionURL"),
         thumbnail_url: text(v, "thumbnailURL"),
+        mirror_copies: v
+            .get("mirrorCopies")
+            .and_then(Value::as_array)
+            .and_then(|values| crate::history::MirrorCopy::stored(&crate::history::MirrorCopy::from_values(values))),
+        fallback_from: text(v, "fallbackFrom"),
+        capture_id: text(v, "captureId"),
+        transcript_key: text(v, "transcriptKey"),
+        transcript_lang: text(v, "transcriptLang"),
         object_key,
     };
     Some((file, normalized_id("destination", &destination_id)))
@@ -776,6 +794,11 @@ fn file_json(raw: Option<&Value>, file: &LocalFile, destination_id: &str) -> Val
     set_field(&mut object, "requestNote", file.request_note.clone().map(Value::from));
     set_field(&mut object, "deletionURL", file.deletion_url.clone().map(Value::from));
     set_field(&mut object, "thumbnailURL", file.thumbnail_url.clone().map(Value::from));
+    set_field(&mut object, "mirrorCopies", file.mirror_copies.as_deref().and_then(|text| serde_json::from_str::<Value>(text).ok()));
+    set_field(&mut object, "fallbackFrom", file.fallback_from.clone().map(Value::from));
+    set_field(&mut object, "captureId", file.capture_id.clone().map(Value::from));
+    set_field(&mut object, "transcriptKey", file.transcript_key.clone().map(Value::from));
+    set_field(&mut object, "transcriptLang", file.transcript_lang.clone().map(Value::from));
     for name in ["watchedFolderID", "watchedFolderName", "requestID", "requestTitle", "importSource"] {
         object.remove(name);
     }
@@ -812,7 +835,7 @@ fn local_records(connection: &Connection) -> rusqlite::Result<Vec<LocalRecord>> 
         "SELECT id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at,
              expires_at, replaced_at, content_hash, share_page_key, share_page_closed, trashed_at, trash_key, encryption_key,
              encryption_salt, source, source_name, request_note, deletion_url, thumbnail_url, starred_at, star_updated_at,
-             note, note_updated_at FROM uploads",
+             note, note_updated_at, mirror_copies, fallback_from, capture_id, transcript_key, transcript_lang FROM uploads",
     )?;
     let rows = statement.query_map([], |row| {
         // A source that's set without a name.
@@ -846,6 +869,11 @@ fn local_records(connection: &Connection) -> rusqlite::Result<Vec<LocalRecord>> 
                 request_note: row.get(20)?,
                 deletion_url: row.get(21)?,
                 thumbnail_url: row.get(22)?,
+                mirror_copies: row.get(27)?,
+                fallback_from: row.get(28)?,
+                capture_id: row.get(29)?,
+                transcript_key: row.get(30)?,
+                transcript_lang: row.get(31)?,
             },
             starred: row.get::<_, Option<i64>>(23)?.is_some(),
             star_updated_at: row.get(24)?,
@@ -1382,13 +1410,15 @@ fn materialize_record(connection: &Connection, id: &str, parts: &BTreeMap<String
     connection.execute(
         "INSERT INTO uploads (id, local_filename, object_key, public_url, destination_id, destination_name, mime_type, byte_size, created_at,
              expires_at, replaced_at, content_hash, share_page_key, share_page_closed, trashed_at, trash_key, encryption_key,
-             encryption_salt, source, source_name, request_note, deletion_url, thumbnail_url)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+             encryption_salt, source, source_name, request_note, deletion_url, thumbnail_url, mirror_copies, fallback_from, capture_id,
+             transcript_key, transcript_lang)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
          ON CONFLICT (id) DO UPDATE SET local_filename = ?2, object_key = ?3, public_url = ?4, destination_id = ?5,
              destination_name = ?6, mime_type = ?7, byte_size = ?8, created_at = ?9, expires_at = ?10, replaced_at = ?11,
              content_hash = ?12, share_page_key = ?13, share_page_closed = ?14, trashed_at = ?15, trash_key = ?16,
              encryption_key = ?17, encryption_salt = ?18, source = ?19, source_name = ?20, request_note = ?21,
-             deletion_url = ?22, thumbnail_url = ?23",
+             deletion_url = ?22, thumbnail_url = ?23, mirror_copies = ?24, fallback_from = ?25, capture_id = ?26,
+             transcript_key = ?27, transcript_lang = ?28",
         params![
             id,
             file.local_filename,
@@ -1412,7 +1442,12 @@ fn materialize_record(connection: &Connection, id: &str, parts: &BTreeMap<String
             file.source_name,
             file.request_note,
             file.deletion_url,
-            file.thumbnail_url
+            file.thumbnail_url,
+            file.mirror_copies,
+            file.fallback_from,
+            file.capture_id,
+            file.transcript_key,
+            file.transcript_lang
         ],
     )?;
     if let Some(star) = parts.get("star") {
@@ -1634,6 +1669,44 @@ mod tests {
                 assert_eq!(entities_value(&entities), case["expected"], "{}", case["name"]);
             }
         }
+    }
+
+    #[test]
+    fn carries_mirror_copies_and_fallback() {
+        // docs/mirror-destinations.md: optional fields of `file.v`.
+        let connection = database();
+        let store = store(&connection, "A");
+        let copies = json!([{ "destinationId": "D9", "destinationName": "Backup", "objectKey": "b/a.png", "url": "https://b/a.png", "status": "done" }]);
+        let remote = super::super::merge::parse_entities(Some(&json!({
+            "record": [{ "id": "R1", "parts": {
+                "file": { "u": 5, "d": "B", "v": { "objectKey": "a.png", "publicURL": "https://x/a.png", "destinationID": "D-REMOTE", "createdAt": 1000, "mirrorCopies": copies, "fallbackFrom": "Main", "captureId": "C-1", "transcriptKey": "a.png.vtt", "transcriptLang": "tr" } }
+            } }]
+        })));
+        store.merge(&remote, &resolver(), 10_000, None).unwrap();
+        let history = crate::history::History::for_tests(connection.clone());
+        let record = history.get("R1").unwrap();
+        assert_eq!(record.fallback_from.as_deref(), Some("Main"));
+        assert_eq!(record.capture_id.as_deref(), Some("C-1"));
+        assert_eq!((record.transcript_key.as_deref(), record.transcript_lang.as_deref()), (Some("a.png.vtt"), Some("tr")));
+        assert_eq!(record.mirror_copies.len(), 1);
+        assert_eq!(record.mirror_copies[0].status, crate::history::CopyStatus::Done);
+        assert_eq!(record.mirror_copies[0].destination_name, "Backup");
+        // Written back as they came.
+        let entities = store.all_entities();
+        let file = entities.iter().find(|entity| entity.id == "R1").unwrap().parts["file"].v.clone().unwrap();
+        assert_eq!(file["mirrorCopies"], copies);
+        assert_eq!(file["fallbackFrom"], "Main");
+        assert_eq!(file["captureId"], "C-1");
+        assert_eq!((file["transcriptKey"].as_str(), file["transcriptLang"].as_str()), (Some("a.png.vtt"), Some("tr")));
+        // A local change (a copy failed) travels; none is left out.
+        history.set_mirror_copies("R1", &[]);
+        history.set_fallback_from("R1", None);
+        store.collect(&resolver(), 10_001).unwrap();
+        let entities = store.all_entities();
+        let file = entities.iter().find(|entity| entity.id == "R1").unwrap().parts["file"].v.clone().unwrap();
+        assert!(file.get("mirrorCopies").is_none() && file.get("fallbackFrom").is_none());
+        // Records from before them have neither.
+        assert_eq!(file["objectKey"], "a.png");
     }
 
     #[test]

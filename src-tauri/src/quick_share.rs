@@ -503,6 +503,7 @@ pub fn outbox_entry(core: &SharedCore, job_id: &str, failure: Option<String>) ->
         stored_name,
         expiry_days: job.input.expire_after_days(),
         short_link_override: job.input.short_link,
+        capture_id: job.input.capture_id.clone(),
         early_link,
         first_attempt_at: job.first_attempt_at.unwrap_or_else(crate::util::now_millis),
         failure,

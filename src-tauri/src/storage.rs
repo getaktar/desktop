@@ -143,6 +143,10 @@ pub struct BucketObject {
     pub size: i64,
     /// Unix milliseconds.
     pub last_modified: Option<i64>,
+    /// The ETag as the storage lists it, without quotes (S3; none where
+    /// the storage has no hashes). Bucket cleanup's duplicates use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
 }
 
 impl BucketObject {
@@ -723,6 +727,7 @@ impl S3Provider {
                 last_modified: object
                     .last_modified()
                     .map(|date| date.secs() * 1000 + i64::from(date.subsec_nanos() / 1_000_000)),
+                etag: object.e_tag().map(|etag| etag.trim_matches('"').to_string()),
             });
         }
         let next_continuation_token = if output.is_truncated() == Some(true) {
@@ -765,6 +770,7 @@ impl S3Provider {
             key: key.to_string(),
             size: object.size().unwrap_or_default(),
             last_modified: object.last_modified().map(|date| date.secs() * 1000),
+            etag: None,
         }))
     }
 
@@ -1549,6 +1555,8 @@ mod tests {
             immich_links: None,
             upload_provider: None,
             page_theme: None,
+            mirrors: None,
+            fallback: None,
         }
     }
 
@@ -1695,6 +1703,8 @@ mod live_tests {
             immich_links: None,
             upload_provider: None,
             page_theme: None,
+            mirrors: None,
+            fallback: None,
         };
         // Moto takes any key unless it's started with authentication on.
         let credentials = StorageCredentials {

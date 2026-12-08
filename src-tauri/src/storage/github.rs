@@ -337,7 +337,7 @@ impl GithubProvider {
 
     /// Size only: the contents API gives no modification date.
     pub async fn object_info(&self, key: &str) -> Result<Option<BucketObject>, StorageError> {
-        Ok(self.entry(key).await?.map(|(_, size)| BucketObject { key: key.to_string(), size, last_modified: None }))
+        Ok(self.entry(key).await?.map(|(_, size)| BucketObject { key: key.to_string(), size, last_modified: None, etag: None }))
     }
 
     /// The folder's files and folders, one page (GitHub lists up to 1000).
@@ -361,6 +361,7 @@ impl GithubProvider {
                     key: format!("{prefix}{name}"),
                     size: entry.get("size").and_then(Value::as_i64).unwrap_or_default(),
                     last_modified: None,
+                    etag: None,
                 }),
                 _ => {}
             }
@@ -384,7 +385,7 @@ impl GithubProvider {
                 let Some(path) = entry.get("path").and_then(Value::as_str).filter(|path| path.starts_with(&prefix)) else { continue };
                 match entry.get("type").and_then(Value::as_str) {
                     Some("tree") => listing.folders.push(format!("{path}/")),
-                    Some("blob") => listing.objects.push(BucketObject { key: path.to_string(), size: entry.get("size").and_then(Value::as_i64).unwrap_or_default(), last_modified: None }),
+                    Some("blob") => listing.objects.push(BucketObject { key: path.to_string(), size: entry.get("size").and_then(Value::as_i64).unwrap_or_default(), last_modified: None, etag: None }),
                     _ => {}
                 }
             }

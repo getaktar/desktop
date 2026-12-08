@@ -255,7 +255,7 @@ export const libraryApi = {
     invoke<Report>("bulk_temporary_links", { operationId, ids, seconds }),
   move: (operationId: string, ids: string[], folder: string) => invoke<Report>("bulk_move", { operationId, ids, folder }),
   deleteAfter: (operationId: string, ids: string[], days: number) => invoke<Report>("bulk_delete_after", { operationId, ids, days }),
-  deleteRemote: (operationId: string, ids: string[]) => invoke<Report>("bulk_delete", { operationId, ids }),
+  deleteRemote: (operationId: string, ids: string[], deleteCopies = true) => invoke<Report>("bulk_delete", { operationId, ids, deleteCopies }),
   undo: (operationId: string, undo: Undo) => invoke<Report>("bulk_undo", { operationId, undo }),
   cancel: (operationId: string) => invoke<void>("bulk_cancel", { operationId }),
   /** Null when the save panel was cancelled. */

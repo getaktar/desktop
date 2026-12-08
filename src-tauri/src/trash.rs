@@ -25,7 +25,7 @@ pub const DAYS: u32 = 30;
 pub const RULE_ID: &str = "aktar-trash-30d";
 const SWEEP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// A file's share pages, which go to the trash with it.
-const PAGE_SUFFIXES: [&str; 4] = [".html", ".gallery.html", ".html.closed", ".gallery.html.closed"];
+const PAGE_SUFFIXES: [&str; 5] = [".html", ".gallery.html", ".html.closed", ".gallery.html.closed", ".vtt"];
 
 /// One object in the trash, read back from its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,7 +152,7 @@ pub fn listed(objects: &[BucketObject]) -> Vec<(Entry, i64)> {
 
 /// A move within the storage: a rename where it has one (SFTP), otherwise
 /// a copy and a delete.
-async fn move_key(storage: &Backend, from: &str, to: &str) -> Result<(), StorageError> {
+pub(crate) async fn move_key(storage: &Backend, from: &str, to: &str) -> Result<(), StorageError> {
     if storage.rename(from, to).await? {
         return Ok(());
     }
@@ -179,6 +179,12 @@ pub async fn move_to_trash(core: &SharedCore, record: &UploadRecord, destination
             if let Err(error) = move_key(storage, &page, &key_for(&page, now)).await {
                 log::debug!("Could not move the share page {page} to the trash: {error}");
             }
+        }
+    }
+    // Its captions (docs/local-transcripts.md) go along, next to it.
+    if let Some(transcript) = record.transcript_key.as_deref() {
+        if let Err(error) = move_key(storage, transcript, &key_for(transcript, now)).await {
+            log::debug!("Could not move the captions {transcript} to the trash: {error}");
         }
     }
     crate::thumbnails::remote::forget(core, &destination.id, key);
@@ -374,6 +380,17 @@ pub async fn restore(core: &SharedCore, destination_id: &str, trash_key: &str, k
             }
         }
     }
+    // The captions back at their key (the page links them there).
+    let mut transcripts: Vec<String> = records.iter().filter_map(|record| record.transcript_key.clone()).collect();
+    transcripts.dedup();
+    for original in transcripts {
+        let Some(trashed) = key_besides(&original, trash_key) else { continue };
+        if storage.object_exists(&trashed).await.unwrap_or(false) {
+            if let Err(error) = move_key(&storage, &trashed, &original).await {
+                log::debug!("Could not restore the captions {original}: {error}");
+            }
+        }
+    }
     let url = crate::output::resolve_public_url(&destination.public_base_url, key);
     let moved_to = (key != entry.original_key).then_some((key, url.as_str()));
     for record in &records {
@@ -560,7 +577,7 @@ mod tests {
 
     #[test]
     fn listing_hides_pages_of_listed_files() {
-        let object = |key: &str, size: i64| BucketObject { key: key.into(), size, last_modified: None };
+        let object = |key: &str, size: i64| BucketObject { key: key.into(), size, last_modified: None, etag: None };
         let objects = [
             object(".aktar-trash/2026-12-01/a.png", 10),
             object(".aktar-trash/2026-12-01/a.png.html", 1),
@@ -573,6 +590,8 @@ mod tests {
         assert_eq!(originals, ["b.txt", "page.html", "a.png"]);
         assert!(is_companion(".aktar-trash/x/a.png.gallery.html", ".aktar-trash/x/a.png"));
         assert!(!is_companion(".aktar-trash/x/a.png.txt", ".aktar-trash/x/a.png"));
+        // A video's captions (docs/local-transcripts.md) go with it.
+        assert!(is_companion(".aktar-trash/x/a.mp4.vtt", ".aktar-trash/x/a.mp4"));
     }
 
     #[test]

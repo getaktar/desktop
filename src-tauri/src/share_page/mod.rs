@@ -7,7 +7,7 @@
 pub mod crypto;
 pub mod theme;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The page, byte for byte the Mac repo's `docs/share-page/template.html`.
 /// Never edit this copy: change it there and copy it here (the test below
@@ -16,7 +16,7 @@ pub const TEMPLATE: &str = include_str!("../../resources/share-page.html");
 /// SHA-256 of `TEMPLATE`, as `shasum -a 256 docs/share-page/template.html`
 /// prints it in the Mac repo.
 #[cfg(test)]
-const TEMPLATE_SHA256: &str = "e11ad5551450d0eb1164d0f258b3794d526efaa7f9898550d06400f8b7f9d7c5";
+const TEMPLATE_SHA256: &str = "57a77ef4e3ef03aee679612fe482603cd5511325adcc6d9c260f4af0e66355fc";
 
 /// How a page is uploaded: it opens in the browser (no
 /// Content-Disposition), and isn't cached for long, since Replace File
@@ -53,7 +53,28 @@ pub struct PageFile {
     pub mime_type: String,
     pub thumb: Option<String>,
     pub og_image: Option<String>,
+    /// WebVTT captions (part 6, `files[].captions`): a local transcript's
+    /// `.vtt` (docs/local-transcripts.md). Written only when there are some.
+    pub captions: Vec<Caption>,
+    /// The URL of a WebVTT file of chapters (part 6). Written when set.
+    pub chapters: Option<String>,
+    /// Part 8: the text under the file in a gallery (a step's caption).
+    /// Written when not empty, cut to `NOTE_LIMIT` code points.
+    pub note: Option<String>,
 }
+
+/// One captions track of a video or audio file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caption {
+    pub url: String,
+    /// BCP 47.
+    pub lang: Option<String>,
+    /// The language's name in that language ("English", "Türkçe").
+    pub label: Option<String>,
+}
+
+/// The longest `files[].note`, in code points (part 8).
+pub const NOTE_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Encrypted {
@@ -105,11 +126,15 @@ pub struct Page {
     /// Burn after reading (Share Once): presigned DELETEs the page sends
     /// once the message is read.
     pub burn: Option<Burn>,
+    /// Part 8: a gallery's heading and `<title>` instead of "{n} files".
+    pub title: Option<String>,
+    /// Part 8: the gallery is a guide (numbered steps, one column).
+    pub steps: bool,
 }
 
 /// `burn` in the page data: at most 4 presigned DELETE URLs (the file and
 /// the page).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Burn {
     pub delete: Vec<String>,
 }
@@ -129,6 +154,8 @@ impl Page {
             brand: None,
             theme: None,
             burn: None,
+            title: None,
+            steps: false,
         }
     }
 
@@ -296,7 +323,8 @@ pub fn head_for(page: &Page) -> (String, String) {
             let first = files.first().map(|file| file.name.as_str()).unwrap_or_default();
             let total: u64 = files.iter().map(|file| file.size).sum();
             image = files.iter().find_map(|file| file.og_image.clone());
-            (format!("{first} +{}", files.len().saturating_sub(1)), format!("{} files \u{b7} {}", files.len(), format_size(total)))
+            let title = page.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| format!("{first} +{}", files.len().saturating_sub(1)));
+            (title, format!("{} files \u{b7} {}", files.len(), format_size(total)))
         }
         Kind::File | Kind::Text => {
             let file = files.first().cloned().unwrap_or_default();
@@ -350,14 +378,25 @@ pub fn data_json(page: &Page) -> String {
         let files: Vec<String> = files
             .iter()
             .map(|file| {
-                format!(
-                    "{{\"name\":{},\"url\":{},\"size\":{},\"type\":{},\"thumb\":{}}}",
+                let mut entry = format!(
+                    "{{\"name\":{},\"url\":{},\"size\":{},\"type\":{},\"thumb\":{}",
                     json(&file.name),
                     json(&file.url),
                     file.size,
                     json(&bare_mime(&file.mime_type)),
                     json(&file.thumb)
-                )
+                );
+                if !file.captions.is_empty() {
+                    entry.push_str(&format!(",\"captions\":{}", json(&file.captions)));
+                }
+                if let Some(chapters) = &file.chapters {
+                    entry.push_str(&format!(",\"chapters\":{}", json(chapters)));
+                }
+                if let Some(note) = file.note.as_deref().filter(|note| !note.is_empty()) {
+                    entry.push_str(&format!(",\"note\":{}", json(&cut_note(note))));
+                }
+                entry.push('}');
+                entry
             })
             .collect();
         out.push_str(&format!(",\"files\":[{}]", files.join(",")));
@@ -380,8 +419,105 @@ pub fn data_json(page: &Page) -> String {
     if let Some(burn) = &page.burn {
         out.push_str(&format!(",\"burn\":{}", json(burn)));
     }
+    if let Some(title) = page.title.as_deref().filter(|title| !title.is_empty()) {
+        out.push_str(&format!(",\"title\":{}", json(title)));
+    }
+    if page.steps {
+        out.push_str(",\"steps\":true");
+    }
     out.push('}');
     out
+}
+
+/// A note as the page keeps it: at most `NOTE_LIMIT` code points.
+pub fn cut_note(note: &str) -> String {
+    note.chars().take(NOTE_LIMIT).collect()
+}
+
+/// A URL without its query and fragment, so a presigned link and the
+/// public one of the same file compare equal.
+fn url_path(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
+
+impl Page {
+    /// A file or gallery page read back from its data (`{{DATA}}`), so it
+    /// can be written again with a change (captions added or removed).
+    /// og:image is worked out again from each file. None for other kinds,
+    /// and for data that isn't a page.
+    pub fn from_data(data: &serde_json::Value) -> Option<Page> {
+        let kind = match data["kind"].as_str()? {
+            "file" => Kind::File,
+            "gallery" => Kind::Gallery,
+            _ => return None,
+        };
+        let files = data["files"]
+            .as_array()?
+            .iter()
+            .map(|file| {
+                let url = file["url"].as_str()?.to_string();
+                let size = file["size"].as_u64().unwrap_or(0);
+                let mime_type = file["type"].as_str().unwrap_or("application/octet-stream").to_string();
+                let thumb = file["thumb"].as_str().map(str::to_string);
+                Some(PageFile {
+                    name: file["name"].as_str().unwrap_or_default().to_string(),
+                    og_image: og_image_for(&mime_type, size, &url, thumb.as_deref()),
+                    url,
+                    size,
+                    mime_type,
+                    thumb,
+                    captions: serde_json::from_value(file["captions"].clone()).unwrap_or_default(),
+                    chapters: file["chapters"].as_str().map(str::to_string),
+                    note: file["note"].as_str().map(str::to_string),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Page {
+            kind,
+            lang: data["lang"].as_str().unwrap_or("en").to_string(),
+            created: data["created"].as_str().unwrap_or_default().to_string(),
+            expires: data["expires"].as_str().map(str::to_string),
+            files: Some(files),
+            text: None,
+            syntax: None,
+            encrypted: None,
+            request: None,
+            brand: (data["brand"] == serde_json::Value::Bool(false)).then_some(false),
+            theme: serde_json::from_value(data["theme"].clone()).ok(),
+            burn: serde_json::from_value(data["burn"].clone()).ok(),
+            title: data["title"].as_str().map(str::to_string),
+            steps: data["steps"] == serde_json::Value::Bool(true),
+        })
+    }
+
+    /// The file at `url` (compared without query), if the page shows it.
+    pub fn file_mut(&mut self, url: &str) -> Option<&mut PageFile> {
+        let path = url_path(url).to_string();
+        self.files.as_mut()?.iter_mut().find(|file| url_path(&file.url) == path)
+    }
+
+    /// The file uploaded at `key` (its link, public or presigned, ends
+    /// with the key), if the page shows it.
+    pub fn file_for_key_mut(&mut self, key: &str) -> Option<&mut PageFile> {
+        let suffix = format!("/{}", crate::output::encode_key_path(key));
+        self.files.as_mut()?.iter_mut().find(|file| url_path(&file.url).ends_with(&suffix))
+    }
+
+    /// Edit Gallery writes the page again from its records: what only the
+    /// page knew (part 8's title, steps and notes; part 6's captions and
+    /// chapters) is taken over from the old page's data, file by file.
+    pub fn carry_over(&mut self, old: &serde_json::Value) {
+        let Some(previous) = Page::from_data(old) else { return };
+        self.title = previous.title;
+        self.steps = previous.steps;
+        for file in previous.files.unwrap_or_default() {
+            if let Some(now) = self.file_mut(&file.url) {
+                now.captions = file.captions;
+                now.chapters = file.chapters;
+                now.note = file.note;
+            }
+        }
+    }
 }
 
 /// The finished page: the template with `{{LANG}}`, `{{TITLE}}`,
@@ -540,6 +676,7 @@ mod tests {
             mime_type: mime_type.into(),
             thumb: None,
             og_image: og_image.map(str::to_string),
+            ..PageFile::default()
         }
     }
 
@@ -704,6 +841,76 @@ mod tests {
         assert!(meta.contains("content=\"Please send the logs\""));
         page.request.as_mut().unwrap().accept = vec!["png".into(), "log".into()];
         assert!(data_json(&page).ends_with(r#""conditional":true,"slots":[{"file":"https://s3/f?a=1&b=2","meta":"https://s3/f.json"}],"accept":["png","log"]}}"#));
+    }
+
+    #[test]
+    fn writes_notes_steps_and_captions_like_the_reference() {
+        // Expected output from the Mac repo's docs/share-page/reference.mjs
+        // (`buildPage`) for the same page.
+        let image = |name: &str, size: u64, thumb: Option<&str>, note: &str| PageFile {
+            thumb: thumb.map(str::to_string),
+            note: Some(note.to_string()),
+            ..file(name, size, "image/png", None)
+        };
+        let mut page = Page::new(Kind::Gallery, "en", 1_796_724_000_000);
+        page.files = Some(vec![
+            PageFile { url: "https://cdn.example.com/1.png".into(), ..image("Screenshot 1.png", 123, None, "Open Settings\nthen <General>") },
+            PageFile {
+                url: "https://cdn.example.com/2.png".into(),
+                ..image("Screenshot 2.png", 456, Some("https://cdn.example.com/t/2.png"), &format!("{}\u{e7}\u{11f}\u{fc}\u{e9}", "x".repeat(498)))
+            },
+            PageFile { url: "https://cdn.example.com/3.png".into(), ..image("Screenshot 3.png", 7, None, "") },
+            PageFile {
+                captions: vec![Caption { url: "https://cdn.example.com/v.mp4.vtt".into(), lang: Some("tr".into()), label: Some("T\u{fc}rk\u{e7}e".into()) }],
+                chapters: Some("https://cdn.example.com/c.vtt".into()),
+                note: Some("Video".into()),
+                ..file("v.mp4", 7, "video/mp4", None)
+            },
+        ]);
+        page.brand = Some(false);
+        page.theme = Some(theme::Theme { accent: Some("#112233".into()), ..theme::Theme::default() });
+        page.title = Some("Steps 8 Dec 2026".into());
+        page.steps = true;
+        let expected = format!(
+            concat!(
+                r#"{{"v":1,"kind":"gallery","lang":"en","created":"2026-12-08T10:00:00Z","expires":null,"files":["#,
+                r#"{{"name":"Screenshot 1.png","url":"https://cdn.example.com/1.png","size":123,"type":"image/png","thumb":null,"note":"Open Settings\nthen \u003cGeneral\u003e"}},"#,
+                r#"{{"name":"Screenshot 2.png","url":"https://cdn.example.com/2.png","size":456,"type":"image/png","thumb":"https://cdn.example.com/t/2.png","note":"{}çğ"}},"#,
+                r#"{{"name":"Screenshot 3.png","url":"https://cdn.example.com/3.png","size":7,"type":"image/png","thumb":null}},"#,
+                r#"{{"name":"v.mp4","url":"https://cdn.example.com/v.mp4","size":7,"type":"video/mp4","thumb":null,"captions":[{{"url":"https://cdn.example.com/v.mp4.vtt","lang":"tr","label":"Türkçe"}}],"chapters":"https://cdn.example.com/c.vtt","note":"Video"}}],"#,
+                r##""brand":false,"theme":{{"accent":"#112233"}},"title":"Steps 8 Dec 2026","steps":true}}"##
+            ),
+            "x".repeat(498)
+        );
+        let html = build_page(&page);
+        assert!(html.contains(&format!(">{expected}</script>")), "{}", data_json(&page));
+        assert!(html.contains("<title>Steps 8 Dec 2026</title>"));
+        assert_eq!(head_for(&page).0, "Steps 8 Dec 2026");
+
+        // Read back and written again: the same page.
+        let data = crate::library::gallery_edit::page_data(&html).unwrap();
+        let again = Page::from_data(&data).unwrap();
+        assert_eq!(data_json(&again), data_json(&page));
+        assert_eq!(head_for(&again).0, "Steps 8 Dec 2026");
+        // An older gallery keeps its data as it was.
+        let mut plain = Page::new(Kind::Gallery, "en", 0);
+        plain.files = Some(vec![file("a.png", 1, "image/png", None)]);
+        assert!(!data_json(&plain).contains("note") && !data_json(&plain).contains("steps") && !data_json(&plain).contains("title"));
+        assert_eq!(head_for(&plain).0, "a.png +0");
+
+        // Edit Gallery: the new order keeps what only the page knew.
+        let mut edited = Page::new(Kind::Gallery, "en", 0);
+        edited.files = Some(vec![
+            file("Screenshot 3.png", 7, "image/png", None),
+            PageFile { url: "https://cdn.example.com/1.png?X-Amz-Signature=2".into(), ..file("Screenshot 1.png", 123, "image/png", None) },
+        ]);
+        edited.carry_over(&data);
+        assert_eq!(edited.title.as_deref(), Some("Steps 8 Dec 2026"));
+        assert!(edited.steps);
+        let files = edited.files.as_ref().unwrap();
+        assert_eq!(files[1].note.as_deref(), Some("Open Settings\nthen <General>"));
+        assert_eq!(files[0].note, None);
+        assert_eq!(Page::from_data(&serde_json::json!({ "kind": "text", "files": [] })), None);
     }
 
     #[test]

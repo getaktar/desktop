@@ -1,6 +1,7 @@
 //! A deliberately tiny HTTP/1.1 server for the local API: loopback only,
 //! one request per connection, `Content-Length` bodies only (no chunked
-//! encoding), and every request must carry the bearer token (except
+//! encoding), and every request must carry a bearer token, the Default
+//! one or a named one (`super::tokens`; read-only ones may only GET), (except
 //! `GET /v1/hello`, which proves to a client that it's talking to the
 //! Aktar holding the token without sending it). Callers are
 //! local tools like the Raycast extension, never browsers, so any request
@@ -16,6 +17,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::access_log;
+use super::tokens::{Client, Tokens};
 use crate::core::SharedCore;
 
 const MAX_HEADER_SIZE: usize = 64 * 1024;
@@ -56,8 +59,12 @@ pub struct Request {
     /// `body_file` instead and `body` is left empty.
     pub body: Vec<u8>,
     pub body_file: Option<PathBuf>,
+    /// The token the request came with (`GET /v1/tokens` is for full
+    /// access only). None only in tests.
+    pub client: Option<Client>,
 }
 
+#[derive(Debug)]
 pub struct Response {
     pub status: u16,
     pub body: Vec<u8>,
@@ -91,7 +98,16 @@ struct Head {
     content_length: Option<usize>,
 }
 
-pub async fn serve(listener: TcpListener, port: u16, token: String, core: SharedCore) {
+/// What the access log needs to know about a request, gathered as it's
+/// read.
+struct LogContext {
+    method: String,
+    path: String,
+    client: Option<Client>,
+    bytes: u64,
+}
+
+pub async fn serve(listener: TcpListener, port: u16, core: SharedCore) {
     let limit = ConnectionLimit::new(MAX_CONNECTIONS);
     loop {
         let stream = match listener.accept().await {
@@ -108,21 +124,32 @@ pub async fn serve(listener: TcpListener, port: u16, token: String, core: Shared
             log::debug!("Local API: {MAX_CONNECTIONS} connections open already; closing a new one.");
             continue;
         };
-        let token = token.clone();
         let core = core.clone();
         tauri::async_runtime::spawn(async move {
-            handle_connection(stream, port, &token, &core).await;
+            handle_connection(stream, port, &core).await;
             drop(permit);
         });
     }
 }
 
-async fn handle_connection(mut stream: TcpStream, port: u16, token: &str, core: &SharedCore) {
+async fn handle_connection(mut stream: TcpStream, port: u16, core: &SharedCore) {
     let mut body_file: Option<PathBuf> = None;
-    let response = match read_request(&mut stream, port, token, &mut body_file).await {
+    let mut context: Option<LogContext> = None;
+    let response = match read_request(&mut stream, port, core, &mut body_file, &mut context).await {
         Ok(request) => super::router::handle(core, request).await,
         Err(response) => response,
     };
+    if let Some(context) = context.filter(|context| logged(context, response.status)) {
+        let entry = access_log::Entry::new(
+            crate::util::now_millis(),
+            context.client.as_ref(),
+            &context.method,
+            &context.path,
+            response.status,
+            context.bytes,
+        );
+        super::log_access(core, entry);
+    }
     let _ = write_response(&mut stream, &response).await;
     let _ = stream.shutdown().await;
     if let Some(file) = body_file {
@@ -130,11 +157,28 @@ async fn handle_connection(mut stream: TcpStream, port: u16, token: &str, core: 
     }
 }
 
+/// Whether a request goes in the access log: everything that got past the
+/// token check, and every refusal (401, 403), but never `/v1/hello`.
+fn logged(context: &LogContext, status: u16) -> bool {
+    context.path != "/v1/hello" && (context.client.is_some() || matches!(status, 401 | 403))
+}
+
+/// The routes whose body is a file being uploaded: the access log's
+/// `bytes` is its size for these, 0 for everything else.
+fn is_upload(method: &str, path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    matches!(
+        (method, parts.as_slice()),
+        ("POST", ["v1", "uploads"]) | ("POST", ["v1", "uploads", _, "replace"]) | ("PUT", ["v1", "destinations", _, "objects"])
+    )
+}
+
 async fn read_request(
     stream: &mut TcpStream,
     port: u16,
-    token: &str,
+    core: &SharedCore,
     body_file: &mut Option<PathBuf>,
+    context: &mut Option<LogContext>,
 ) -> Result<Request, Response> {
     let mut buffer = Vec::with_capacity(4096);
     let header_end = tokio::time::timeout(HEADER_TIMEOUT, async {
@@ -156,10 +200,28 @@ async fn read_request(
     .map_err(|_| Response::error(408, "Timed out waiting for the request."))??;
 
     let head = parse_head(&buffer[..header_end]).ok_or_else(|| Response::error(400, "Malformed request."))?;
+    let bytes = if is_upload(&head.method, &head.path) { head.content_length.unwrap_or(0) as u64 } else { 0 };
+    *context = Some(LogContext { method: head.method.clone(), path: head.path.clone(), client: None, bytes });
     // Checked as soon as the headers arrive, before any body is read, so an
-    // unauthorized upload is refused without buffering it first.
-    if let Some(response) = early_response(&head, port, token) {
-        return Err(response);
+    // unauthorized upload is refused without buffering it first. The
+    // tokens are looked up for every request, so a revoked one stops
+    // working at once.
+    let checked = {
+        let tokens = core.local_api.tokens.lock().unwrap();
+        early_response(&head, port, &tokens)
+    };
+    let client = match checked {
+        Ok(client) => client,
+        Err((response, client)) => {
+            if let Some(context) = context.as_mut() {
+                context.client = client;
+            }
+            return Err(response);
+        }
+    };
+    super::touch(core, &client);
+    if let Some(context) = context.as_mut() {
+        context.client = Some(client.clone());
     }
     let content_length = head.content_length.ok_or_else(|| Response::error(400, "Malformed request."))?;
     if content_length as u64 > MAX_BODY {
@@ -194,7 +256,15 @@ async fn read_request(
         }
     }
 
-    Ok(Request { method: head.method, path: head.path, query: head.query, query_list: head.query_list, body, body_file: body_file.clone() })
+    Ok(Request {
+        method: head.method,
+        path: head.path,
+        query: head.query,
+        query_list: head.query_list,
+        body,
+        body_file: body_file.clone(),
+        client: Some(client),
+    })
 }
 
 async fn stream_to_file(stream: &mut TcpStream, path: &PathBuf, already: Vec<u8>, length: usize) -> std::io::Result<()> {
@@ -227,39 +297,45 @@ async fn read_some(stream: &mut TcpStream, buffer: &mut [u8]) -> std::io::Result
 }
 
 /// The answer to a request that's settled by its headers alone: refused
-/// (a browser, a foreign Host, no valid token), or `GET /v1/hello`. None
-/// lets it through to the router.
-fn early_response(head: &Head, port: u16, token: &str) -> Option<Response> {
+/// (a browser, a foreign Host, no valid token, a read-only token asking to
+/// change something), or `GET /v1/hello`, with the client when the token
+/// was known. Ok lets it through to the router, with who sent it.
+fn early_response(head: &Head, port: u16, tokens: &Tokens) -> Result<Client, (Response, Option<Client>)> {
     if head.headers.contains_key("origin") {
-        return Some(Response::error(403, "Browser requests are not allowed."));
+        return Err((Response::error(403, "Browser requests are not allowed."), None));
     }
     let allowed_hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     let host = head.headers.get("host").map(|host| host.to_ascii_lowercase());
     if !host.is_some_and(|host| allowed_hosts.contains(&host)) {
-        return Some(Response::error(403, "Unexpected Host header."));
+        return Err((Response::error(403, "Unexpected Host header."), None));
     }
     if head.method == "GET" && head.path == "/v1/hello" {
-        return Some(hello(head.query.get("nonce").map(String::as_str), token));
+        let key = tokens.hello_key(head.query.get("client").map(String::as_str));
+        return Err((hello(head.query.get("nonce").map(String::as_str), key), None));
     }
-    let authorized = head
+    let client = head
         .headers
         .get("authorization")
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|candidate| constant_time_equals(candidate.as_bytes(), token.as_bytes()));
-    if !authorized {
-        return Some(Response::error(401, "Missing or invalid API token."));
+        .and_then(|candidate| tokens.authenticate(candidate));
+    let Some(client) = client else {
+        return Err((Response::error(401, "Missing or invalid API token."), None));
+    };
+    if !client.access.allows(&head.method) {
+        return Err((Response::error(403, "This token can only read."), Some(client)));
     }
     if head.headers.contains_key("transfer-encoding") {
-        return Some(Response::error(411, "Send a Content-Length instead of a chunked body."));
+        return Err((Response::error(411, "Send a Content-Length instead of a chunked body."), Some(client)));
     }
-    None
+    Ok(client)
 }
 
-/// `GET /v1/hello?nonce=`, the one request without the token: the
-/// HMAC-SHA256 of "aktar-hello-v1:<nonce>" keyed with the token, as
-/// lowercase hex. A client checks it before it sends the token to this
-/// port, so another program listening there can't collect it. Says
-/// nothing else about the app.
+/// `GET /v1/hello?nonce=&client=`, the one request without the token: the
+/// HMAC-SHA256 of "aktar-hello-v1:<nonce>" keyed with the token `client`
+/// names (the Default token when it's left out or unknown), as lowercase
+/// hex. A client checks it before it sends the token to this port, so
+/// another program listening there can't collect it. Says nothing else
+/// about the app, not even whether `client` matched.
 fn hello(nonce: Option<&str>, token: &str) -> Response {
     use hmac::{KeyInit, Mac};
     let Some(nonce) = nonce.filter(|nonce| {
@@ -273,13 +349,6 @@ fn hello(nonce: Option<&str>, token: &str) -> Response {
     mac.update(format!("aktar-hello-v1:{nonce}").as_bytes());
     let proof = crate::util::hex(&mac.finalize().into_bytes());
     Response::json(200, serde_json::json!({ "app": "Aktar", "proof": proof }))
-}
-
-fn constant_time_equals(lhs: &[u8], rhs: &[u8]) -> bool {
-    if lhs.len() != rhs.len() {
-        return false;
-    }
-    lhs.iter().zip(rhs).fold(0u8, |difference, (a, b)| difference | (a ^ b)) == 0
 }
 
 fn parse_head(data: &[u8]) -> Option<Head> {
@@ -350,6 +419,7 @@ fn reason(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local_api::tokens::{Access, ApiToken};
 
     fn head(raw: &str) -> Head {
         parse_head(raw.as_bytes()).unwrap()
@@ -374,16 +444,87 @@ mod tests {
         assert_eq!(parsed.query["starred"], "1");
     }
 
+    fn secret() -> Tokens {
+        Tokens::new("secret".into(), Vec::new(), None)
+    }
+
+    /// The refusal's status, or 0 when the request goes through.
+    fn refused(head: &Head, tokens: &Tokens) -> u16 {
+        early_response(head, 47913, tokens).err().map_or(0, |(response, _)| response.status)
+    }
+
     #[test]
     fn rejects_browsers_foreign_hosts_and_bad_tokens() {
         let ok = head("GET /v1/status HTTP/1.1\r\nHost: localhost:47913\r\nAuthorization: Bearer secret");
-        assert!(early_response(&ok, 47913, "secret").is_none());
+        assert!(early_response(&ok, 47913, &secret()).is_ok());
         let origin = head("GET / HTTP/1.1\r\nHost: localhost:47913\r\nOrigin: https://evil.example\r\nAuthorization: Bearer secret");
-        assert_eq!(early_response(&origin, 47913, "secret").unwrap().status, 403);
+        assert_eq!(refused(&origin, &secret()), 403);
         let rebinding = head("GET / HTTP/1.1\r\nHost: evil.example:47913\r\nAuthorization: Bearer secret");
-        assert_eq!(early_response(&rebinding, 47913, "secret").unwrap().status, 403);
+        assert_eq!(refused(&rebinding, &secret()), 403);
         let wrong = head("GET / HTTP/1.1\r\nHost: localhost:47913\r\nAuthorization: Bearer nope");
-        assert_eq!(early_response(&wrong, 47913, "secret").unwrap().status, 401);
+        assert_eq!(refused(&wrong, &secret()), 401);
+    }
+
+    fn named(name: &str, access: Access) -> ApiToken {
+        let token = super::super::tokens::new_token();
+        ApiToken { id: super::super::tokens::token_id(&token), name: name.into(), token, access, created_at: "2026-12-08T10:00:00Z".into(), last_used_at: None }
+    }
+
+    #[test]
+    fn read_only_tokens_only_read_and_are_logged() {
+        let read = named("Script", Access::Read);
+        let tokens = Tokens::new("secret".into(), vec![read.clone()], None);
+        let request = |method: &str, path: &str| head(&format!("{method} {path} HTTP/1.1\r\nHost: localhost:47913\r\nAuthorization: Bearer {}", read.token));
+        let client = early_response(&request("GET", "/v1/uploads"), 47913, &tokens).unwrap();
+        assert_eq!(client.name, "Script");
+        assert!(early_response(&request("HEAD", "/v1/uploads"), 47913, &tokens).is_ok());
+        for (method, path) in [("POST", "/v1/uploads"), ("DELETE", "/v1/uploads/A"), ("PATCH", "/v1/uploads/A"), ("PUT", "/v1/destinations/D/objects")] {
+            let (response, client) = early_response(&request(method, path), 47913, &tokens).unwrap_err();
+            assert_eq!(response.status, 403, "{method}");
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&response.body).unwrap(), serde_json::json!({ "error": "This token can only read." }));
+            // Logged with the token it came with.
+            let context = LogContext { method: method.into(), path: path.into(), client: client.clone(), bytes: 0 };
+            assert!(logged(&context, 403));
+            assert_eq!(client.unwrap().id, read.id);
+        }
+    }
+
+    #[test]
+    fn revoked_tokens_get_401() {
+        let cli = named("CLI", Access::Full);
+        let mut tokens = Tokens::new("secret".into(), vec![cli.clone()], None);
+        let request = head(&format!("DELETE /v1/uploads/A HTTP/1.1\r\nHost: localhost:47913\r\nAuthorization: Bearer {}", cli.token));
+        assert!(early_response(&request, 47913, &tokens).is_ok());
+        tokens.named.clear();
+        let (response, client) = early_response(&request, 47913, &tokens).unwrap_err();
+        assert_eq!(response.status, 401);
+        assert!(client.is_none());
+        // Logged, without a token id.
+        let context = LogContext { method: "DELETE".into(), path: "/v1/uploads/A".into(), client, bytes: 0 };
+        assert!(logged(&context, 401));
+        // The Default token still works.
+        let default = head("GET /v1/status HTTP/1.1\r\nHost: localhost:47913\r\nAuthorization: Bearer secret");
+        assert!(early_response(&default, 47913, &tokens).unwrap().is_default);
+    }
+
+    #[test]
+    fn logs_what_the_spec_says() {
+        let client = Client { id: "0123456789abcdef".into(), name: "CLI".into(), access: Access::Full, is_default: false };
+        let context = |path: &str, client: Option<Client>| LogContext { method: "GET".into(), path: path.into(), client, bytes: 0 };
+        assert!(logged(&context("/v1/uploads", Some(client.clone())), 200));
+        assert!(logged(&context("/v1/uploads", Some(client.clone())), 404));
+        assert!(!logged(&context("/v1/hello", None), 200));
+        assert!(!logged(&context("/v1/hello", Some(client)), 401));
+        assert!(!logged(&context("/v1/status", None), 400), "malformed requests before the token check aren't");
+        assert!(logged(&context("/v1/status", None), 403));
+        assert!(is_upload("POST", "/v1/uploads"));
+        assert!(is_upload("POST", "/v1/uploads/A/replace"));
+        assert!(is_upload("PUT", "/v1/destinations/D/objects"));
+        assert!(!is_upload("POST", "/v1/uploads/clipboard"));
+        assert!(!is_upload("PATCH", "/v1/uploads/A"));
+        // The query string never reaches the log: the parsed path has none.
+        let parsed = head("GET /v1/uploads?query=secret HTTP/1.1\r\nHost: localhost:47913");
+        assert_eq!(parsed.path, "/v1/uploads");
     }
 
     #[test]
@@ -401,8 +542,9 @@ mod tests {
     #[test]
     fn says_hello_without_the_token() {
         let body = |response: Response| serde_json::from_slice::<serde_json::Value>(&response.body).unwrap();
+        let answer = |head: &Head, tokens: &Tokens| early_response(head, 47913, tokens).unwrap_err().0;
         let hello = head("GET /v1/hello?nonce=abcdefghijklmnop_- HTTP/1.1\r\nHost: 127.0.0.1:47913");
-        let response = early_response(&hello, 47913, "secret").unwrap();
+        let response = answer(&hello, &secret());
         assert_eq!(response.status, 200);
         assert_eq!(
             body(response),
@@ -410,15 +552,34 @@ mod tests {
         );
         for target in ["/v1/hello", "/v1/hello?nonce=short", "/v1/hello?nonce=abcdefghijklmnop%2F", &format!("/v1/hello?nonce={}", "a".repeat(129))] {
             let request = head(&format!("GET {target} HTTP/1.1\r\nHost: localhost:47913"));
-            assert_eq!(early_response(&request, 47913, "secret").unwrap().status, 400, "{target}");
+            assert_eq!(refused(&request, &secret()), 400, "{target}");
         }
         // The browser and Host checks still come first.
         let origin = head("GET /v1/hello?nonce=abcdefghijklmnop HTTP/1.1\r\nHost: localhost:47913\r\nOrigin: https://evil.example");
-        assert_eq!(early_response(&origin, 47913, "secret").unwrap().status, 403);
+        assert_eq!(refused(&origin, &secret()), 403);
         let rebinding = head("GET /v1/hello?nonce=abcdefghijklmnop HTTP/1.1\r\nHost: evil.example:47913");
-        assert_eq!(early_response(&rebinding, 47913, "secret").unwrap().status, 403);
+        assert_eq!(refused(&rebinding, &secret()), 403);
         // Anything else still needs the token.
         let other = head("POST /v1/hello?nonce=abcdefghijklmnop HTTP/1.1\r\nHost: localhost:47913");
-        assert_eq!(early_response(&other, 47913, "secret").unwrap().status, 401);
+        assert_eq!(refused(&other, &secret()), 401);
+    }
+
+    #[test]
+    fn says_hello_with_the_client_token() {
+        let body = |response: Response| serde_json::from_slice::<serde_json::Value>(&response.body).unwrap();
+        let obsidian = named("Obsidian", Access::Read);
+        let tokens = Tokens::new("secret".into(), vec![obsidian.clone()], None);
+        let proof = |client: &str| {
+            let request = head(&format!("GET /v1/hello?nonce=abcdefghijklmnop_-{client} HTTP/1.1\r\nHost: 127.0.0.1:47913"));
+            body(early_response(&request, 47913, &tokens).unwrap_err().0)["proof"].as_str().unwrap().to_string()
+        };
+        let expected = |key: &str| body(hello(Some("abcdefghijklmnop_-"), key))["proof"].as_str().unwrap().to_string();
+        // No client: the Default token, as every client does today.
+        assert_eq!(proof(""), "0196a98ac049d2601a52a155072b5aa781ea8c83993ed250b18daf2d522ffd26");
+        // A known client: its own token.
+        assert_eq!(proof(&format!("&client={}", obsidian.id)), expected(&obsidian.token));
+        assert_ne!(proof(&format!("&client={}", obsidian.id)), proof(""));
+        // An unknown client: the Default token again, the same answer shape.
+        assert_eq!(proof("&client=0123456789abcdef"), proof(""));
     }
 }

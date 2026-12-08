@@ -1263,14 +1263,21 @@ fn old_thumbnail_prefix(core: &SharedCore, config: &DestinationConfig) -> Option
 /// Deletes each record's remote file, then its history entry. Returns the
 /// error for every record that couldn't be deleted.
 #[tauri::command]
-pub async fn delete_remote(core: Core<'_>, ids: Vec<String>) -> Result<HashMap<String, String>, String> {
+pub async fn delete_remote(core: Core<'_>, ids: Vec<String>, delete_copies: Option<bool>) -> Result<HashMap<String, String>, String> {
     let mut failures = HashMap::new();
     for id in ids {
-        if let Err(message) = uploads::delete_remote(&core, &id).await {
+        if let Err(message) = uploads::delete_remote_with_copies(&core, &id, delete_copies.unwrap_or(true)).await {
             failures.insert(id, message);
         }
     }
     Ok(failures)
+}
+
+/// Retry Copies: the upload's failed copies to its mirrors are tried
+/// again (docs/mirror-destinations.md in the Mac repo).
+#[tauri::command]
+pub fn retry_mirror_copies(core: Core<'_>, id: String) -> Result<(), String> {
+    crate::mirrors::retry(&core, &id)
 }
 
 // MARK: - Trash
@@ -1455,21 +1462,58 @@ pub async fn list_objects(
 
 #[tauri::command]
 pub async fn bucket_delete(core: Core<'_>, destination_id: String, key: String) -> Result<(), String> {
-    bucket::check_not_sync(&key)?;
-    let (destination, storage) = storage_for(&core, &destination_id)?;
+    delete_bucket_object(&core, &destination_id, &key).await
+}
+
+/// The bucket browser's delete, which bucket cleanup uses too: to the
+/// trash when the destination has it on, else for good, with the records
+/// at the key marked deleted.
+pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: &str) -> Result<(), String> {
+    bucket::check_not_sync(key)?;
+    let (destination, storage) = storage_for(core, destination_id)?;
     if destination.uses_trash() {
         // To the trash, its history entries with it (`trash`).
-        crate::trash::trash_object(&core, &key, &destination, &storage).await.map_err(|error| error.to_string())?;
+        crate::trash::trash_object(core, key, &destination, &storage).await.map_err(|error| error.to_string())?;
         core.notify(events::HISTORY_CHANGED);
         return Ok(());
     }
     let prefixes = thumbnails::bucket_prefixes(&destination, &core.destinations.all());
-    bucket::delete_object(&storage, &key, &prefixes).await.map_err(|error| error.to_string())?;
-    thumbnails::remote::forget(&core, &destination.id, &key);
-    crate::short_links::clean_up_object(&core, &destination, &key);
-    core.history.object_deleted(&key, &destination.id);
+    bucket::delete_object(&storage, key, &prefixes).await.map_err(|error| error.to_string())?;
+    // Its captions (docs/local-transcripts.md) go with it.
+    for record in core.history.with_object(&destination.id, key) {
+        if let Some(transcript) = record.transcript_key.as_deref() {
+            if let Err(error) = storage.delete(transcript).await {
+                log::debug!("Could not delete the captions {transcript}: {error}");
+            }
+        }
+    }
+    thumbnails::remote::forget(core, &destination.id, key);
+    crate::short_links::clean_up_object(core, &destination, key);
+    core.history.object_deleted(key, &destination.id);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
+}
+
+// MARK: - Bucket cleanup (docs/bucket-cleanup.md in the Mac repo)
+
+/// Scan: the whole bucket's sections; None when cancelled (with
+/// `bulk_cancel` and the same operation id).
+#[tauri::command]
+pub async fn cleanup_scan(core: Core<'_>, operation_id: String, destination_id: String) -> Result<Option<crate::cleanup::ScanResult>, String> {
+    crate::cleanup::scan(&core, &operation_id, &destination_id).await
+}
+
+/// Check: the keys of a "same size, not checked" group that turned out
+/// equal, in groups.
+#[tauri::command]
+pub async fn cleanup_check(core: Core<'_>, destination_id: String, keys: Vec<String>) -> Result<crate::cleanup::Checked, String> {
+    crate::cleanup::check(&core, &destination_id, keys).await
+}
+
+/// Delete Selected: the keys that couldn't be deleted, and why.
+#[tauri::command]
+pub async fn cleanup_delete(core: Core<'_>, destination_id: String, keys: Vec<String>) -> Result<Vec<crate::cleanup::DeleteFailure>, String> {
+    Ok(crate::cleanup::delete(&core, &destination_id, keys).await)
 }
 
 #[derive(Serialize)]
@@ -1797,6 +1841,62 @@ pub fn set_local_api_port(core: Core, port: u16) -> Result<(), String> {
 #[tauri::command]
 pub fn regenerate_api_token(core: Core) {
     local_api::regenerate_token(&core);
+}
+
+/// Makes a named API token and returns its secret, shown once.
+#[tauri::command]
+pub async fn create_api_token(core: Core<'_>, name: String, access: local_api::Access) -> Result<String, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || local_api::create_token(&core, &name, access))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn revoke_api_token(core: Core<'_>, id: String) -> Result<(), String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || local_api::revoke_token(&core, &id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// The newest 200 access log entries, newest first.
+#[tauri::command]
+pub fn api_access_log(core: Core) -> Vec<local_api::AccessLogEntry> {
+    local_api::access_log(&core)
+}
+
+#[tauri::command]
+pub fn clear_api_access_log(core: Core) {
+    local_api::clear_access_log(&core);
+}
+
+#[tauri::command]
+pub fn set_keep_api_access_log(core: Core, keep: bool) {
+    local_api::set_keep_access_log(&core, keep);
+}
+
+/// Saves a copy of the access log (JSONL) where the user picks. False when
+/// the dialog was cancelled.
+#[tauri::command]
+pub async fn export_api_access_log(window: tauri::WebviewWindow, core: Core<'_>) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let source = local_api::access_log_path(&core);
+    let data = tokio::fs::read(&source).await.unwrap_or_default();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name("access-log.jsonl")
+        .add_filter("JSON Lines", &["jsonl"])
+        .save_file(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver.await.map_err(|error| error.to_string())? else { return Ok(false) };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    tokio::fs::write(path, data).await.map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 // MARK: - Shell

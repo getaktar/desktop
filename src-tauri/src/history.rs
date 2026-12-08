@@ -103,6 +103,59 @@ pub struct UploadRecord {
     /// upload and its name, when it's another device.
     pub origin: Option<String>,
     pub origin_name: Option<String>,
+    /// The copies sent to the destination's mirrors (the Mac repo's
+    /// docs/mirror-destinations.md), kept as JSON in `mirror_copies`.
+    pub mirror_copies: Vec<MirrorCopy>,
+    /// The name of the destination the upload was meant for, when it
+    /// failed there and this record's destination (its fallback) took it.
+    pub fallback_from: Option<String>,
+    /// The capture it was made from (the Mac repo's docs/capture-editor.md,
+    /// "Captures folder"): `Captures/<id>/` on this device, for Edit Again.
+    /// Synced, but another device without the folder doesn't offer it.
+    pub capture_id: Option<String>,
+    /// Local transcripts (the Mac repo's docs/local-transcripts.md): the
+    /// key of the upload's WebVTT captions next to the file, and their
+    /// language (BCP 47). Synced.
+    pub transcript_key: Option<String>,
+    pub transcript_lang: Option<String>,
+}
+
+/// One copy of an upload on a mirror destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorCopy {
+    pub destination_id: String,
+    pub destination_name: String,
+    pub object_key: String,
+    pub url: String,
+    pub status: CopyStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CopyStatus {
+    Done,
+    Failed,
+    Pending,
+}
+
+impl MirrorCopy {
+    /// Stored (and synced) as a JSON array; none when there are none.
+    pub fn stored(copies: &[MirrorCopy]) -> Option<String> {
+        (!copies.is_empty()).then(|| serde_json::to_string(copies).ok()).flatten()
+    }
+
+    /// Entries this version can't read are left out.
+    pub fn read(text: Option<&str>) -> Vec<MirrorCopy> {
+        let Some(values) = text.and_then(|text| serde_json::from_str::<Vec<serde_json::Value>>(text).ok()) else { return Vec::new() };
+        Self::from_values(&values)
+    }
+
+    pub fn from_values(values: &[serde_json::Value]) -> Vec<MirrorCopy> {
+        values.iter().filter_map(|value| serde_json::from_value(value.clone()).ok()).collect()
+    }
 }
 
 /// See `UploadRecord::remote`.
@@ -182,6 +235,11 @@ impl UploadRecord {
             expiry_by_app: false,
             origin: None,
             origin_name: None,
+            mirror_copies: Vec::new(),
+            fallback_from: None,
+            capture_id: None,
+            transcript_key: None,
+            transcript_lang: None,
         }
     }
 
@@ -241,7 +299,7 @@ macro_rules! columns {
 const COLUMNS: &str = columns!();
 /// `COLUMNS`, the upload's active short link, and the Library's columns
 /// (`library::store`), for reading.
-const SELECT_COLUMNS: &str = concat!(columns!(), ", ", crate::short_links::store::active_column!(), ", starred_at, note, expiry_by_app");
+const SELECT_COLUMNS: &str = concat!(columns!(), ", ", crate::short_links::store::active_column!(), ", starred_at, note, expiry_by_app, mirror_copies, fallback_from, capture_id, transcript_key, transcript_lang");
 
 /// The share page's link for an upload whose page is at `page_key`: its
 /// public URL sits where the file's does, with the key in the fragment
@@ -335,6 +393,11 @@ impl History {
             expiry_by_app: row.get::<_, Option<bool>>(27)?.unwrap_or(false),
             origin: None,
             origin_name: None,
+            mirror_copies: MirrorCopy::read(row.get::<_, Option<String>>(28)?.as_deref()),
+            fallback_from: row.get(29)?,
+            capture_id: row.get(30)?,
+            transcript_key: row.get(31)?,
+            transcript_lang: row.get(32)?,
         })
     }
 
@@ -432,6 +495,11 @@ impl History {
             expiry_by_app: false,
             origin: None,
             origin_name: None,
+            mirror_copies: Vec::new(),
+            fallback_from: None,
+            capture_id: None,
+            transcript_key: None,
+            transcript_lang: None,
         };
         let connection = self.connection.lock().unwrap();
         let result = connection.execute(
@@ -565,6 +633,74 @@ impl History {
 
     /// A custom uploader's links from the server's answer
     /// (`UploadRecord::deletion_url`, `remote_thumbnail_url`).
+    /// The upload's copies on its mirrors, as they stand now.
+    pub fn set_mirror_copies(&self, id: &str, copies: &[MirrorCopy]) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET mirror_copies = ?2 WHERE id = ?1", params![id, MirrorCopy::stored(copies)]) {
+            log::warn!("Could not save an upload's copies: {error}");
+        }
+    }
+
+    /// The primary destination's name, for an upload its fallback took.
+    pub fn set_fallback_from(&self, id: &str, primary: Option<&str>) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET fallback_from = ?2 WHERE id = ?1", params![id, primary]) {
+            log::warn!("Could not save where an upload was meant to go: {error}");
+        }
+    }
+
+    /// The capture an upload was made from (`UploadRecord::capture_id`).
+    pub fn set_capture_id(&self, id: &str, capture_id: Option<&str>) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET capture_id = ?2 WHERE id = ?1", params![id, capture_id]) {
+            log::warn!("Could not save an upload's capture: {error}");
+        }
+    }
+
+    /// The upload's captions (`UploadRecord::transcript_key`), or none.
+    pub fn set_transcript(&self, id: &str, key: Option<&str>, lang: Option<&str>) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET transcript_key = ?2, transcript_lang = ?3 WHERE id = ?1", params![id, key, lang]) {
+            log::warn!("Could not save an upload's captions: {error}");
+        }
+    }
+
+    /// The captures with a starred upload, which are kept whatever "Keep
+    /// captures for" says.
+    pub fn starred_capture_ids(&self) -> std::collections::HashSet<String> {
+        let connection = self.connection.lock().unwrap();
+        let Ok(mut statement) = connection.prepare("SELECT capture_id FROM uploads WHERE capture_id IS NOT NULL AND starred_at IS NOT NULL") else {
+            return Default::default();
+        };
+        statement.query_map([], |row| row.get(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
+    /// The newest upload (not in the trash) made from a capture: what its
+    /// quick access card and Recent Captures show as uploaded.
+    pub fn latest_for_capture(&self, capture_id: &str) -> Option<UploadRecord> {
+        let record = {
+            let connection = self.connection.lock().unwrap();
+            connection
+                .query_row(
+                    &format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE capture_id = ?1 AND trashed_at IS NULL ORDER BY created_at DESC LIMIT 1"),
+                    [capture_id],
+                    |row| self.record_from_row(row),
+                )
+                .ok()
+        };
+        record
+    }
+
+    /// The ids of records with a copy still to make (the app quit while
+    /// one was going), trashed ones aside.
+    pub fn with_pending_copies(&self) -> Vec<String> {
+        let connection = self.connection.lock().unwrap();
+        let Ok(mut statement) = connection.prepare("SELECT id FROM uploads WHERE mirror_copies LIKE '%\"pending\"%' AND trashed_at IS NULL") else {
+            return Vec::new();
+        };
+        statement.query_map([], |row| row.get(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
     pub fn set_http_links(&self, record: &mut UploadRecord, deletion_url: Option<&str>, thumbnail_url: Option<&str>) {
         if deletion_url.is_none() && thumbnail_url.is_none() {
             return;
@@ -901,6 +1037,18 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "uploads", "remote")? {
         connection.execute_batch("ALTER TABLE uploads ADD COLUMN remote TEXT;")?;
     }
+    // docs/mirror-destinations.md in the Mac repo.
+    if !has_column(connection, "uploads", "mirror_copies")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN mirror_copies TEXT; ALTER TABLE uploads ADD COLUMN fallback_from TEXT;")?;
+    }
+    // docs/capture-editor.md in the Mac repo.
+    if !has_column(connection, "uploads", "capture_id")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN capture_id TEXT;")?;
+    }
+    // docs/local-transcripts.md in the Mac repo.
+    if !has_column(connection, "uploads", "transcript_key")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN transcript_key TEXT; ALTER TABLE uploads ADD COLUMN transcript_lang TEXT;")?;
+    }
     crate::short_links::store::prepare(connection)?;
     crate::sync::store::prepare(connection)?;
     crate::library::store::prepare(connection)
@@ -955,6 +1103,11 @@ pub(crate) fn test_record(filename: &str, mime_type: &str) -> UploadRecord {
         expiry_by_app: false,
             origin: None,
             origin_name: None,
+            mirror_copies: Vec::new(),
+            fallback_from: None,
+            capture_id: None,
+            transcript_key: None,
+            transcript_lang: None,
     }
 }
 
@@ -1017,6 +1170,8 @@ mod tests {
             immich_links: None,
             upload_provider: None,
             page_theme: None,
+            mirrors: None,
+            fallback: None,
         }
     }
 
