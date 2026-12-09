@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-09
+
 ### Added
 
 - Step capture (AKT-61): Start Steps from the tray, the panel, the
@@ -116,6 +118,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   > General > Requests can also look each file's SHA-256 up on VirusTotal
   (API key in the credential store) and delete flagged ones. The
   notification says how many files were refused and why.
+- Sensitive info check, from device QA: labelled secrets
+  (`AWS_SECRET_ACCESS_KEY=...`, `DB_PASSWORD=...`, `"client_secret": ...`)
+  are found, only the value counts; text read from an image has a label's
+  spaces joined first (`AWS SECRET ACCESS KEY`); Blur and Upload uses
+  blocks as tall as the line, so nothing stays readable.
+
+### Fixed
+
+- History Sync no longer turns itself off when the destination's
+  `sync.json` is missing but this device's sync files are still there: it
+  says so and retries ("Check the destination's settings").
+- Bucket Cleanup keeps a video's `.vtt` captions with it.
+- Linux: Tesseract runs single-threaded, so reading an image takes under a
+  second instead of passing the check's 3 second limit.
 
 ## [0.22.0] - 2026-12-07
 
