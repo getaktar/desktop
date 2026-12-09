@@ -13,3 +13,10 @@
 48b1b5bea718df9e970e6f17815af5f1455b4908:docs/sync-vectors.json:generic-api-key:10
 48b1b5bea718df9e970e6f17815af5f1455b4908:docs/sync-vectors.json:generic-api-key:11
 48b1b5bea718df9e970e6f17815af5f1455b4908:docs/sync-vectors.json:generic-api-key:24
+# Stripe test key and fake JWT the sensitive info vectors check for (a copy of the Mac repo's docs/sensitive-info-vectors.json).
+def7d6849584cbe2f88d9b37e249c5a2706d4a2c:docs/sensitive-info-vectors.json:jwt:234
+def7d6849584cbe2f88d9b37e249c5a2706d4a2c:docs/sensitive-info-vectors.json:stripe-access-token:152
+docs/sensitive-info-vectors.json:jwt:236
+docs/sensitive-info-vectors.json:stripe-access-token:154
+# A made-up token id in the browser dev mock.
+def7d6849584cbe2f88d9b37e249c5a2706d4a2c:src/dev/mockBackend.ts:generic-api-key:828
