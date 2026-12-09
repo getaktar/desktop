@@ -25,6 +25,14 @@ flags=(
   "--remap-path-prefix=$rustup_home=/rustup"
   "--remap-path-prefix=$root=/aktar"
 )
+# With --c: the same mappings as GCC/Clang flags for CFLAGS and CXXFLAGS.
+# whisper.cpp (local transcripts) is C/C++ built by CMake, and its
+# __FILE__ strings would otherwise carry the build folder's full path.
+if [[ "${1:-}" == "--c" ]]; then
+  printf '%s' "-ffile-prefix-map=$HOME=/home -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$root=/aktar"
+  exit 0
+fi
+
 encoded="$(IFS=$'\x1f'; echo "${flags[*]}")"
 if [[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
   encoded="$CARGO_ENCODED_RUSTFLAGS"$'\x1f'"$encoded"

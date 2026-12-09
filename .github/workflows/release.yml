@@ -145,7 +145,10 @@ jobs:
       # Keeps the runner's paths (and user name) out of the binary; see
       # scripts/remap_paths.sh.
       - name: Remap build paths
-        run: echo "CARGO_ENCODED_RUSTFLAGS=$(scripts/remap_paths.sh)" >> "$GITHUB_ENV"
+        run: |
+          echo "CARGO_ENCODED_RUSTFLAGS=$(scripts/remap_paths.sh)" >> "$GITHUB_ENV"
+          echo "CFLAGS=$(scripts/remap_paths.sh --c)" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=$(scripts/remap_paths.sh --c)" >> "$GITHUB_ENV"
 
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:

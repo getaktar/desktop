@@ -18,6 +18,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 CARGO_ENCODED_RUSTFLAGS="$("$root/scripts/remap_paths.sh")"
 export CARGO_ENCODED_RUSTFLAGS
+CFLAGS="$("$root/scripts/remap_paths.sh" --c)"
+CXXFLAGS="$CFLAGS"
+export CFLAGS CXXFLAGS
 unset RUSTFLAGS
 
 if [[ $# -eq 0 ]]; then
