@@ -76,6 +76,9 @@ pub struct ScanResult {
     pub orphans: Vec<CleanupObject>,
     pub missing: Vec<MissingRecord>,
     pub largest: Vec<CleanupObject>,
+    /// Share pages and captions no record knows whose file is still there,
+    /// by that file's key: deleted with it, so none is left behind unseen.
+    pub sidecars: HashMap<String, Vec<String>>,
 }
 
 /// What the history on this device knows about a destination's keys.
@@ -83,7 +86,7 @@ pub struct ScanResult {
 pub struct Known {
     /// A record's file: its id and name.
     objects: HashMap<String, (String, String)>,
-    /// Share and gallery pages of records.
+    /// Share and gallery pages of records, and their captions.
     pages: HashSet<String>,
     /// Trash keys and copies other records keep here.
     others: HashSet<String>,
@@ -114,6 +117,9 @@ impl Known {
             if let Some(trash_key) = &record.trash_key {
                 known.others.insert(trash_key.clone());
             }
+            if let Some(captions) = &record.transcript_key {
+                known.pages.insert(captions.clone());
+            }
         }
         known
     }
@@ -142,6 +148,18 @@ pub fn page_file(key: &str) -> Option<&str> {
     key.strip_suffix(".gallery.html").or_else(|| key.strip_suffix(".html")).filter(|file| !file.is_empty() && !file.ends_with('/'))
 }
 
+/// The file captions belong to: `<key>.vtt` where `<key>`'s name has an
+/// extension of its own (a `talk.vtt` someone uploaded belongs to nothing).
+pub fn captions_file(key: &str) -> Option<&str> {
+    let file = key.strip_suffix(".vtt")?;
+    file.rsplit('/').next().is_some_and(|name| name.contains('.')).then_some(file)
+}
+
+/// A share page's or captions' file.
+fn sidecar_file(key: &str) -> Option<&str> {
+    page_file(key).or_else(|| captions_file(key))
+}
+
 /// Aktar's own folders, never scanned: `.aktar/` (request pages, gallery
 /// data, history sync), `.aktar-trash/`, and bucket thumbnails.
 fn skipped_folder(key: &str, thumbnail_prefixes: &[String]) -> bool {
@@ -162,13 +180,22 @@ pub fn analyze(listing: &[BucketObject], known: &Known, thumbnail_prefixes: &[St
         .iter()
         .filter(|object| !skipped_folder(&object.key, thumbnail_prefixes))
         .filter(|object| {
-            // A share page is left out while its file is there or a record
-            // knows it; only a page whose file is gone shows, as an orphan.
-            let page_of_present = page_file(&object.key).is_some_and(|file| listed.contains(file)) && !known.objects.contains_key(&object.key);
+            // A share page or captions file is left out while its file is
+            // there or a record knows it; only one whose file is gone shows,
+            // as an orphan.
+            let page_of_present = sidecar_file(&object.key).is_some_and(|file| listed.contains(file)) && !known.objects.contains_key(&object.key);
             !(page_of_present || known.pages.contains(&object.key))
         })
         .collect();
-    let orphans_only: Vec<&BucketObject> = scanned.iter().copied().filter(|object| page_file(&object.key).is_some() && !known.objects.contains_key(&object.key)).collect();
+    let mut sidecars: HashMap<String, Vec<String>> = HashMap::new();
+    for object in listing.iter().filter(|object| !skipped_folder(&object.key, thumbnail_prefixes)) {
+        if let Some(file) = sidecar_file(&object.key).filter(|file| listed.contains(file)) {
+            if !known.objects.contains_key(&object.key) && !known.pages.contains(&object.key) {
+                sidecars.entry(file.to_string()).or_default().push(object.key.clone());
+            }
+        }
+    }
+    let orphans_only: Vec<&BucketObject> = scanned.iter().copied().filter(|object| sidecar_file(&object.key).is_some() && !known.objects.contains_key(&object.key)).collect();
     let files: Vec<&BucketObject> = scanned.iter().copied().filter(|object| !orphans_only.iter().any(|page| page.key == object.key)).collect();
 
     let mut largest: Vec<CleanupObject> = files.iter().map(|object| known.object(object)).collect();
@@ -196,6 +223,7 @@ pub fn analyze(listing: &[BucketObject], known: &Known, thumbnail_prefixes: &[St
         orphans,
         missing,
         largest,
+        sidecars,
     }
 }
 
@@ -494,6 +522,36 @@ mod tests {
         assert_eq!(page_file("a.png.html.closed"), Some("a.png"));
         assert_eq!(page_file("a.gallery.html"), Some("a"));
         assert_eq!(page_file("notes.txt"), None);
+    }
+
+    #[test]
+    fn captions_belong_to_their_file() {
+        let mut one = record("R1", "v/one.mp4");
+        one.transcript_key = Some("v/one.mp4.vtt".into());
+        let mut gone = record("R2", "v/gone.mp4");
+        gone.transcript_key = Some("v/gone.mp4.vtt".into());
+        let records = vec![one, gone, record("R3", "subs/talk.vtt")];
+        let listing = [
+            object("v/one.mp4", 10, 1, None),
+            object("v/one.mp4.vtt", 229, 1, Some(MD5_A)),
+            object("v/two.mp4", 20, 1, None),
+            object("v/two.mp4.vtt", 229, 1, Some(MD5_A)),
+            object("v/gone.mp4.vtt", 229, 1, Some(MD5_A)),
+            object("lost.mp4.vtt", 229, 1, Some(MD5_A)),
+            object("subs/talk.vtt", 229, 1, Some(MD5_A)),
+        ];
+        let known = Known::new("D1", &records);
+        let result = analyze(&listing, &known, &[], &records, "D1");
+        // Captions beside their video or known to a record are part of it: no duplicates of each other.
+        assert!(result.duplicates.is_empty(), "{:?}", result.duplicates);
+        let orphans: Vec<&str> = result.orphans.iter().map(|object| object.key.as_str()).collect();
+        assert_eq!(orphans, ["v/two.mp4", "lost.mp4.vtt"]);
+        assert_eq!(result.count, 3);
+        // Unknown captions of a file still there go with it when it's deleted; a record's never.
+        assert_eq!(result.sidecars, HashMap::from([("v/two.mp4".to_string(), vec!["v/two.mp4.vtt".to_string()])]));
+        assert_eq!(captions_file("a/b.mp4.vtt"), Some("a/b.mp4"));
+        assert_eq!(captions_file("subs.vtt"), None);
+        assert_eq!(captions_file("a/b.mp4"), None);
     }
 
     #[test]

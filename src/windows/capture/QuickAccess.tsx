@@ -13,7 +13,7 @@ import { useI18n } from "../../lib/i18n";
 
 const HIDE_AFTER = 6000;
 
-function Card({ info, onDone }: { info: CaptureInfo; onDone: (id: string) => void }) {
+function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: string) => void; onDragOut: () => void }) {
   const { t } = useI18n();
   const [thumbnail, setThumbnail] = useState<string | null>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
@@ -55,6 +55,7 @@ function Card({ info, onDone }: { info: CaptureInfo; onDone: (id: string) => voi
             const start = press.current;
             if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
             press.current = null;
+            onDragOut();
             capturesApi.drag(info.id);
           }}
           onPointerUp={() => (press.current = null)}
@@ -128,20 +129,25 @@ export default function QuickAccess() {
     capturesApi.quickAccessPlace(element.getBoundingClientRect().height);
   }, [cards]);
 
+  // Hovering kept them: they get their 6 s again from now.
+  const leave = useCallback(() => {
+    hovered.current = false;
+    const now = Date.now();
+    for (const id of shown.current.keys()) shown.current.set(id, now);
+  }, []);
+
   return (
     <div
       ref={root}
       className="quick-access"
       onPointerEnter={() => (hovered.current = true)}
-      onPointerLeave={() => {
-        hovered.current = false;
-        // Hovering kept them: they get their 6 s again from now.
-        const now = Date.now();
-        for (const id of shown.current.keys()) shown.current.set(id, now);
-      }}
+      onPointerLeave={leave}
     >
       {cards.map((card) => (
-        <Card key={card.id} info={card} onDone={dismiss} />
+        // A drag out of the window never sends pointerleave (and the page
+        // still thinks the pointer is on it afterwards): the card would
+        // stay until the pointer came back and left again.
+        <Card key={card.id} info={card} onDone={dismiss} onDragOut={leave} />
       ))}
     </div>
   );

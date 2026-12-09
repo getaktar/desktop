@@ -66,6 +66,8 @@ interface ScanResult {
   orphans: CleanupObject[];
   missing: MissingRecord[];
   largest: CleanupObject[];
+  /** Share pages and captions no record knows, by the file they belong to: deleted with it. */
+  sidecars: Record<string, string[]>;
 }
 
 interface Checked {
@@ -95,6 +97,7 @@ function withoutKeys(result: ScanResult, gone: Set<string>): ScanResult {
     orphans: result.orphans.filter(keep),
     missing: result.missing,
     largest: result.largest.filter(keep),
+    sidecars: Object.fromEntries(Object.entries(result.sidecars).filter(([key]) => !gone.has(key))),
   };
 }
 
@@ -186,7 +189,8 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
     if (!result) return;
     const keys = [...selected];
     setBusy(true);
-    const failures = await cleanupApi.delete(destination.id, keys).catch((failure) => keys.map((key) => ({ key, error: errorMessage(failure) })));
+    const withSidecars = [...keys, ...keys.flatMap((key) => result.sidecars[key] ?? [])];
+    const failures = await cleanupApi.delete(destination.id, withSidecars).catch((failure) => keys.map((key) => ({ key, error: errorMessage(failure) })));
     const failed = new Set(failures.map((failure) => failure.key));
     const gone = new Set(keys.filter((key) => !failed.has(key)));
     setResult(withoutKeys(result, gone));
@@ -376,7 +380,7 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
         </DialogBody>
         <ConfirmDialog
           open={confirming === "delete"}
-          title={t("Delete {0} files ({1})?", selected.size, formatBytes(selectedSize, locale))}
+          title={selected.size === 1 ? t("Delete 1 file ({0})?", formatBytes(selectedSize, locale)) : t("Delete {0} files ({1})?", selected.size, formatBytes(selectedSize, locale))}
           message={deleteMessage(selected.size, usesTrash(destination) && destination.capabilities?.copy !== false, t)}
           confirmLabel={t("Delete")}
           destructive

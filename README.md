@@ -212,7 +212,11 @@ the windows are React with [Fluent UI](https://react.fluentui.dev) in `src/`.
 
 You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22 or
 later, and [pnpm](https://pnpm.io). On Windows, also the "Desktop
-development with C++" workload from the Visual Studio Build Tools.
+development with C++" workload from the Visual Studio Build Tools, plus
+[CMake](https://cmake.org) and [LLVM](https://llvm.org) (libclang) on PATH
+for the local transcripts' whisper.cpp (`winget install Kitware.CMake`,
+`winget install LLVM.LLVM`), or build with `--no-default-features` to leave
+them out.
 
 ```powershell
 pnpm install
@@ -233,7 +237,8 @@ the light/dark setting, file manager menus) are in `src-tauri/src/linux`.
 
 ```bash
 sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev \
-  libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+  libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+  libdbus-1-dev cmake libclang-dev
 pnpm install
 scripts/build_linux.sh   # .deb, .rpm and AppImage into src-tauri/target/release/bundle
 ```

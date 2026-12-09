@@ -140,7 +140,7 @@ fn decode_with_ffmpeg(ffmpeg: &Path, path: &Path, cancel: &AtomicBool) -> Result
         }
     }
     let status = child.wait().map_err(|error| AudioError::Unreadable(error.to_string()))?;
-    let samples: Vec<f32> = bytes.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect();
+    let samples: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect();
     if !status.success() || samples.is_empty() {
         return Err(AudioError::Unreadable("ffmpeg couldn't read it".into()));
     }

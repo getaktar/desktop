@@ -45,6 +45,13 @@ pub const MAX_PIXELS: u64 = 50_000_000;
 pub const PADDING: f64 = 4.0;
 /// The pixelate item's block (`PIXEL_BLOCK` in src/lib/captureRender.ts).
 pub const PIXEL_BLOCK: u32 = 12;
+
+/// The block Blur and Upload uses for a box: its height (a found line
+/// becomes one row of blocks, each about two characters wide, so nothing
+/// stays readable), at least `PIXEL_BLOCK`.
+pub fn redaction_block(height: u32) -> u32 {
+    height.max(PIXEL_BLOCK)
+}
 pub const WINDOW_PREFIX: &str = "sensitive-";
 /// Text formats read as text, besides `text/*`.
 const TEXT_EXTENSIONS: [&str; 16] = ["txt", "md", "json", "yaml", "yml", "env", "csv", "log", "ini", "toml", "xml", "conf", "cfg", "properties", "sh", "ps1"];
@@ -147,7 +154,8 @@ fn joined(lines: &[Vec<Word>]) -> (String, Vec<Placed>) {
 pub fn image_findings(lines: &[Vec<Word>]) -> Vec<Boxed> {
     let (text, words) = joined(lines);
     let mut found = Vec::new();
-    for matched in patterns::find(&text) {
+    // A label's spaces joined; same length, so the offsets are the text's.
+    for matched in patterns::find(&patterns::join_label_words(&text)) {
         let excerpt = patterns::mask_one(&text[matched.start..matched.end]);
         let mut by_line: Vec<(usize, [f64; 4])> = Vec::new();
         for &(line, start, end, rect) in &words {
@@ -272,15 +280,16 @@ fn padded(rect: [f64; 4], width: u32, height: u32) -> Option<(u32, u32, u32, u32
 /// Pixelate as the editor's export does it (src/lib/captureRender.ts):
 /// each block's pixels become their average (rounded half up), blocks
 /// counted from the box's top left.
-pub fn pixelate(image: &mut image::RgbaImage, (x, y, width, height): (u32, u32, u32, u32)) {
+pub fn pixelate(image: &mut image::RgbaImage, (x, y, width, height): (u32, u32, u32, u32), block: u32) {
+    let block = block.max(1);
     let right = (x + width).min(image.width());
     let bottom = (y + height).min(image.height());
     let mut top = y;
     while top < bottom {
         let mut left = x;
-        let block_bottom = (top + PIXEL_BLOCK).min(bottom);
+        let block_bottom = (top + block).min(bottom);
         while left < right {
-            let block_right = (left + PIXEL_BLOCK).min(right);
+            let block_right = (left + block).min(right);
             let count = u64::from((block_bottom - top) * (block_right - left));
             let mut sums = [0u64; 4];
             for row in top..block_bottom {
@@ -326,9 +335,11 @@ pub fn add_pixelate_items(document: &mut Document, export: &mut image::RgbaImage
         fields.insert("y".into(), Value::from((top - canvas.content_y) as f64 + crop_y));
         fields.insert("width".into(), Value::from(right - left));
         fields.insert("height".into(), Value::from(bottom - top));
+        let block = redaction_block((bottom - top) as u32);
+        fields.insert("block".into(), Value::from(block));
         let id = next_id(document, "x");
         document.items.push(Item { id, kind: "pixelate".into(), fields });
-        pixelate(export, (left as u32, top as u32, (right - left) as u32, (bottom - top) as u32));
+        pixelate(export, (left as u32, top as u32, (right - left) as u32, (bottom - top) as u32), block);
     }
 }
 
@@ -646,6 +657,16 @@ mod tests {
     }
 
     #[test]
+    fn a_label_read_with_spaces_is_joined() {
+        // Windows OCR reads AWS_SECRET_ACCESS_KEY=... as these words.
+        let value = format!("KEY:{}", "wJalrXUtnFEMI/K7MDENG");
+        let lines = vec![vec![word("AWS", 0.0, 0.0, 40.0), word("SECRET", 50.0, 0.0, 80.0), word("ACCESS", 140.0, 0.0, 80.0), word(&value, 230.0, 0.0, 300.0)]];
+        let found = image_findings(&lines);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].kind, found[0].rect), (Kind::LabelledSecret, [230.0, 0.0, 300.0, 20.0]));
+    }
+
+    #[test]
     fn a_private_key_over_several_lines_has_a_box_per_line() {
         let begin = format!("-----BEGIN RSA {}-----", "PRIVATE KEY");
         let lines = vec![vec![word(&begin, 0.0, 0.0, 300.0)], vec![word("MIIEow", 0.0, 30.0, 80.0)]];
@@ -667,7 +688,7 @@ mod tests {
     #[test]
     fn pixelates_like_the_editor() {
         let mut image = image::RgbaImage::from_fn(30, 20, |x, y| image::Rgba([(x * 8) as u8, (y * 10) as u8, 7, 255]));
-        pixelate(&mut image, (2, 3, 14, 12));
+        pixelate(&mut image, (2, 3, 14, 12), PIXEL_BLOCK);
         // The first block is 12 x 12 from (2, 3): x 2..14 averages 60, y 3..15 averages 85.
         assert_eq!(image.get_pixel(2, 3).0, [60, 85, 7, 255]);
         assert_eq!(image.get_pixel(13, 14).0, [60, 85, 7, 255]);
@@ -702,6 +723,9 @@ mod tests {
         assert_eq!((item.id.as_str(), item.kind.as_str()), ("x1", "pixelate"));
         let get = |key: &str| item.fields[key].as_f64().unwrap();
         assert_eq!((get("x"), get("y"), get("width"), get("height")), (50.0, 25.0, 25.0, 10.0));
+        // Shorter than 12: the editor's block.
+        assert_eq!(get("block"), 12.0);
+        assert_eq!(redaction_block(30), 30);
     }
 
     #[test]

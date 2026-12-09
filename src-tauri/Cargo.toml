@@ -15,9 +15,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = ["local-transcripts"]
 # Local transcripts (the Mac repo's docs/local-transcripts.md): whisper.cpp
-# through whisper-rs, built from C++ with CMake (and bindgen, which falls
-# back to the crate's bundled bindings without libclang). Off, the setting
-# isn't offered; everything else builds without a C++ toolchain.
+# through whisper-rs, built from C++ with CMake and bindgen, so it needs
+# CMake and libclang (Windows: LLVM; Linux: cmake and libclang-dev). On
+# Linux bindgen falls back to the crate's bundled bindings when clang can't
+# parse the headers, but a missing libclang stops the build on Windows. Off,
+# the setting isn't offered; everything else builds without a C++ toolchain.
 local-transcripts = ["dep:whisper-rs"]
 
 [build-dependencies]

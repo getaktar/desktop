@@ -109,7 +109,7 @@ fn get_image(connection: &impl Connection, screen_number: usize, x: i32, y: i32,
     let mut pixels = reply.data;
     pixels.truncate(expected);
     let lsb = setup.image_byte_order == ImageOrder::LSB_FIRST;
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         let (r, g, b) = if lsb { (pixel[2], pixel[1], pixel[0]) } else { (pixel[1], pixel[2], pixel[3]) };
         pixel.copy_from_slice(&[r, g, b, 255]);
     }
@@ -176,11 +176,45 @@ fn cardinals(connection: &impl Connection, window: Window, property: u32, count:
         .unwrap_or_default()
 }
 
-/// The managed windows, front to back, without Aktar's own.
+/// Left, right, top and bottom from a `_NET_FRAME_EXTENTS` or
+/// `_GTK_FRAME_EXTENTS` property (zeros when it isn't set).
+fn extents_of(values: &[u32]) -> [i32; 4] {
+    <[u32; 4]>::try_from(values).unwrap_or([0; 4]).map(|value| value.min(200) as i32)
+}
+
+/// A window's frame on the root window: the client window at `x`, `y`
+/// grown by the window manager's decorations (`_NET_FRAME_EXTENTS`) and
+/// shrunk by a client-side decorated window's invisible shadow margin
+/// (`_GTK_FRAME_EXTENTS`: GTK and libadwaita apps), so a click takes the
+/// window as it's seen, not a band of the desktop around it.
+fn frame_of(x: i32, y: i32, width: i32, height: i32, decorations: [i32; 4], shadow: [i32; 4]) -> WindowFrame {
+    let [left, right, top, bottom] = decorations;
+    let [shadow_left, shadow_right, shadow_top, shadow_bottom] = shadow;
+    WindowFrame {
+        x: x - left + shadow_left,
+        y: y - top + shadow_top,
+        width: width + left + right - shadow_left - shadow_right,
+        height: height + top + bottom - shadow_top - shadow_bottom,
+    }
+}
+
+/// Whether a window of these `_NET_WM_WINDOW_TYPE`s can be picked: not the
+/// desktop (KDE's and others' full-screen wallpaper window, which would
+/// take every click as the whole screen) or a dock (panels, the taskbar),
+/// as the Mac leaves out desktop elements.
+fn pickable(types: &[u32], skipped: &[u32]) -> bool {
+    !types.iter().any(|kind| skipped.contains(kind))
+}
+
+/// The managed windows, front to back, without Aktar's own, the desktop
+/// and docks.
 fn x11_windows(connection: &impl Connection, root: Window) -> Option<Vec<WindowFrame>> {
     let stacking = atom(connection, "_NET_CLIENT_LIST_STACKING")?;
     let pid_atom = atom(connection, "_NET_WM_PID")?;
     let extents_atom = atom(connection, "_NET_FRAME_EXTENTS")?;
+    let type_atom = atom(connection, "_NET_WM_WINDOW_TYPE");
+    let gtk_extents_atom = atom(connection, "_GTK_FRAME_EXTENTS");
+    let skipped: Vec<u32> = ["_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK"].iter().filter_map(|name| atom(connection, name)).collect();
     let reply = connection.get_property(false, root, stacking, AtomEnum::WINDOW, 0, 4096).ok()?.reply().ok()?;
     let windows: Vec<Window> = reply.value32()?.collect();
     let own = std::process::id();
@@ -193,16 +227,22 @@ fn x11_windows(connection: &impl Connection, root: Window) -> Option<Vec<WindowF
         if cardinals(connection, window, pid_atom, 1).first() == Some(&own) {
             continue;
         }
+        if let Some(type_atom) = type_atom {
+            let types: Vec<u32> = connection
+                .get_property(false, window, type_atom, AtomEnum::ATOM, 0, 16)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .and_then(|reply| reply.value32().map(Iterator::collect))
+                .unwrap_or_default();
+            if !pickable(&types, &skipped) {
+                continue;
+            }
+        }
         let Some(geometry) = connection.get_geometry(window).ok().and_then(|cookie| cookie.reply().ok()) else { continue };
         let Some(origin) = connection.translate_coordinates(window, root, 0, 0).ok().and_then(|cookie| cookie.reply().ok()) else { continue };
-        let extents = cardinals(connection, window, extents_atom, 4);
-        let [left, right, top, bottom] = <[u32; 4]>::try_from(extents.as_slice()).unwrap_or([0; 4]).map(|value| value.min(200) as i32);
-        let frame = WindowFrame {
-            x: i32::from(origin.dst_x) - left,
-            y: i32::from(origin.dst_y) - top,
-            width: i32::from(geometry.width) + left + right,
-            height: i32::from(geometry.height) + top + bottom,
-        };
+        let decorations = extents_of(&cardinals(connection, window, extents_atom, 4));
+        let shadow = gtk_extents_atom.map(|atom| extents_of(&cardinals(connection, window, atom, 4))).unwrap_or([0; 4]);
+        let frame = frame_of(i32::from(origin.dst_x), i32::from(origin.dst_y), i32::from(geometry.width), i32::from(geometry.height), decorations, shadow);
         if frame.width > 1 && frame.height > 1 {
             frames.push(frame);
         }
@@ -285,6 +325,29 @@ mod tests {
             scale: f64::from(scale),
             logical,
         }
+    }
+
+    #[test]
+    fn frames_without_csd_shadows() {
+        // A server-side decorated window: the title bar and borders count.
+        assert_eq!(frame_of(110, 140, 600, 400, [5, 5, 30, 5], [0; 4]), WindowFrame { x: 105, y: 110, width: 610, height: 435 });
+        // A GTK 4 window with a 24 px shadow margin (23 on top) around it.
+        assert_eq!(frame_of(100, 100, 700, 400, [0; 4], [24, 24, 23, 25]), WindowFrame { x: 124, y: 123, width: 652, height: 352 });
+        assert_eq!(extents_of(&[1, 2, 3]), [0; 4]);
+        assert_eq!(extents_of(&[1, 2, 3, 900]), [1, 2, 3, 200]);
+    }
+
+    #[test]
+    fn leaves_out_the_desktop_and_docks() {
+        let (desktop, dock, normal, dialog) = (1, 2, 3, 4);
+        let skipped = [desktop, dock];
+        assert!(!pickable(&[desktop], &skipped));
+        // KDE's panel: dock, KDE override, normal.
+        assert!(!pickable(&[dock, 99, normal], &skipped));
+        assert!(pickable(&[normal], &skipped));
+        assert!(pickable(&[dialog], &skipped));
+        // No type set: a normal window.
+        assert!(pickable(&[], &skipped));
     }
 
     #[test]

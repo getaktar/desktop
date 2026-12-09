@@ -190,13 +190,14 @@ export function pixelate(pixels: Uint8ClampedArray, width: number, height: numbe
 /** Blur or pixelate the box on `ctx`'s canvas from what's there now. A
  * blur reads a margin around the box (edges clamped to the image) and
  * writes only the box. */
-function redact(ctx: Context, item: { type: "blur" | "pixelate"; x: number; y: number; width: number; height: number }) {
+function redact(ctx: Context, item: { type: "blur" | "pixelate"; x: number; y: number; width: number; height: number; block?: number }) {
   const { width: imageWidth, height: imageHeight } = ctx.canvas;
   const box = pixelBox(item, imageWidth, imageHeight);
   if (!box) return;
   if (item.type === "pixelate") {
     const data = ctx.getImageData(box.x, box.y, box.width, box.height);
-    pixelate(data.data, box.width, box.height, PIXEL_BLOCK);
+    const block = typeof item.block === "number" && Number.isFinite(item.block) ? Math.max(Math.round(item.block), 1) : PIXEL_BLOCK;
+    pixelate(data.data, box.width, box.height, block);
     ctx.putImageData(data, box.x, box.y);
     return;
   }

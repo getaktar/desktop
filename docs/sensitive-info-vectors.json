@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "Shared vectors for docs/capture-editor.md 'Sensitive info'. Join textParts to get the text (secrets are split so secret scanners don't flag this file). All texts are ASCII except the masked output, so start/end are character offsets valid in UTF-8, UTF-16 and code points alike. Rules: run every pattern over the text; card matches need 13-19 digits after removing spaces/dashes and a valid Luhn check; iban takes the longest prefix of the match (shrinking one character at a time from the end) that has 15-34 characters without spaces and passes mod-97; jwt needs the first part to base64url-decode to a JSON object with an 'alg' key; phone needs 8-15 digits. Then sort by start, longer first, then by the order of 'kinds', and drop any match that starts inside an earlier kept one. 'masked' keeps each match's first 4 characters and replaces every other character (newlines included) with U+2022. 'patterns' are the reference regular expressions (lookbehind/lookahead are boundary checks; where the engine has no lookaround, such as Rust's regex crate, check the neighbouring characters by hand or use fancy-regex).",
+  "notes": "Shared vectors for docs/capture-editor.md 'Sensitive info'. Join textParts to get the text (secrets are split so secret scanners don't flag this file). All texts are ASCII except the masked output, so start/end are character offsets valid in UTF-8, UTF-16 and code points alike. Rules: run every pattern over the text; card matches need 13-19 digits after removing spaces/dashes and a valid Luhn check; iban takes the longest prefix of the match (shrinking one character at a time from the end) that has 15-34 characters without spaces and passes mod-97; jwt needs the first part to base64url-decode to a JSON object with an 'alg' key; phone needs 8-15 digits; labelled-secret (a value after a name like SECRET, PASSWORD, TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY and = or :) counts only its capture group 1, the value, which needs at least one ASCII letter and one ASCII digit. Then sort by start, longer first, then by the order of 'kinds', and drop any match that starts inside an earlier kept one. 'masked' keeps each match's first 4 characters and replaces every other character (newlines included) with U+2022. 'patterns' are the reference regular expressions (lookbehind/lookahead are boundary checks; where the engine has no lookaround, such as Rust's regex crate, check the neighbouring characters by hand or use fancy-regex).",
   "kinds": [
     "private-key",
     "jwt",
@@ -10,6 +10,7 @@
     "stripe-key",
     "google-api-key",
     "api-key",
+    "labelled-secret",
     "email",
     "iban",
     "card",
@@ -24,6 +25,7 @@
     "stripe-key": "(?<![A-Za-z0-9_])(?:sk|rk)_live_[A-Za-z0-9]{16,}(?![A-Za-z0-9])",
     "google-api-key": "(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])",
     "api-key": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
+    "labelled-secret": "(?<![A-Za-z0-9_])[A-Za-z0-9_]*(?:SECRET|Secret|secret|PASSWORD|Password|password|PASSWD|passwd|TOKEN|Token|token|API_?KEY|Api_?Key|api_?key|apiKey|ACCESS_?KEY|Access_?Key|access_?key|accessKey|PRIVATE_?KEY|Private_?Key|private_?key|privateKey)[A-Za-z0-9_]*[\"']?[ \\t]*[:=][ \\t]*[\"']?([A-Za-z0-9/+=_.~-]{8,})(?![A-Za-z0-9/+=_.~-])",
     "email": "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}(?![A-Za-z0-9-])",
     "iban": "(?<![A-Za-z0-9])[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}(?![A-Za-z0-9])",
     "card": "(?<![0-9+])[0-9](?:[ -]?[0-9]){12,18}(?![0-9])",
@@ -451,6 +453,140 @@
         }
       ],
       "masked": "mail a@ex•••••••••, key AKIA••••••••••••••••, call +44 ••••••••••••"
+    },
+    {
+      "name": "labelled secret in an env file",
+      "textParts": [
+        "AWS_SECRET_ACCESS_KEY=",
+        "wJalrXUtnFEMI/K7MDENG/",
+        "bPxRfiCYEXAMPLEKEY"
+      ],
+      "expect": [
+        {
+          "kind": "labelled-secret",
+          "start": 22,
+          "end": 62
+        }
+      ],
+      "masked": "AWS_SECRET_ACCESS_KEY=wJal••••••••••••••••••••••••••••••••••••"
+    },
+    {
+      "name": "labelled secret in JSON",
+      "textParts": [
+        "{\"client_secret\": \"",
+        "9f8e7d6c5b",
+        "4a3210ffee\"}"
+      ],
+      "expect": [
+        {
+          "kind": "labelled-secret",
+          "start": 19,
+          "end": 39
+        }
+      ],
+      "masked": "{\"client_secret\": \"9f8e••••••••••••••••\"}"
+    },
+    {
+      "name": "labelled password in YAML",
+      "textParts": [
+        "db_password: ",
+        "s3cretPass99"
+      ],
+      "expect": [
+        {
+          "kind": "labelled-secret",
+          "start": 13,
+          "end": 25
+        }
+      ],
+      "masked": "db_password: s3cr••••••••"
+    },
+    {
+      "name": "labelled secret, quoted shell export",
+      "textParts": [
+        "export GITHUB_TOKEN='",
+        "abcd1234efgh",
+        "'"
+      ],
+      "expect": [
+        {
+          "kind": "labelled-secret",
+          "start": 21,
+          "end": 33
+        }
+      ],
+      "masked": "export GITHUB_TOKEN='abcd••••••••'"
+    },
+    {
+      "name": "labelled values that are not secrets",
+      "textParts": [
+        "password = getPassword()\ntoken: undefined\nTOKEN=${GITHUB_TOKEN}\nToken: expired at 2024\ntokens = 12345678"
+      ],
+      "expect": [],
+      "masked": "password = getPassword()\ntoken: undefined\nTOKEN=${GITHUB_TOKEN}\nToken: expired at 2024\ntokens = 12345678"
+    },
+    {
+      "name": "a known key under a label counts as that key",
+      "textParts": [
+        "OPENAI_API_KEY=",
+        "sk-",
+        "proj-AbCdEfGhIjKlMnOpQrStUv0123"
+      ],
+      "expect": [
+        {
+          "kind": "api-key",
+          "start": 15,
+          "end": 49
+        }
+      ],
+      "masked": "OPENAI_API_KEY=sk-p••••••••••••••••••••••••••••••"
     }
-  ]
+  ],
+  "recognizedText": {
+    "notes": "Text read from an image (OCR) often has spaces where the label had underscores (AWS SECRET ACCESS KEY). Before the patterns run on it, every match of 'pattern' whose group 1, with its spaces replaced by '_', contains a match of 'names' gets those spaces replaced by '_' (the rest of the match is kept). Same length, so offsets and boxes don't move. Matches are found left to right, leftmost first, without overlap. Only text read from images; files and clipboard text are checked as they are.",
+    "pattern": "([A-Za-z0-9_]+(?: [A-Za-z0-9_]+){1,4})[ \\t]*[:=]",
+    "names": "SECRET|Secret|secret|PASSWORD|Password|password|PASSWD|passwd|TOKEN|Token|token|API_?KEY|Api_?Key|api_?key|apiKey|ACCESS_?KEY|Access_?Key|access_?key|accessKey|PRIVATE_?KEY|Private_?Key|private_?key|privateKey",
+    "cases": [
+      {
+        "text": "AWS SECRET ACCESS KEY:value1234",
+        "joined": "AWS_SECRET_ACCESS_KEY:value1234"
+      },
+      {
+        "text": "DB PASSWORD = abc",
+        "joined": "DB_PASSWORD = abc"
+      },
+      {
+        "text": "Api Key: x",
+        "joined": "Api_Key: x"
+      },
+      {
+        "text": "Contact us: hello",
+        "joined": "Contact us: hello"
+      },
+      {
+        "text": "AWS key: AKIA",
+        "joined": "AWS key: AKIA"
+      },
+      {
+        "text": "one two three four five six SECRET KEY=v",
+        "joined": "one two three four_five_six_SECRET_KEY=v"
+      },
+      {
+        "text": "API  KEY: x",
+        "joined": "API  KEY: x"
+      },
+      {
+        "text": "API\nKEY: x",
+        "joined": "API\nKEY: x"
+      },
+      {
+        "text": "Password manager: open",
+        "joined": "Password_manager: open"
+      },
+      {
+        "text": "GITHUB TOKEN\t= y",
+        "joined": "GITHUB_TOKEN\t= y"
+      }
+    ]
+  }
 }

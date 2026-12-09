@@ -2438,6 +2438,9 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
             if let Some(capture_id) = &input.capture_id {
                 core.history.set_capture_id(&record.id, Some(capture_id));
                 record.capture_id = Some(capture_id.clone());
+                // The capture is uploaded now: the quick access card's
+                // Upload becomes Copy Link, Recent Captures get their mark.
+                crate::captures::changed(core);
             }
             if let Some(state) = &fallback {
                 core.history.set_fallback_from(&record.id, Some(&state.primary.name));

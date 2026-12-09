@@ -338,6 +338,14 @@ fn run(core: &SharedCore, id: u64) {
                         }
                         false
                     }
+                    // Nothing stitched yet: the first frame still had
+                    // something going away on it (KDE fades the overlay
+                    // out), so this frame starts the capture instead.
+                    Push::NoOverlap if stitcher.frames_used() == 1 => {
+                        *stitcher = Stitcher::new(direction, width, height, &frame, MAX_LENGTH);
+                        still = 0;
+                        true
+                    }
                     Push::NoOverlap => {
                         session.note = Some(t!("The page moved too far between two frames, so the scrolling capture stopped there."));
                         session.state = State::Done;

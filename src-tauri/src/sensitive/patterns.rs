@@ -30,6 +30,7 @@ pub enum Kind {
     StripeKey,
     GoogleApiKey,
     ApiKey,
+    LabelledSecret,
     Email,
     Iban,
     Card,
@@ -37,7 +38,7 @@ pub enum Kind {
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-pub const KINDS: [Kind; 12] = [
+pub const KINDS: [Kind; 13] = [
     Kind::PrivateKey,
     Kind::Jwt,
     Kind::AwsAccessKey,
@@ -46,6 +47,7 @@ pub const KINDS: [Kind; 12] = [
     Kind::StripeKey,
     Kind::GoogleApiKey,
     Kind::ApiKey,
+    Kind::LabelledSecret,
     Kind::Email,
     Kind::Iban,
     Kind::Card,
@@ -65,6 +67,7 @@ impl Kind {
             Kind::StripeKey => "stripe-key",
             Kind::GoogleApiKey => "google-api-key",
             Kind::ApiKey => "api-key",
+            Kind::LabelledSecret => "labelled-secret",
             Kind::Email => "email",
             Kind::Iban => "iban",
             Kind::Card => "card",
@@ -77,7 +80,7 @@ impl Kind {
         match self {
             Kind::PrivateKey => Group::PrivateKey,
             Kind::Jwt => Group::Token,
-            Kind::AwsAccessKey | Kind::GithubToken | Kind::SlackToken | Kind::StripeKey | Kind::GoogleApiKey | Kind::ApiKey => Group::ApiKey,
+            Kind::AwsAccessKey | Kind::GithubToken | Kind::SlackToken | Kind::StripeKey | Kind::GoogleApiKey | Kind::ApiKey | Kind::LabelledSecret => Group::ApiKey,
             Kind::Email => Group::Email,
             Kind::Iban => Group::Iban,
             Kind::Card => Group::Card,
@@ -140,7 +143,7 @@ fn patterns() -> &'static [Pattern] {
     PATTERNS.get_or_init(|| {
         // The body, the class before (lookbehind) and the class after
         // (lookahead) as a negated character class.
-        let table: [(Kind, &str, Option<Class>, Option<&str>); 12] = [
+        let table: [(Kind, &str, Option<Class>, Option<&str>); 13] = [
             (Kind::PrivateKey, r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)", None, None),
             (Kind::Jwt, r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", Some(word_dash), Some("A-Za-z0-9_-")),
             (Kind::AwsAccessKey, r"(?:AKIA|ASIA)[A-Z0-9]{16}", Some(alnum), Some("A-Za-z0-9")),
@@ -149,6 +152,13 @@ fn patterns() -> &'static [Pattern] {
             (Kind::StripeKey, r"(?:sk|rk)_live_[A-Za-z0-9]{16,}", Some(word), Some("A-Za-z0-9")),
             (Kind::GoogleApiKey, r"AIza[A-Za-z0-9_-]{35}", Some(word_dash), Some("A-Za-z0-9_-")),
             (Kind::ApiKey, r"sk-[A-Za-z0-9_-]{20,}", Some(word_dash), Some("A-Za-z0-9_-")),
+            // Its value is the inner group (the match's second).
+            (
+                Kind::LabelledSecret,
+                r#"[A-Za-z0-9_]*(?:SECRET|Secret|secret|PASSWORD|Password|password|PASSWD|passwd|TOKEN|Token|token|API_?KEY|Api_?Key|api_?key|apiKey|ACCESS_?KEY|Access_?Key|access_?key|accessKey|PRIVATE_?KEY|Private_?Key|private_?key|privateKey)[A-Za-z0-9_]*["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9/+=_.~-]{8,})"#,
+                Some(word),
+                Some("A-Za-z0-9/+=_.~-"),
+            ),
             (Kind::Email, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", Some(email_before), Some("A-Za-z0-9-")),
             (Kind::Iban, r"[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}", Some(alnum), Some("A-Za-z0-9")),
             (Kind::Card, r"[0-9](?:[ -]?[0-9]){12,18}", Some(digit_plus), Some("0-9")),
@@ -167,7 +177,8 @@ fn patterns() -> &'static [Pattern] {
     })
 }
 
-/// Every match of one pattern, before its check.
+/// Every match of one pattern, before its check: the inner group's range
+/// when the pattern has one (a labelled secret's value).
 fn raw_matches(pattern: &Pattern, text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -181,7 +192,7 @@ fn raw_matches(pattern: &Pattern, text: &str) -> Vec<(usize, usize)> {
             at = start + text[start..].chars().next().map_or(1, char::len_utf8);
             continue;
         }
-        found.push((start, end));
+        found.push(captures.get(2).map_or((start, end), |value| (value.start(), value.end())));
         at = if end > start { end } else { end + text[end..].chars().next().map_or(1, char::len_utf8) };
     }
     found
@@ -283,6 +294,7 @@ pub fn find(text: &str) -> Vec<Match> {
                 Kind::Card if !card_valid(matched) => continue,
                 Kind::Jwt if !jwt_valid(matched) => continue,
                 Kind::Phone if !phone_valid(matched) => continue,
+                Kind::LabelledSecret if !(matched.chars().any(|c| c.is_ascii_alphabetic()) && matched.chars().any(|c| c.is_ascii_digit())) => continue,
                 Kind::Iban => match iban_end(text, start, end) {
                     Some(end) => end,
                     None => continue,
@@ -305,6 +317,30 @@ pub fn find(text: &str) -> Vec<Match> {
 
 /// The mask character.
 pub const BULLET: char = '\u{2022}';
+
+/// A run of up to five words before `:` or `=` (group 1).
+pub const LABEL_WORDS: &str = r"([A-Za-z0-9_]+(?: [A-Za-z0-9_]+){1,4})[ \t]*[:=]";
+/// The names of a labelled secret.
+pub const LABEL_NAMES: &str = "SECRET|Secret|secret|PASSWORD|Password|password|PASSWD|passwd|TOKEN|Token|token|API_?KEY|Api_?Key|api_?key|apiKey|ACCESS_?KEY|Access_?Key|access_?key|accessKey|PRIVATE_?KEY|Private_?Key|private_?key|privateKey";
+
+/// Text read from an image with the spaces of a label joined by `_` when
+/// that makes a secret's name (text recognition reads
+/// `AWS_SECRET_ACCESS_KEY` as `AWS SECRET ACCESS KEY`). Same length (a
+/// space and `_` are one byte each), so offsets in it are offsets in `text`
+/// (the vectors' `recognizedText`).
+pub fn join_label_words(text: &str) -> String {
+    static WORDS: OnceLock<(Regex, Regex)> = OnceLock::new();
+    let (words, names) = WORDS.get_or_init(|| (Regex::new(LABEL_WORDS).unwrap(), Regex::new(LABEL_NAMES).unwrap()));
+    let mut joined = text.to_string();
+    for captures in words.captures_iter(text) {
+        let label = captures.get(1).unwrap();
+        let replaced = label.as_str().replace(' ', "_");
+        if names.is_match(&replaced) {
+            joined.replace_range(label.range(), &replaced);
+        }
+    }
+    joined
+}
 
 /// One match as the mask shows it: its first 4 characters, then a bullet
 /// for every other one (newlines included).
@@ -367,6 +403,24 @@ mod tests {
         let patterns = vectors["patterns"].as_object().unwrap();
         assert_eq!(patterns.len(), KINDS.len());
         assert!(KINDS.iter().all(|kind| patterns.contains_key(kind.id())));
+    }
+
+    #[test]
+    fn text_read_from_an_image_has_its_label_words_joined() {
+        let vectors = vectors();
+        let recognized = &vectors["recognizedText"];
+        assert_eq!(recognized["pattern"].as_str().unwrap(), LABEL_WORDS);
+        assert_eq!(recognized["names"].as_str().unwrap(), LABEL_NAMES);
+        let cases = recognized["cases"].as_array().unwrap();
+        assert!(cases.len() > 5);
+        for case in cases {
+            let text = case["text"].as_str().unwrap();
+            assert_eq!(join_label_words(text), case["joined"].as_str().unwrap(), "{text}");
+        }
+        // What Windows read in device QA: found once joined.
+        let line = format!("AWS SECRET ACCESS KEY:{}", "wJalrXUtnFEMI/K7MDENG");
+        assert!(find(&line).is_empty());
+        assert_eq!(find(&join_label_words(&line)).iter().map(|found| found.kind).collect::<Vec<_>>(), vec![Kind::LabelledSecret]);
     }
 
     #[test]

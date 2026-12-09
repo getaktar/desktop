@@ -85,8 +85,29 @@ pub fn open_pin(app: &AppHandle, capture_id: &str, place: Option<(i32, i32, u32,
         let label = format!("{PIN_PREFIX}{}", PINS.fetch_add(1, Ordering::SeqCst) + 1);
         let route = format!("index.html#/pin?capture={}", query_value(&capture_id));
         let menu_label = label.clone();
+        // At 100% of the screen it was taken on: one image pixel per
+        // physical pixel. Never bigger than the monitor.
+        let (left, top, available_width, available_height) = monitor_area(&app, place.map(|(x, y, _, _)| (x, y)));
+        let fit = (f64::from(available_width) * 0.95 / f64::from(width)).min(f64::from(available_height) * 0.95 / f64::from(height)).min(1.0);
+        let size = PhysicalSize::new(((f64::from(width) * fit) as u32).max(16), ((f64::from(height) * fit) as u32).max(16));
+        let position = match place {
+            Some((x, y, _, _)) => PhysicalPosition::new(x, y),
+            None => PhysicalPosition::new(
+                left + (available_width.saturating_sub(size.width) / 2) as i32,
+                top + (available_height.saturating_sub(size.height) / 2) as i32,
+            ),
+        };
+        // Built at its size: GTK keeps a window that can't be resized at
+        // the size it was built with (800 × 600 otherwise) and ignores
+        // set_size on it.
+        let scale = app
+            .monitor_from_point(f64::from(position.x), f64::from(position.y))
+            .ok()
+            .flatten()
+            .map_or(1.0, |monitor| monitor.scale_factor());
         let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
             .title("Aktar")
+            .inner_size(f64::from(size.width) / scale, f64::from(size.height) / scale)
             .decorations(false)
             .resizable(false)
             .maximizable(false)
@@ -109,18 +130,6 @@ pub fn open_pin(app: &AppHandle, capture_id: &str, place: Option<(i32, i32, u32,
         if let Ok(hwnd) = window.hwnd() {
             crate::system::make_tool_window(hwnd.0);
         }
-        // At 100% of the screen it was taken on: one image pixel per
-        // physical pixel. Never bigger than the monitor.
-        let (left, top, available_width, available_height) = monitor_area(&app, place.map(|(x, y, _, _)| (x, y)));
-        let fit = (f64::from(available_width) * 0.95 / f64::from(width)).min(f64::from(available_height) * 0.95 / f64::from(height)).min(1.0);
-        let size = PhysicalSize::new(((f64::from(width) * fit) as u32).max(16), ((f64::from(height) * fit) as u32).max(16));
-        let position = match place {
-            Some((x, y, _, _)) => PhysicalPosition::new(x, y),
-            None => PhysicalPosition::new(
-                left + (available_width.saturating_sub(size.width) / 2) as i32,
-                top + (available_height.saturating_sub(size.height) / 2) as i32,
-            ),
-        };
         let _ = window.set_position(position);
         let _ = window.set_size(size);
         let _ = window.set_position(position);

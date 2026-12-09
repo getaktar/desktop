@@ -112,6 +112,9 @@ export interface RedactItem extends Base {
   y: number;
   width: number;
   height: number;
+  /** Pixelate only: the block in image pixels (12 when absent); Blur and
+   * Upload sets it to the box's height. */
+  block?: number;
 }
 export interface StampItem extends Base {
   type: "stamp";

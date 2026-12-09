@@ -2149,6 +2149,8 @@ html.overlay .app {
 .pin-root img {
   width: 100%;
   height: 100%;
+  /* Linux keeps very small pins at a minimum window size: no stretching. */
+  object-fit: contain;
   display: block;
   -webkit-user-drag: none;
   user-select: none;
@@ -2283,6 +2285,13 @@ html.overlay .app {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 4px;
+  font-size: 20px;
+}
+/* Fluent buttons are at least 96px wide: five to a row in the 260px side
+   panel only fit without it. */
+.editor-stamps > button {
+  min-width: 0;
+  padding: 4px 0;
   font-size: 20px;
 }
 

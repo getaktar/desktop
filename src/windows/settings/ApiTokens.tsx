@@ -35,6 +35,9 @@ import { formatDateTime } from "../../lib/format";
 import { useFlag, useTauriEvent } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
 
+/** The Default token's name, as on the Mac: a name, so not translated. */
+const DEFAULT_TOKEN_NAME = "Default";
+
 export function accessLabel(access: ApiTokenAccess, t: Translate) {
   return access === "full" ? t("Full access") : t("Read only");
 }
@@ -64,7 +67,7 @@ export function ApiTokensSection({ state }: { state: LocalApiState }) {
             icon={<KeyRegular fontSize={20} className="secondary" />}
             title={
               <span>
-                {token.isDefault ? t("Default") : token.name}{" "}
+                {token.isDefault ? DEFAULT_TOKEN_NAME : token.name}{" "}
                 <code className="secondary">{token.id.slice(0, 8)}</code>
               </span>
             }
@@ -243,7 +246,7 @@ function AccessLogDialog({ open, state, onClose }: { open: boolean; state: Local
 
   const clients = useMemo(() => {
     const names = new Map<string, string>();
-    for (const token of state.tokens) names.set(token.id, token.isDefault ? t("Default") : token.name);
+    for (const token of state.tokens) names.set(token.id, token.isDefault ? DEFAULT_TOKEN_NAME : token.name);
     for (const entry of entries) if (entry.tokenId && !names.has(entry.tokenId)) names.set(entry.tokenId, entry.client ?? entry.tokenId);
     return [...names.entries()];
   }, [state.tokens, entries, t]);
@@ -285,7 +288,7 @@ function AccessLogDialog({ open, state, onClose }: { open: boolean; state: Local
                         <tr key={`${entry.at}-${index}`}>
                           <td>{formatDateTime(Date.parse(entry.at), locale)}</td>
                           <td className={entry.client ? undefined : "secondary"}>
-                            {entry.tokenId && entry.client === "Default" ? t("Default") : (entry.client ?? "-")}
+                            {entry.tokenId && (entry.client ?? "-")}
                           </td>
                           <td className="selectable">
                             {entry.method} {entry.path}

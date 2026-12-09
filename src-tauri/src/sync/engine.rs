@@ -263,13 +263,13 @@ impl<R: Remote> Engine<'_, R> {
         // 1. The header.
         let header = match self.read_header().await {
             Ok(Some(header)) => header,
-            Ok(None) => return Err(self.pause(Pause::Reset)),
+            Ok(None) => return Err(self.reset_or_hidden(&sync_id).await),
             Err(SyncError::Newer) => return Err(self.pause(Pause::Newer)),
             Err(SyncError::Damaged) => return Err(self.pause(Pause::Damaged)),
             Err(error) => return Err(error),
         };
         if header.id != sync_id {
-            return Err(self.pause(Pause::Reset));
+            return Err(self.reset_or_hidden(&sync_id).await);
         }
 
         // 2. The listing.
@@ -406,6 +406,22 @@ impl<R: Remote> Engine<'_, R> {
             state.last_error = None;
         });
         Ok(report)
+    }
+
+    /// `sync.json` is missing or another group's. A real reset deletes this
+    /// device's folder too, so files still there mean the storage we reach
+    /// isn't showing the header (a wrong endpoint or bucket, a proxy
+    /// answering 404): a storage error with the usual retries, never a
+    /// reset. A failed listing is a storage error as well.
+    async fn reset_or_hidden(&self, sync_id: &str) -> SyncError {
+        let own = format!("{}{}/", format::group_prefix(sync_id), self.device_id());
+        match self.remote.list(&own).await {
+            Err(error) => SyncError::Remote(error),
+            Ok(listed) if !listed.is_empty() => {
+                SyncError::Remote(RemoteError::new(crate::t!("sync.json is missing there, but this device’s sync files are still there. Check the destination’s settings")))
+            }
+            Ok(_) => self.pause(Pause::Reset),
+        }
     }
 
     fn pause(&self, pause: Pause) -> SyncError {

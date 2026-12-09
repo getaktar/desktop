@@ -460,6 +460,48 @@ async fn turning_off_and_resetting() {
 }
 
 #[tokio::test]
+async fn a_missing_header_with_this_devices_files_still_there_is_a_storage_error() {
+    // A wrong endpoint or a proxy answering 404 for sync.json: B's own
+    // folder is still there, so it's not a reset.
+    let remote = MemoryRemote::default();
+    let (a, b) = (Device::new("A"), Device::new("B"));
+    create(&a, &remote, T0).await;
+    join(&b, &remote, B, T0).await;
+    let header = remote.read_raw(format::HEADER_KEY).unwrap();
+    remote.files.lock().unwrap().remove(format::HEADER_KEY);
+    match b.sync(&remote, T0 + 1_000).await {
+        Err(SyncError::Remote(error)) => assert!(error.message.contains("sync.json"), "{}", error.message),
+        other => panic!("expected a storage error, got {other:?}"),
+    }
+    let state = b.store.state();
+    assert!(state.enabled);
+    assert_eq!(state.pause, None);
+    assert_eq!(state.sync_id.as_deref(), Some(SYNC_ID));
+    assert_eq!(state.device_id.as_deref(), Some(B));
+    // Another group's header there: the same.
+    let mut other: Value = serde_json::from_slice(&header).unwrap();
+    other["id"] = Value::from("Zz9Zz9Zz9Zz9Zz9Zz9Zz9Z");
+    remote.write_raw(format::HEADER_KEY, serde_json::to_vec(&other).unwrap(), T0);
+    assert!(matches!(b.sync(&remote, T0 + 2_000).await, Err(SyncError::Remote(_))));
+    assert_eq!(b.store.state().pause, None);
+    // The header back: syncing carries on.
+    remote.write_raw(format::HEADER_KEY, header, T0);
+    b.sync(&remote, T0 + 3_000).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_missing_header_and_an_empty_own_folder_is_a_reset() {
+    let remote = MemoryRemote::default();
+    let (a, b) = (Device::new("A"), Device::new("B"));
+    create(&a, &remote, T0).await;
+    join(&b, &remote, B, T0).await;
+    let own = format!("{}{B}/", format::group_prefix(SYNC_ID));
+    remote.files.lock().unwrap().retain(|key, _| key != format::HEADER_KEY && !key.starts_with(&own));
+    assert!(matches!(b.sync(&remote, T0 + 1_000).await, Err(SyncError::Paused(Pause::Reset))));
+    assert_eq!(b.store.state().pause, Some(Pause::Reset));
+}
+
+#[tokio::test]
 async fn a_copied_data_folder_syncs_as_a_new_device() {
     let remote = MemoryRemote::default();
     let a = Device::new("A");

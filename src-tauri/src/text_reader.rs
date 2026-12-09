@@ -314,6 +314,10 @@ fn tesseract(path: &Path, background: bool, tsv: bool) -> Result<String, Reading
     } else {
         std::process::Command::new("tesseract")
     };
+    // One thread: Tesseract's OpenMP threads make a screenshot take 5-10 s
+    // instead of under 1 s on a 4-core VM, past the sensitive info check's
+    // `sensitive::TIME_LIMIT`.
+    command.env("OMP_THREAD_LIMIT", "1");
     command.arg(input).arg("stdout");
     if !languages.is_empty() {
         command.arg("-l").arg(languages.join("+"));
