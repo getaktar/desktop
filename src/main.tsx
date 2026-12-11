@@ -3,6 +3,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { I18nProvider } from "./lib/i18n";
+import { isLinux } from "./lib/platform";
 import { darkTheme, lightTheme } from "./lib/theme";
 import Library from "./windows/Library";
 import Onboarding from "./windows/Onboarding";
@@ -29,6 +30,8 @@ const route = window.location.hash.replace(/^#\/?/, "").split("?")[0] || "panel"
 // Pins, the quick access card and the countdown are see-through windows.
 if (route === "pin" || route === "quick-access" || route === "countdown" || route === "recording-border" || route === "recording-webcam" || route === "recording-effects") document.documentElement.classList.add("see-through");
 if (route === "overlay") document.documentElement.classList.add("overlay");
+// Platform proportions for the --aktar-radius-* tokens in styles.css.
+document.documentElement.dataset.platform = isLinux ? "linux" : "windows";
 
 // `pnpm dev:mock` runs the UI in a browser against a fake backend.
 if (import.meta.env.MODE === "mock") {

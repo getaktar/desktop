@@ -29,6 +29,48 @@ html {
   }
 }
 
+/* Aktar design tokens that Fluent has no token for. Colors otherwise come
+   from the theme in src/lib/theme.ts (signal = brand, status colors).
+   main.tsx sets data-platform on <html>: Windows draws Fluent 2
+   proportions, Linux draws Breeze ones. */
+:root {
+  --aktar-signal-soft: rgba(18, 94, 254, 0.1);
+  /* Accent text on --aktar-signal-soft (badges): 4.5:1 there. */
+  --aktar-signal-text-on-soft: #125cf9;
+  --aktar-danger-fill: #c8281e;
+  --aktar-success-icon: #16a34a;
+  --aktar-warning-icon: #e8890c;
+  --aktar-spectrum: linear-gradient(135deg, #62ccff, #3d7bff 50%, #8a6bff);
+
+  --aktar-radius-surface: 8px;
+  --aktar-radius-card: 8px;
+  --aktar-radius-control: 4px;
+  --aktar-radius-thumb: 4px;
+  --aktar-radius-chip: 4px;
+
+  --aktar-space-4: 4px;
+  --aktar-space-8: 8px;
+  --aktar-space-12: 12px;
+  --aktar-space-16: 16px;
+  --aktar-space-20: 20px;
+  --aktar-space-28: 28px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --aktar-signal-soft: rgba(107, 155, 255, 0.16);
+    --aktar-signal-text-on-soft: #80a9ff;
+    --aktar-success-icon: #34d27b;
+    --aktar-warning-icon: #ffab3d;
+  }
+}
+:root[data-platform="linux"] {
+  --aktar-radius-surface: 6px;
+  --aktar-radius-card: 6px;
+  --aktar-radius-control: 5px;
+  --aktar-radius-thumb: 4px;
+  --aktar-radius-chip: 5px;
+}
+
 body {
   -webkit-user-select: none;
   user-select: none;
