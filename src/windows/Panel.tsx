@@ -19,31 +19,41 @@ import {
   Text,
 } from "@fluentui/react-components";
 import {
-  ArrowDownloadRegular,
-  ArrowUploadRegular,
+  ArrowDownRegular,
+  ArrowUpRegular,
+  CheckmarkCircleRegular,
+  CheckmarkRegular,
   ChevronDownRegular,
+  ChevronUpDownRegular,
   ClipboardPasteRegular,
+  CloudRegular,
   DismissRegular,
   EyeRegular,
   FolderOpenRegular,
+  FolderRegular,
+  GlobeRegular,
+  InfoRegular,
+  LinkRegular,
+  LockClosedRegular,
+  MoreCircleRegular,
   MoreHorizontalRegular,
+  PauseCircleRegular,
   QrCodeRegular,
   RecordRegular,
-  ScanTextRegular,
   ScreenshotRegular,
+  ServerRegular,
   SettingsRegular,
   StopRegular,
   TextNumberListLtrRegular,
-  MailInboxArrowDownRegular,
-  ChatLockRegular,
   TimerRegular,
   TrayItemRemoveRegular,
+  WarningRegular,
   WifiOffRegular,
 } from "@fluentui/react-icons";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 
 import { ConfirmDialog, MenuEntries, type MenuEntry } from "../components/Dialogs";
 import { QrCodeDialog } from "../components/QrCodeDialog";
@@ -72,6 +82,7 @@ import {
   type NameRequest,
   type PasswordRequest,
   type UploadRecord,
+  copiedLinkLabels,
 } from "../lib/api";
 import {
   durationLabel,
@@ -92,6 +103,7 @@ import { isLinux } from "../lib/platform";
 import CombineDialog from "../components/CombineDialog";
 import { capturesApi, imageUrl, stepsApi, useRecentCaptures, useSteps, type CaptureAction, type CaptureInfo } from "../lib/captures";
 import { recordingApi, useRecordingStatus, videoLength } from "../lib/recording";
+import aktarMark from "../assets/aktar-mark.png";
 
 export default function Panel() {
   const { t } = useI18n();
@@ -269,128 +281,127 @@ export default function Panel() {
   return (
     <div ref={root} className={`panel ${isTargeted ? "panel-targeted" : ""}`}>
       {destinations.length === 0 ? (
-        <div className="panel-empty">
-          <Text weight="semibold" size={400}>
-            Aktar
-          </Text>
-          <Text size={200} className="secondary">
-            {t("Connect your own S3-compatible storage to start uploading.")}
-          </Text>
-          <Button appearance="primary" onClick={() => api.openWindow("onboarding")}>
-            {t("Connect Storage")}
-          </Button>
-          {shareX?.showBanner && (
-            <div className="panel-sharex">
-              <Text weight="semibold">{t("Import your ShareX uploaders?")}</Text>
-              <Text size={200} className="secondary">
-                {t("Aktar found ShareX’s settings on this PC. Its S3 and Backblaze B2 uploaders can become destinations.")}
-              </Text>
-              <div className="inline-row">
-                <Button size="small" appearance="primary" onClick={() => sharex.openImport()}>
-                  {t("Import")}
-                </Button>
-                <Button size="small" appearance="subtle" onClick={() => sharex.dismissOffer()}>
-                  {t("Not Now")}
-                </Button>
+        <>
+          <AppRow showsMore={false} />
+          <div className="panel-card panel-empty">
+            <span className="panel-empty-icon">
+              <ServerRegular fontSize={22} />
+            </span>
+            <Text weight="semibold" size={400}>
+              {t("Connect your storage")}
+            </Text>
+            <Text size={200} className="secondary">
+              {t("Connect your own S3-compatible storage to start uploading.")}
+            </Text>
+            <Button appearance="primary" onClick={() => api.openWindow("onboarding")}>
+              {t("Connect Storage")}
+            </Button>
+            <Button icon={<QrCodeRegular />} onClick={() => api.openWindow("onboarding")}>
+              {t("Import from Another Device")}
+            </Button>
+            <Link onClick={() => api.openWindow("onboarding")}>{t("No bucket yet? Create one step by step")}</Link>
+            {shareX?.showBanner && (
+              <div className="panel-sharex">
+                <Text weight="semibold">{t("Import your ShareX uploaders?")}</Text>
+                <Text size={200} className="secondary">
+                  {t("Aktar found ShareX’s settings on this PC. Its S3 and Backblaze B2 uploaders can become destinations.")}
+                </Text>
+                <div className="inline-row">
+                  <Button size="small" appearance="primary" onClick={() => sharex.openImport()}>
+                    {t("Import")}
+                  </Button>
+                  <Button size="small" appearance="subtle" onClick={() => sharex.dismissOffer()}>
+                    {t("Not Now")}
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+          <Text size={200} className="secondary panel-keys-note">
+            <LockClosedRegular />
+            {isLinux ? t("No account. Keys stay in your keyring.") : t("No account. Keys stay in Windows Credential Manager.")}
+          </Text>
+        </>
       ) : (
         <>
-          <div className="panel-header">
-            <Text weight="semibold" size={400}>
-              {t("Upload")}
-            </Text>
-            <div className="inline-row">
-              {(canRequestFiles || destinations.length === 0) && (
-                <Button
-                  appearance="subtle"
-                  size="small"
-                  icon={<MailInboxArrowDownRegular />}
-                  aria-label={t("Request Files…")}
-                  title={t("Request Files…")}
-                  onClick={() => setRequestingFiles(true)}
-                />
+          <AppRow
+            showsMore
+            canRequestFiles={canRequestFiles}
+            canShareTextOnce={canShareTextOnce}
+            onRequestFiles={() => setRequestingFiles(true)}
+            onShareTextOnce={() => setSharingOnce(true)}
+          />
+
+          {/* The destination over its Delete after and Link choices, or a
+              note where its storage can't do them; the card keeps its
+              height either way. */}
+          <div className="panel-card destination-card">
+            <DestinationPicker destinations={destinations} />
+            <div className="destination-card-choices">
+              {showsDeleteAfter || showsLink ? (
+                <>
+                  {showsDeleteAfter && (
+                    <DeleteAfterPicker
+                      destination={currentDestination}
+                      days={deleteAfterDays}
+                      available={rulesActive}
+                      durations={expiryRuleDurations(settings, currentDestination?.id)}
+                      isSettingUp={isSettingUpExpiry}
+                      onSetUp={setUpExpiry}
+                    />
+                  )}
+                  {showsDeleteAfter && showsLink && <span className="choice-divider" aria-hidden="true" />}
+                  {showsLink && <LinkPicker destination={currentDestination} />}
+                </>
+              ) : (
+                <Text size={200} className="secondary destination-card-note">
+                  <InfoRegular />
+                  <span className="ellipsis">{t("Links on this destination are permanent")}</span>
+                </Text>
               )}
-              {canShareTextOnce && (
-                <Button
-                  appearance="subtle"
-                  size="small"
-                  icon={<ChatLockRegular />}
-                  aria-label={t("Share Text Once…")}
-                  title={t("Share Text Once…")}
-                  onClick={() => setSharingOnce(true)}
-                />
-              )}
-              <Button
-                appearance="subtle"
-                size="small"
-                icon={<ScanTextRegular />}
-                aria-label={t("Copy Text from Screen…")}
-                title={t("Copy Text from Screen…")}
-                onClick={() => api.copyTextFromScreen()}
-              />
-              <Button
-                appearance="subtle"
-                size="small"
-                icon={<QrCodeRegular />}
-                aria-label={t("Read QR Code…")}
-                title={t("Read QR Code…")}
-                onClick={() => api.readQrCode()}
-              />
-              <Button
-                appearance="subtle"
-                size="small"
-                icon={<SettingsRegular />}
-                aria-label={t("Settings")}
-                title={t("Settings")}
-                onClick={() => api.openWindow("settings")}
-              />
             </div>
           </div>
-
-          <DestinationPicker destinations={destinations} />
-          {/* Only what the destination's storage can do (not WebDAV). */}
-          {(showsDeleteAfter || showsLink) && (
-            <div className="picker-row">
-              {showsDeleteAfter && (
-                <DeleteAfterPicker
-                  destination={currentDestination}
-                  days={deleteAfterDays}
-                  available={rulesActive}
-                  durations={expiryRuleDurations(settings, currentDestination?.id)}
-                  isSettingUp={isSettingUpExpiry}
-                  onSetUp={setUpExpiry}
-                />
-              )}
-              {showsLink && <LinkPicker destination={currentDestination} />}
-            </div>
-          )}
 
           <div
             className={`dropzone ${isTargeted ? "dropzone-targeted" : ""}`}
             title={t("Hold Alt to rename files before they upload")}
           >
+            <span className="dropzone-circle">{isTargeted ? <ArrowDownRegular fontSize={18} /> : <ArrowUpRegular fontSize={18} />}</span>
+            <Text weight="semibold" className="dropzone-title">
+              {isTargeted ? t("Release to upload") : t("Drop files here")}
+            </Text>
+            <Text size={200} className="secondary ellipsis dropzone-subtitle">
+              {isTargeted && currentDestination
+                ? t("to {0}", destinationLabel(currentDestination, t))
+                : t("The link is copied before the upload finishes")}
+            </Text>
             {isTargeted ? (
-              <>
-                <ArrowDownloadRegular fontSize={28} className="accent" />
-                <Text weight="semibold">{t("Release to upload")}</Text>
-              </>
+              <div className="dropzone-hints">
+                <span className="dropzone-hint">
+                  <kbd>Alt</kbd>
+                  {t("Rename first")}
+                </span>
+                {(settings?.shiftCopiedLink ?? "file") !== "best" && (
+                  <span className="dropzone-hint">
+                    <kbd>Shift</kbd>
+                    {t(copiedLinkLabels[settings?.shiftCopiedLink ?? "file"])}
+                  </span>
+                )}
+              </div>
             ) : (
               <>
-                <ArrowUploadRegular fontSize={28} className="secondary" />
-                <Text weight="semibold">{t("Drop files here")}</Text>
-                <div className="dropzone-buttons">
-                  <Button size="small" icon={<ClipboardPasteRegular />} onClick={(event) => uploadClipboard(event.shiftKey)}>
-                    {t("Paste")}
-                  </Button>
-                  <Button size="small" icon={<FolderOpenRegular />} onClick={(event) => browse(event.altKey, event.shiftKey)}>
-                    {t("Browse")}
-                  </Button>
-                  <Button
-                    size="small"
-                    icon={<ScreenshotRegular />}
+                <div className="dropzone-tiles">
+                  <button type="button" className="dropzone-tile" onClick={(event) => uploadClipboard(event.shiftKey)}>
+                    <ClipboardPasteRegular fontSize={18} />
+                    <span>{t("Paste")}</span>
+                  </button>
+                  <button type="button" className="dropzone-tile" onClick={(event) => browse(event.altKey, event.shiftKey)}>
+                    <FolderOpenRegular fontSize={18} />
+                    <span>{t("Browse")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="dropzone-tile"
                     title={
                       settings?.captureTool === "aktar"
                         ? t("Select an area, a window or the screen and upload it")
@@ -400,18 +411,13 @@ export default function Panel() {
                     }
                     onClick={() => api.captureScreen()}
                   >
-                    {t("Capture")}
-                  </Button>
-                  <RecordButton />
+                    <ScreenshotRegular fontSize={18} />
+                    <span>{t("Capture")}</span>
+                  </button>
+                  <RecordTile />
                 </div>
+                <RoutingHints destinations={destinations} />
               </>
-            )}
-            {/* Always in view while it's on, so it's never forgotten. */}
-            {deleteAfterDays > 0 && (
-              <Text size={200} className="dropzone-expiry">
-                <TimerRegular />
-                {deleteAfterDays === 1 ? t("Deletes after 1 day") : t("Deletes after {0} days", deleteAfterDays)}
-              </Text>
             )}
           </div>
           {notice && (
@@ -419,6 +425,8 @@ export default function Panel() {
               {notice}
             </Text>
           )}
+
+          <RecordingStrip />
 
           <WatchRow />
 
@@ -450,7 +458,7 @@ export default function Panel() {
                 {activeJobs.map((job) => (
                   <JobRow key={job.id} job={job} />
                 ))}
-                {recent.map((record) => (
+                {recent.slice(0, Math.max(1, 4 - activeJobs.length)).map((record) => (
                   <RecentRow
                     key={record.id}
                     record={record}
@@ -468,6 +476,88 @@ export default function Panel() {
       <RequestFilesDialog open={requestingFiles} onClose={() => setRequestingFiles(false)} />
       <ShareOnceDialog open={sharingOnce} onClose={() => setSharingOnce(false)} />
       <PasswordDialog request={names.length === 0 ? (passwords[0] ?? null) : null} onResolved={refreshPasswords} />
+    </div>
+  );
+}
+
+/** The panel's top line: the logo and name (on Linux, whose window title
+ * already says Aktar, "Upload destination"), More and Settings. */
+function AppRow({
+  showsMore,
+  canRequestFiles = false,
+  canShareTextOnce = false,
+  onRequestFiles,
+  onShareTextOnce,
+}: {
+  showsMore: boolean;
+  canRequestFiles?: boolean;
+  canShareTextOnce?: boolean;
+  onRequestFiles?: () => void;
+  onShareTextOnce?: () => void;
+}) {
+  const { t } = useI18n();
+  const items: MenuEntry[] = [
+    ...(canRequestFiles ? [{ label: t("Request Files…"), onClick: () => onRequestFiles?.() }] : []),
+    ...(canShareTextOnce ? [{ label: t("Share Text Once…"), onClick: () => onShareTextOnce?.() }] : []),
+    ...(canRequestFiles || canShareTextOnce ? (["divider"] as MenuEntry[]) : []),
+    { label: t("Copy Text from Screen…"), onClick: () => void api.copyTextFromScreen() },
+    { label: t("Read QR Code…"), onClick: () => void api.readQrCode() },
+  ];
+  return (
+    <div className="panel-header">
+      {isLinux ? (
+        <Text weight="semibold" size={300} className="secondary">
+          {t("Upload destination")}
+        </Text>
+      ) : (
+        <span className="panel-brand">
+          <img src={aktarMark} alt="" width={16} height={12} />
+          <Text weight="semibold" size={400}>
+            Aktar
+          </Text>
+        </span>
+      )}
+      <div className="inline-row">
+        {showsMore && (
+          <Menu>
+            <MenuTrigger disableButtonEnhancement>
+              <Button appearance="subtle" size="small" icon={<MoreCircleRegular />} aria-label={t("More")} title={t("More")} />
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                <MenuEntries items={items} />
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        )}
+        <Button
+          appearance="subtle"
+          size="small"
+          icon={<SettingsRegular />}
+          aria-label={t("Settings")}
+          title={t("Settings")}
+          onClick={() => api.openWindow("settings")}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Where files go when another destination claims them ("Use for"). */
+function RoutingHints({ destinations }: { destinations: DestinationConfig[] }) {
+  const { language } = useI18n();
+  const [hints, setHints] = useState<string[]>([]);
+  useEffect(() => {
+    api.routingHints().then(setHints).catch(() => setHints([]));
+  }, [destinations, language]);
+  if (hints.length === 0) return null;
+  return (
+    <div className="routing-hints">
+      {hints.map((hint) => (
+        <Text key={hint} size={200} className="secondary ellipsis">
+          {hint}
+        </Text>
+      ))}
     </div>
   );
 }
@@ -494,7 +584,7 @@ function RecentCaptures() {
         <CombineDialog open={combining} onClose={() => setCombining(false)} />
       </div>
       <div className="recent-captures">
-        {captures.slice(0, 8).map((capture) => (
+        {captures.slice(0, 4).map((capture) => (
           <CaptureTile key={capture.id} capture={capture} />
         ))}
       </div>
@@ -503,21 +593,38 @@ function RecentCaptures() {
 }
 
 /** Record (the Mac repo's docs/screen-recording.md): the overlay in
- * record mode, or Stop with the time while a recording runs. */
-function RecordButton() {
+ * record mode, or Stop while a recording runs. */
+function RecordTile() {
   const { t } = useI18n();
   const status = useRecordingStatus();
-  if (status) {
-    return (
-      <Button size="small" icon={<StopRegular />} title={t("Stop Recording")} onClick={() => void recordingApi.action("stop")}>
-        {status.elapsed}
-      </Button>
-    );
-  }
   return (
-    <Button size="small" icon={<RecordRegular />} title={t("Record an area, a window or the whole screen")} onClick={() => void recordingApi.toggle()}>
-      {t("Record")}
-    </Button>
+    <button
+      type="button"
+      className="dropzone-tile"
+      title={status ? t("Stop Recording") : t("Record an area, a window or the whole screen")}
+      onClick={() => void (status ? recordingApi.action("stop") : recordingApi.toggle())}
+    >
+      {status ? <StopRegular fontSize={18} className="record-icon" /> : <RecordRegular fontSize={18} className="record-icon" />}
+      <span>{status ? t("Stop") : t("Record")}</span>
+    </button>
+  );
+}
+
+/** While recording: the red dot, the time and Stop. */
+function RecordingStrip() {
+  const { t } = useI18n();
+  const status = useRecordingStatus();
+  if (!status) return null;
+  return (
+    <div className="watch-row">
+      <span className="recording-dot" aria-hidden="true" />
+      <Text size={200} className="ellipsis grow">
+        {t("Recording · {0}", status.elapsed)}
+      </Text>
+      <Button size="small" onClick={() => void recordingApi.action("stop")}>
+        {t("Stop")}
+      </Button>
+    </div>
   );
 }
 
@@ -577,18 +684,16 @@ function StepsRow() {
   if (!steps) return null;
   return (
     <div className="watch-row">
-      <TextNumberListLtrRegular fontSize={18} className={steps.active ? "accent" : "secondary"} />
-      <div className="recent-text">
-        <Text size={200} className="ellipsis">
-          {steps.active ? t("Steps: {0}", steps.steps.length) : t("Steps")}
-        </Text>
-      </div>
+      <TextNumberListLtrRegular fontSize={16} className={steps.active ? "accent" : "secondary"} />
+      <Text size={200} className="ellipsis grow">
+        {steps.active ? t("Steps: {0}", steps.steps.length) : t("Steps")}
+      </Text>
       {steps.active ? (
         <>
           <Button size="small" appearance="subtle" onClick={() => void stepsApi.start()}>
             {t("Show")}
           </Button>
-          <Button size="small" disabled={steps.steps.length === 0} onClick={() => void stepsApi.requestFinish()}>
+          <Button size="small" appearance="primary" disabled={steps.steps.length === 0} onClick={() => void stepsApi.requestFinish()}>
             {t("Finish…")}
           </Button>
         </>
@@ -610,20 +715,22 @@ function WatchRow() {
   const counts = [];
   if (waiting > 0) counts.push(t("{0} waiting", waiting));
   if (uploading > 0) counts.push(t("{0} uploading", uploading));
+  // One folder is named: "Watching “Screenshots”".
+  const enabled = overview.folders.filter((folder) => folder.enabled);
+  const status =
+    !overview.paused && enabled.length === 1 ? t("Watching “{0}”", enabled[0].name) : watchingStatus(overview, t, locale);
   return (
     <>
       <div className="watch-row">
-        <EyeRegular fontSize={18} className={overview.paused ? "secondary" : "accent"} />
-        <div className="recent-text">
-          <Text size={200} className="ellipsis" title={watchingStatus(overview, t, locale)}>
-            {overview.paused ? t("Watching paused") : watchingStatus(overview, t, locale)}
-          </Text>
-          {counts.length > 0 && (
-            <Text size={100} className="secondary ellipsis">
-              {counts.join(" · ")}
-            </Text>
-          )}
-        </div>
+        {overview.paused ? (
+          <PauseCircleRegular fontSize={16} className="warning-icon" />
+        ) : (
+          <EyeRegular fontSize={16} className="accent" />
+        )}
+        <Text size={200} className="ellipsis grow" title={status}>
+          {status}
+          {counts.length > 0 && <span className="secondary"> · {counts.join(" · ")}</span>}
+        </Text>
         <PauseControl overview={overview} size="small" />
       </div>
       <LargeBatchBanners folders={overview.folders} />
@@ -783,55 +890,79 @@ function defaultDestination(destinations: DestinationConfig[]): DestinationConfi
   return destinations.find((destination) => destination.isDefault) ?? destinations[0];
 }
 
+/** "Cloudflare R2 · personal": the provider and, where there is one, the
+ * bucket. */
+function destinationSubtitle(destination: DestinationConfig, t: ReturnType<typeof useI18n>["t"]) {
+  const provider = destinationProviderName(destination, t);
+  const bucket = destination.bucket?.trim();
+  return bucket ? `${provider} · ${bucket}` : provider;
+}
+
 function DestinationPicker({ destinations }: { destinations: DestinationConfig[] }) {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const current = defaultDestination(destinations);
-  // Where files go when another destination claims them ("Use for").
-  const [hints, setHints] = useState<string[]>([]);
-  useEffect(() => {
-    api.routingHints().then(setHints).catch(() => setHints([]));
-  }, [destinations, language]);
   return (
-    <>
-      <div className="destination-picker">
-        <Text size={200} className="secondary">
-          {t("Destination")}
-        </Text>
-        <Menu
-          checkedValues={{ destination: current ? [current.id] : [] }}
-          onCheckedValueChange={(_, data) => {
-            const id = data.checkedItems[0];
-            if (id) api.setDefaultDestination(id);
-          }}
-        >
-          <MenuTrigger disableButtonEnhancement>
-            <Button className="destination-button" icon={<ChevronDownRegular />} iconPosition="after">
-              <span className="ellipsis">{current ? destinationLabel(current, t) : t("No destination")}</span>
-            </Button>
-          </MenuTrigger>
-          <MenuPopover>
-            <MenuList>
-              {destinations.map((destination) => (
-                <MenuItemRadio key={destination.id} name="destination" value={destination.id}>
-                  {destinationLabel(destination, t)}
-                </MenuItemRadio>
-              ))}
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-      </div>
-      {hints.length > 0 && (
-        <div className="routing-hints">
-          {hints.map((hint) => (
-            <Text key={hint} size={200} className="secondary">
-              {hint}
+    <Menu
+      checkedValues={{ destination: current ? [current.id] : [] }}
+      onCheckedValueChange={(_, data) => {
+        const id = data.checkedItems[0];
+        if (id) api.setDefaultDestination(id);
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <button type="button" className="destination-card-main" aria-label={t("Destination")}>
+          <span className="provider-tile">{current ? <ProviderIcon destination={current} /> : <CloudRegular fontSize={18} />}</span>
+          <span className="destination-card-text">
+            <Text weight="semibold" className="ellipsis">
+              {current ? current.name : t("No destination")}
             </Text>
+            {current && (
+              <Text size={200} className="secondary ellipsis">
+                {destinationSubtitle(current, t)}
+              </Text>
+            )}
+          </span>
+          <ChevronUpDownRegular fontSize={16} className="secondary" />
+        </button>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {destinations.map((destination) => (
+            <MenuItemRadio key={destination.id} name="destination" value={destination.id}>
+              {destinationLabel(destination, t)}
+            </MenuItemRadio>
           ))}
-        </div>
-      )}
-    </>
+          <MenuDivider />
+          <MenuItem onClick={() => api.openWindow("settings")}>{t("Add Destination…")}</MenuItem>
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   );
 }
+
+/** The provider tile's icon: a cloud for object storage, a server for
+ * WebDAV, SFTP and the like. */
+function ProviderIcon({ destination }: { destination: DestinationConfig }) {
+  const kind = destination.preset;
+  if (kind === "webdav" || kind === "sftp" || kind === "ftp" || kind === "ftps" || kind === "scp") return <ServerRegular fontSize={18} />;
+  if (kind === "localFolder") return <FolderRegular fontSize={18} />;
+  if (kind === "customHTTP") return <GlobeRegular fontSize={18} />;
+  return <CloudRegular fontSize={18} />;
+}
+
+/** One half of the card's lower row: an icon, the choice and a chevron. */
+const ChoiceButton = forwardRef<
+  HTMLButtonElement,
+  { icon: ReactElement; label: string; warning?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>
+>(function ChoiceButton({ icon, label, warning = false, className, ...props }, ref) {
+  return (
+    <button ref={ref} type="button" className={`choice-button ${warning ? "choice-warning" : ""} ${className ?? ""}`} {...props}>
+      <span className="choice-icon">{icon}</span>
+      <span className="ellipsis grow">{label}</span>
+      <ChevronDownRegular fontSize={12} className="secondary" />
+    </button>
+  );
+});
 
 /** "Delete after", kept for the selected destination: it applies to every
  * upload from the panel, the shortcut, and the tray, not to ones into a
@@ -857,51 +988,45 @@ function DeleteAfterPicker({
   const { t } = useI18n();
   const canSetUp = destination !== undefined;
   return (
-    <div className="destination-picker">
-      <Text size={200} className="secondary">
-        {t("Delete after")}
-      </Text>
-      <Menu
-        checkedValues={{ deleteAfter: [String(days)] }}
-        onCheckedValueChange={(_, data) => {
-          const value = Number(data.checkedItems[0]);
-          if (destination && available && !Number.isNaN(value)) api.setDestinationExpiry(destination.id, value);
-        }}
-      >
-        <MenuTrigger disableButtonEnhancement>
-          <Button
-            className="destination-button"
-            icon={<ChevronDownRegular />}
-            iconPosition="after"
-            aria-label={t("Delete after")}
-          >
-            <span className="ellipsis">{days > 0 ? durationLabel(days, t) : t("Off")}</span>
-          </Button>
-        </MenuTrigger>
-        <MenuPopover>
-          <MenuList>
-            <MenuItemRadio name="deleteAfter" value="0" disabled={!available}>
-              {t("Off")}
+    <Menu
+      checkedValues={{ deleteAfter: [String(days)] }}
+      onCheckedValueChange={(_, data) => {
+        const value = Number(data.checkedItems[0]);
+        if (destination && available && !Number.isNaN(value)) api.setDestinationExpiry(destination.id, value);
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <ChoiceButton
+          icon={<TimerRegular fontSize={14} />}
+          label={days > 0 ? t("Keep {0}", durationLabel(days, t)) : t("Keep forever")}
+          warning={days > 0}
+          aria-label={t("Delete after")}
+          title={t("Delete after")}
+        />
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          <MenuItemRadio name="deleteAfter" value="0" disabled={!available}>
+            {t("Off")}
+          </MenuItemRadio>
+          {(available ? expiryChoices(durations, days) : expiryDurations).map((duration) => (
+            <MenuItemRadio key={duration} name="deleteAfter" value={String(duration)} disabled={!available}>
+              {durationLabel(duration, t)}
             </MenuItemRadio>
-            {(available ? expiryChoices(durations, days) : expiryDurations).map((duration) => (
-              <MenuItemRadio key={duration} name="deleteAfter" value={String(duration)} disabled={!available}>
-                {durationLabel(duration, t)}
-              </MenuItemRadio>
-            ))}
-            {!available && canSetUp && (
-              <>
-                <MenuDivider />
-                {/* Stays open, so "Setting Up…" shows and the durations
-                    turn on in place once it's done. */}
-                <MenuItem persistOnClick disabled={isSettingUp} onClick={onSetUp}>
-                  {isSettingUp ? t("Setting Up…") : t("Set Up Auto-Delete…")}
-                </MenuItem>
-              </>
-            )}
-          </MenuList>
-        </MenuPopover>
-      </Menu>
-    </div>
+          ))}
+          {!available && canSetUp && (
+            <>
+              <MenuDivider />
+              {/* Stays open, so "Setting Up…" shows and the durations
+                  turn on in place once it's done. */}
+              <MenuItem persistOnClick disabled={isSettingUp} onClick={onSetUp}>
+                {isSettingUp ? t("Setting Up…") : t("Set Up Auto-Delete…")}
+              </MenuItem>
+            </>
+          )}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   );
 }
 
@@ -910,107 +1035,162 @@ function LinkPicker({ destination }: { destination: DestinationConfig | undefine
   const { t } = useI18n();
   const current = destination?.temporaryLink ?? null;
   return (
-    <div className="destination-picker">
-      <Text size={200} className="secondary">
-        {t("Link")}
-      </Text>
-      <Menu
-        checkedValues={{ link: [String(current ?? "")] }}
-        onCheckedValueChange={(_, data) => {
-          const value = data.checkedItems[0];
-          if (destination) api.setDestinationLink(destination.id, value ? Number(value) : null);
-        }}
-      >
-        <MenuTrigger disableButtonEnhancement>
-          <Button
-            className="destination-button"
-            icon={<ChevronDownRegular />}
-            iconPosition="after"
-            disabled={!destination}
-            aria-label={t("Link")}
-            title={t(
-              "Copy the public URL after an upload, or a temporary link that stops working after this long. Temporary links also work for private buckets.",
-            )}
-          >
-            <span className="ellipsis">{temporaryLinkLabel(current, t)}</span>
-          </Button>
-        </MenuTrigger>
-        <MenuPopover>
-          <MenuList>
-            <MenuItemRadio name="link" value="">
-              {temporaryLinkLabel(null, t)}
+    <Menu
+      checkedValues={{ link: [String(current ?? "")] }}
+      onCheckedValueChange={(_, data) => {
+        const value = data.checkedItems[0];
+        if (destination) api.setDestinationLink(destination.id, value ? Number(value) : null);
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <ChoiceButton
+          icon={<LinkRegular fontSize={14} />}
+          label={current === null ? t("Public link") : t("Link: {0}", temporaryLinkLabel(current, t))}
+          disabled={!destination}
+          aria-label={t("Link")}
+          title={t(
+            "Copy the public URL after an upload, or a temporary link that stops working after this long. Temporary links also work for private buckets.",
+          )}
+        />
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          <MenuItemRadio name="link" value="">
+            {temporaryLinkLabel(null, t)}
+          </MenuItemRadio>
+          {temporaryLinkDurations.map((seconds) => (
+            <MenuItemRadio key={seconds} name="link" value={String(seconds)}>
+              {temporaryLinkLabel(seconds, t)}
             </MenuItemRadio>
-            {temporaryLinkDurations.map((seconds) => (
-              <MenuItemRadio key={seconds} name="link" value={String(seconds)}>
-                {temporaryLinkLabel(seconds, t)}
-              </MenuItemRadio>
-            ))}
-          </MenuList>
-        </MenuPopover>
-      </Menu>
-    </div>
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
   );
 }
 
 function JobRow({ job }: { job: Job }) {
   const { t } = useI18n();
-  const failed = job.state.kind === "failed";
-  const cancelLabel = failed ? t("Remove") : job.linkCopied ? t("Cancel and take back the copied link") : t("Cancel");
+  const state = job.state;
+  const cancelLabel = job.linkCopied ? t("Cancel and take back the copied link") : t("Cancel");
+  const busy = state.kind === "uploading" || state.kind === "converting";
+  const percent = busy ? Math.round(state.progress * 100) : 0;
+  let status: ReactElement;
+  if (state.kind === "offline") {
+    status = (
+      <RowStatus tone="warning" icon={<WifiOffRegular fontSize={12} />} title={state.message}>
+        {job.linkCopied ? t("Waiting for connection · link copied") : t("Waiting for a connection")}
+      </RowStatus>
+    );
+  } else if (state.kind === "failed") {
+    status = (
+      <RowStatus tone="danger" icon={<WarningRegular fontSize={12} />} title={state.message}>
+        {t("Failed · {0}", state.message)}
+      </RowStatus>
+    );
+  } else if (state.kind === "uploading" && job.linkCopied && !job.downloading && !state.resuming) {
+    status = (
+      <RowStatus tone="accent" icon={<CheckmarkRegular fontSize={12} />}>
+        {t("Link copied · uploading {0}%", percent)}
+      </RowStatus>
+    );
+  } else if (state.kind === "uploading" && !job.downloading && !state.resuming) {
+    status = <RowStatus>{t("Uploading · {0}%", percent)}</RowStatus>;
+  } else if (state.kind === "waiting") {
+    status = <RowStatus>{job.source ? t("Watched: {0}", job.source) : t("Waiting")}</RowStatus>;
+  } else {
+    status = <JobStatusLine job={job} />;
+  }
   return (
-    <div className="recent-row">
-      <div className="thumb thumb-icon" style={{ width: 32, height: 32, borderRadius: 6 }}>
+    <div className={`recent-row ${busy || state.kind === "waiting" ? "recent-row-tall" : ""}`}>
+      <div className="thumb thumb-icon panel-thumb">
         <FileIcon filename={job.filename} size={16} />
       </div>
       <div className="recent-text">
-        <Text size={200} className="ellipsis">
-          {job.filename}
-        </Text>
-        {job.source && (
-          <Text size={100} className="secondary ellipsis">
-            {t("Watched: {0}", job.source)}
-          </Text>
+        <span className="ellipsis recent-name">{job.filename}</span>
+        {status}
+        {(busy || state.kind === "waiting") && (
+          <ProgressBar thickness="medium" className="row-progress" value={busy && state.progress > 0 ? state.progress : undefined} />
         )}
-        {job.state.kind === "uploading" || job.state.kind === "waiting" || job.state.kind === "converting" ? (
-          <>
-            <ProgressBar
-              thickness="medium"
-              value={(job.state.kind === "uploading" || job.state.kind === "converting") && job.state.progress > 0 ? job.state.progress : undefined}
-            />
-            <JobStatusLine job={job} />
-          </>
-        ) : job.state.kind === "offline" ? (
-          <div className="inline-row">
-            <WifiOffRegular fontSize={12} className="secondary" />
-            <Text size={100} className="secondary ellipsis" title={job.state.message}>
-              {t("Waiting for a connection")}
-            </Text>
-            <Link className="small-link" onClick={() => api.retryJob(job.id)}>
-              {t("Retry")}
-            </Link>
-          </div>
-        ) : job.state.kind === "failed" ? (
-          <div className="inline-row">
-            <Text size={100} className="text-error ellipsis" title={job.state.message}>
-              {t("Upload failed")}
-            </Text>
-            <Link className="small-link" onClick={() => api.retryJob(job.id)}>
-              {t("Retry")}
-            </Link>
-          </div>
-        ) : null}
       </div>
-      <Button
-        size="small"
-        appearance="subtle"
-        icon={<DismissRegular />}
-        aria-label={cancelLabel}
-        title={cancelLabel}
-        onClick={() => (failed ? api.dismissJob(job.id) : api.cancelJob(job.id))}
-      />
+      {(state.kind === "failed" || state.kind === "offline") && (
+        <Button size="small" onClick={() => api.retryJob(job.id)}>
+          {t("Retry")}
+        </Button>
+      )}
+      {state.kind === "failed" ? (
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Button size="small" appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("More")} />
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuItem onClick={() => void api.copyText(state.message)}>{t("Copy Error")}</MenuItem>
+              <MenuDivider />
+              <MenuItem onClick={() => api.dismissJob(job.id)}>{t("Remove")}</MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
+      ) : (
+        <Button
+          size="small"
+          appearance="subtle"
+          icon={<DismissRegular />}
+          aria-label={cancelLabel}
+          title={cancelLabel}
+          onClick={() => api.cancelJob(job.id)}
+        />
+      )}
     </div>
   );
 }
 
+/** A row's second line: an optional icon and the text, in one colour. */
+function RowStatus({
+  tone,
+  icon,
+  title,
+  children,
+}: {
+  tone?: "accent" | "warning" | "danger" | "success";
+  icon?: ReactElement;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className={`row-status ${tone ? `row-status-${tone}` : "secondary"}`} title={title ?? (typeof children === "string" ? children : undefined)}>
+      {icon}
+      <span className="ellipsis">{children}</span>
+    </span>
+  );
+}
+
+/** "Undo · 8s", counting down the 10 seconds Undo lasts (longer while the
+ * upload's other files still go, so it stops at 0 then). */
+function UndoLink({ onUndo }: { onUndo: () => void }) {
+  const { t } = useI18n();
+  const [shownAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
+  const left = Math.max(0, 10 - (now - shownAt) / 1000);
+  return (
+    <button
+      type="button"
+      className="undo-link"
+      title={t("Delete this upload and its short link, and put back what was on the clipboard")}
+      onClick={onUndo}
+    >
+      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <circle cx="5" cy="5" r="4" className="undo-ring-track" />
+        <circle cx="5" cy="5" r="4" className="undo-ring" strokeDasharray={`${(left / 10) * 25.13} 25.13`} transform="rotate(-90 5 5)" />
+      </svg>
+      {t("Undo · {0}s", Math.ceil(left))}
+    </button>
+  );
+}
 
 function RecentRow({
   record,
@@ -1058,33 +1238,32 @@ function RecentRow({
 
   return (
     <div className="recent-row">
-      <Thumbnail record={record} size={32} />
-      <button type="button" className="recent-text plain-button" onClick={() => copy("url")} title={t("Copy URL")}>
-        <Text size={200} className="ellipsis">
-          {record.localFilename}
-        </Text>
-        <span className="inline-row recent-subtitle">
-          <Text size={100} className="secondary ellipsis">
-            {withoutScheme(recordLink(record))}
-          </Text>
-          <ExpiryBadge expiresAt={record.expiresAt} />
-        </span>
-      </button>
+      <Thumbnail record={record} size={36} />
+      <div className="recent-text">
+        <button type="button" className="plain-button recent-name-button" onClick={() => copy("url")} title={t("Copy URL")}>
+          <span className="ellipsis recent-name">{record.localFilename}</span>
+        </button>
+        {undoable ? (
+          // Under the name, never in Copy's place: a click meant for Copy
+          // mustn't delete the upload.
+          <span className="inline-row recent-subtitle">
+            <RowStatus tone="success" icon={<CheckmarkCircleRegular fontSize={12} />}>
+              {t("Link copied")}
+            </RowStatus>
+            <UndoLink onUndo={() => api.undoUpload(record.id).catch((error) => onError(errorMessage(error)))} />
+          </span>
+        ) : (
+          <span className="inline-row recent-subtitle">
+            <Text size={100} className="secondary ellipsis mono recent-url">
+              {withoutScheme(recordLink(record))}
+            </Text>
+            <ExpiryBadge expiresAt={record.expiresAt} />
+          </span>
+        )}
+      </div>
       <Button size="small" onClick={() => copy("url")}>
         {t("Copy")}
       </Button>
-      {/* Next to Copy, never in its place: a click meant for Copy mustn't
-          delete the upload. */}
-      {undoable && (
-        <Button
-          size="small"
-          appearance="subtle"
-          title={t("Delete this upload and its short link, and put back what was on the clipboard")}
-          onClick={() => api.undoUpload(record.id).catch((error) => onError(errorMessage(error)))}
-        >
-          {t("Undo")}
-        </Button>
-      )}
       <Menu>
         <MenuTrigger disableButtonEnhancement>
           <Button size="small" appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("More")} />

@@ -274,24 +274,55 @@ body {
   color: var(--colorNeutralForeground3);
 }
 
-/* Tray panel */
+/* Tray panel: the app row, the destination card, the dropzone, the
+   status strips and the recent uploads. 340 px wide; Windows draws Fluent
+   2 proportions, Linux Breeze ones (the radius variables above). */
 
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px;
+  gap: 10px;
+  padding: 12px;
   border: 1px solid transparent;
+  background: var(--colorNeutralBackground2);
+}
+
+.panel-card {
+  border-radius: var(--aktar-radius-card);
+  border: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
 }
 
 .panel-empty {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 8px;
+  padding: 16px;
 }
 
-.panel-empty button {
-  margin-top: 4px;
+.panel-empty > button {
+  align-self: stretch;
+}
+
+.panel-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--aktar-signal-soft);
+  color: var(--aktar-signal-text-on-soft);
+  margin-bottom: 4px;
+}
+
+.panel-keys-note {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 .panel-sharex {
@@ -300,66 +331,241 @@ body {
   gap: 4px;
   margin-top: 8px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--aktar-radius-card);
   background: var(--colorNeutralBackground3);
+  text-align: left;
+  align-self: stretch;
 }
 
 .panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 28px;
 }
 
-.picker-row {
-  display: flex;
-  gap: 8px;
+.panel-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 2px;
 }
 
-.destination-picker {
+.destination-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  overflow: hidden;
+}
+
+.destination-card-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.destination-card-main:hover,
+.choice-button:hover:not(:disabled) {
+  background: var(--colorSubtleBackgroundHover);
+}
+
+.provider-tile {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--aktar-radius-control);
+  background: var(--aktar-signal-soft);
+  color: var(--aktar-signal-text-on-soft);
+}
+
+.destination-card-text {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
 }
 
+.destination-card-choices {
+  display: flex;
+  align-items: center;
+  height: 34px;
+}
 
-.destination-button {
-  justify-content: space-between;
-  width: 100%;
-  font-weight: var(--fontWeightRegular);
+.choice-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  font-size: var(--fontSizeBase200);
+  text-align: left;
+  cursor: pointer;
+}
+
+.choice-button:disabled {
+  color: var(--colorNeutralForegroundDisabled);
+  cursor: default;
+}
+
+.choice-icon {
+  display: flex;
+  color: var(--colorNeutralForeground3);
+}
+
+.choice-warning,
+.choice-warning .choice-icon {
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+
+.choice-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--colorNeutralStroke2);
+}
+
+.destination-card-note {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px;
 }
 
 .dropzone {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 18px 12px;
-  border-radius: 8px;
-  border: 1px dashed var(--colorNeutralStroke1);
+  padding: 16px 12px 12px;
+  border-radius: var(--aktar-radius-surface);
+  border: 1px dashed var(--colorNeutralForeground3);
   background: var(--colorNeutralBackground2);
-  transition: background 120ms, border-color 120ms;
+  transition: background 150ms, border-color 150ms;
 }
 
 .dropzone-targeted {
   border: 2px solid var(--colorBrandStroke1);
-  background: var(--colorBrandBackground2);
-  padding: 17px 11px;
+  background: var(--aktar-signal-soft);
+  padding: 15px 11px 11px;
 }
 
-.dropzone-buttons {
+.dropzone-circle {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--aktar-signal-soft);
+  color: var(--aktar-signal-text-on-soft);
+}
+
+.dropzone-targeted .dropzone-circle {
+  background: var(--colorBrandBackground);
+  color: var(--colorNeutralForegroundOnBrand);
+}
+
+.dropzone-title {
+  margin-top: 8px;
+}
+
+.dropzone-subtitle {
+  max-width: 100%;
+  margin-top: 2px;
+}
+
+.dropzone-tiles,
+.dropzone-hints {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.dropzone-hints {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dropzone-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 52px;
+  padding: 0 4px;
+  border-radius: var(--aktar-radius-control);
+  border: 1px solid var(--colorNeutralStroke1);
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  font-size: var(--fontSizeBase200);
+  cursor: pointer;
+}
+
+.dropzone-tile:hover {
+  background: var(--colorNeutralBackground1Hover);
+}
+
+.dropzone-tile:active {
+  background: var(--colorNeutralBackground1Pressed);
+}
+
+.dropzone-tile span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropzone-tile .record-icon {
+  color: var(--aktar-danger-fill);
+}
+
+.dropzone-hint {
+  display: flex;
+  align-items: center;
   justify-content: center;
   gap: 8px;
+  height: 52px;
+  border-radius: var(--aktar-radius-control);
+  border: 1px dashed var(--colorBrandForeground1);
+  font-size: var(--fontSizeBase200);
 }
 
-.dropzone-expiry {
-  display: inline-flex !important;
+.dropzone-hint kbd {
+  min-width: 22px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground3);
+  font: inherit;
+  font-size: var(--fontSizeBase100);
+}
+
+.dropzone .routing-hints {
   align-items: center;
-  gap: 4px;
-  color: var(--colorPaletteDarkOrangeForeground1);
+  max-width: 100%;
+  margin-top: 8px;
 }
 
 .expiry-badge {
@@ -376,20 +582,20 @@ body {
 }
 
 .panel-notice {
-  margin-top: -6px;
+  margin-top: -4px;
   text-align: center;
 }
 
 .recent {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .recent-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   max-height: 320px;
   overflow-y: auto;
 }
@@ -398,6 +604,7 @@ body {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  padding: 0 4px;
 }
 
 .recent-empty {
@@ -411,8 +618,25 @@ body {
 .recent-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 2px 0 4px;
+}
+
+.recent-row-tall {
+  min-height: 62px;
+}
+
+.recent-row .thumb {
+  border-radius: var(--aktar-radius-thumb);
+}
+
+.panel-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--aktar-radius-thumb);
+  border: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
 }
 
 .recent-text {
@@ -421,7 +645,96 @@ body {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  gap: 2px;
+  gap: 1px;
+}
+
+.recent-name {
+  display: block;
+  font-size: var(--fontSizeBase300);
+  line-height: var(--lineHeightBase300);
+}
+
+.recent-name-button {
+  display: flex;
+  min-width: 0;
+  text-align: left;
+}
+
+.recent-url {
+  font-size: 11.5px;
+}
+
+.row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--fontSizeBase100);
+  line-height: var(--lineHeightBase100);
+}
+
+.row-status-accent {
+  color: var(--colorBrandForeground1);
+}
+
+.row-status-warning {
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+
+.row-status-danger {
+  color: var(--colorPaletteRedForeground1);
+}
+
+.row-status-success {
+  color: var(--colorPaletteGreenForeground1);
+}
+
+.row-progress {
+  margin-top: 5px;
+}
+
+.undo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--colorBrandForeground1);
+  font: inherit;
+  font-size: var(--fontSizeBase100);
+  font-weight: var(--fontWeightSemibold);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.undo-ring-track,
+.undo-ring {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.undo-ring-track {
+  stroke: var(--colorNeutralStroke2);
+}
+
+.undo-ring {
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.recording-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: var(--aktar-danger-fill);
+}
+
+.warning-icon {
+  color: var(--aktar-warning-icon);
 }
 
 .small-link {
@@ -1490,16 +1803,21 @@ body {
   flex-shrink: 0;
 }
 
-/* The panel's "Watching 2 folders" row. */
+/* The panel's status strips: "Watching “Screenshots”", Steps, Recording. */
 .watch-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  padding: 4px 8px;
-  border-radius: var(--borderRadiusMedium);
+  min-height: 36px;
+  padding: 0 5px 0 10px;
+  border-radius: var(--aktar-radius-card);
   background: var(--colorNeutralBackground1);
   border: 1px solid var(--colorNeutralStroke2);
+}
+
+.watch-row .grow {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Short links: the custom HTTP request's fields, the ShareX consent
@@ -2343,16 +2661,18 @@ html.overlay .app {
 }
 
 .recent-captures {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
+}
+.combine-picker .recent-capture {
+  width: 72px;
 }
 .recent-capture {
   position: relative;
   flex: none;
-  width: 72px;
-  height: 48px;
+  width: 100%;
+  height: 44px;
   border-radius: 6px;
   overflow: hidden;
   border: 1px solid var(--colorNeutralStroke2);
@@ -2996,4 +3316,15 @@ html.overlay .app {
   align-items: center;
   gap: 10px;
   padding: 0 12px 8px;
+}
+
+.choice-button .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-status svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
 }
