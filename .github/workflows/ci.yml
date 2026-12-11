@@ -76,7 +76,10 @@ jobs:
           # cmake and libclang build whisper.cpp (whisper-rs, local transcripts);
           # windows-latest has both already (Visual Studio's CMake, LLVM).
           # GStreamer's headers: screen recording and video conversion.
+          # libgstreamer1.0-dev needs libunwind-dev, which conflicts with the
+          # runner's preinstalled libunwind-14-dev (LLVM), so that goes first.
           sudo apt-get update
+          sudo apt-get remove -y libunwind-14-dev || true
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev cmake libclang-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
