@@ -90,6 +90,55 @@ let history: UploadRecord[] = [
   ...(index === 0 ? { source: "watchedFolder:W1", sourceName: "Screenshots" } : {}),
 }));
 
+/** ?archive fills the history with a few months of uploads over three
+ * destinations, for the Library's layouts. */
+const archiveScene = new URLSearchParams(window.location.search).has("archive");
+if (archiveScene) {
+  destinations.push({
+    id: "D3",
+    name: "Home NAS",
+    preset: "webdav",
+    endpoint: "https://nas.local/remote.php/dav",
+    region: "",
+    bucket: "",
+    publicBaseURL: "https://nas.local/uploads",
+    objectPathTemplate: "{year}/{month}/{short}.{ext}",
+    forcePathStyle: false,
+    isDefault: false,
+  });
+  const kinds: [string, string, number][] = [
+    ["png", "image/png", 640_000],
+    ["jpg", "image/jpeg", 1_400_000],
+    ["mp4", "video/mp4", 28_000_000],
+    ["pdf", "application/pdf", 220_000],
+    ["mov", "video/quicktime", 48_000_000],
+    ["md", "text/markdown", 4_000],
+    ["zip", "application/zip", 140_000_000],
+    ["png", "image/png", 310_000],
+  ];
+  const names = ["launch-hero", "Screen Recording", "design-review", "invoice-december", "onboarding-v2", "release-notes", "backup", "og-card", "palette", "app-icon", "demo-walkthrough", "pricing-table"];
+  for (let index = 0; index < 64; index++) {
+    const [extension, mimeType, size] = kinds[index % kinds.length];
+    const destinationId = index % 5 === 3 ? "D2" : index % 7 === 4 ? "D3" : "D1";
+    const createdAt = now - (3 + index * index * 0.9) * hour;
+    const name = `${names[index % names.length]}${index >= names.length ? `-${index}` : ""}.${extension}`;
+    history.push({
+      id: `A${index}`,
+      localFilename: name,
+      objectKey: `2026/${String(new Date(createdAt).getMonth() + 1).padStart(2, "0")}/${name}`,
+      publicUrl: mimeType.startsWith("image/") ? photo(10 + (index % 60)) : `https://files.example.com/${name}`,
+      destinationId,
+      destinationName: destinations.find((destination) => destination.id === destinationId)!.name,
+      mimeType,
+      byteSize: Math.round(size * (0.6 + ((index * 37) % 10) / 10)),
+      createdAt,
+      expiresAt: null,
+      hasThumbnail: false,
+    });
+  }
+  history.sort((a, b) => b.createdAt - a.createdAt);
+}
+
 let jobs: Job[] = storeScene
   ? [{ id: "J1", filename: "screen-recording.mp4", destinationId: "D1", destinationName: "Screenshots", state: { kind: "uploading", progress: 0.62, resuming: false } }]
   : [
@@ -202,6 +251,10 @@ const localApi: LocalApiState = {
   ],
   keepAccessLog: true,
 };
+
+/** ?view=grid opens the Library in that layout (its Default view). */
+const viewParam = new URLSearchParams(window.location.search).get("view");
+if (viewParam) settings = { ...settings, libraryView: viewParam };
 
 const update: UpdateStatus = storeScene
   ? { kind: "idle" }
@@ -323,6 +376,16 @@ const mockMembers = new Map<string, Set<string>>([
   ["C1", new Set(["R2", "R5"])],
 ]);
 const mockStars = new Map<string, number>([["R2", now - hour]]);
+if (archiveScene) {
+  mockGroups.push({ id: "C2", kind: "collection", name: "Bug reports", color: null }, { id: "C3", kind: "collection", name: "Onboarding videos", color: null });
+  ["A0", "A1", "A7", "A9"].forEach((id) => mockMembers.get("C1")!.add(id));
+  mockMembers.set("C2", new Set(["A2", "A5", "A8"]));
+  mockMembers.set("C3", new Set(["A4", "A10", "A12"]));
+  ["A0", "A3", "A9"].forEach((id) => mockMembers.get("T2")!.add(id));
+  ["A2", "A5"].forEach((id) => mockMembers.get("T1")!.add(id));
+  mockStars.set("A0", now - hour);
+  mockStars.set("A5", now - hour);
+}
 const mockNotes = new Map<string, string>([["R0", "Crash on save after the 0.21 update. Steps in the ticket."]]);
 /** Text "found in images" for the mock search. */
 const mockImageText: Record<string, string> = { R0: "Error 0x80070005\nAccess is denied", R2: "Çalışma takvimi 2026" };
@@ -743,6 +806,14 @@ export function installMockBackend(route: string) {
           return 12;
         case "text_index_clear":
           return null;
+        case "link_health_overview":
+          return {
+            entries: archiveScene ? { A3: { state: "not-found", broken: true, label: "Not found (404)", checkedAt: now } } : {},
+            running: false,
+            done: 0,
+            total: 0,
+            lastRun: null,
+          };
         case "list_history":
           return history.map(withLibrary);
         case "load_record_thumbnail":

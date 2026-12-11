@@ -93,6 +93,10 @@ pub struct Settings {
     /// (`text_format`). An unknown value reads as plain text.
     #[serde(deserialize_with = "crate::text_format::lenient")]
     pub text_format: crate::text_format::TextFormat,
+    /// Library > Default view: the layout a new Library window opens in
+    /// (`LIBRARY_VIEWS`); none is the standard one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_view: Option<String>,
     /// Each destination's own "Upload clipboard to this destination"
     /// shortcut, by destination ID. Kept here rather than with the
     /// destination, so it never goes along to another device.
@@ -186,6 +190,7 @@ impl Default for Settings {
             transcribe_videos: false,
             transcript_language: None,
             text_format: crate::text_format::TextFormat::Plain,
+            library_view: None,
             destination_shortcuts: BTreeMap::new(),
             reuse_duplicate_links: true,
             copy_link_right_away: true,
@@ -239,7 +244,14 @@ pub struct SettingsPatch {
     /// An empty string is Automatic.
     pub transcript_language: Option<String>,
     pub recording: Option<crate::recording::RecordingSettings>,
+    /// An empty string (or "standard") is the standard view.
+    pub library_view: Option<String>,
 }
+
+/// The Library's layouts other than the standard one.
+pub const LIBRARY_VIEWS: [&str; 12] = [
+    "grid", "table", "wall", "timeline", "calendar", "board", "viewer", "columns", "collections", "overview", "storage", "photos",
+];
 
 /// Settings > Recording; one this version can't read is the defaults.
 fn lenient_recording<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<crate::recording::RecordingSettings, D::Error> {
@@ -364,6 +376,9 @@ impl SettingsStore {
             }
             if let Some(value) = patch.text_format {
                 settings.text_format = value;
+            }
+            if let Some(value) = patch.library_view {
+                settings.library_view = LIBRARY_VIEWS.contains(&value.as_str()).then_some(value);
             }
             if let Some(value) = patch.delete_after_days.filter(|days| *days == 0 || crate::expiry::is_valid(*days)) {
                 settings.delete_after_days = value;

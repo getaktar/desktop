@@ -1002,6 +1002,9 @@ export interface Settings {
   /** What Copy Text from Screen copies (the Mac repo's
    * docs/text-from-screen.md, "Formats"); missing is plain text. */
   textFormat?: TextFormat;
+  /** Library > Default view: the layout a new Library window opens in;
+   * missing is the standard one. */
+  libraryView?: string | null;
   /** Statistics' Set Price, by destination ID. */
   statsPriceOverrides?: Record<string, { perGBMonth: number; currency: "USD" | "EUR"; baseMonthly: number | null }>;
   /** The last lifecycle rules check of each destination, by ID. Left out
@@ -1075,6 +1078,8 @@ export type SettingsPatch = Partial<
   captureFolder?: string;
   /** An empty string is Automatic. */
   transcriptLanguage?: string;
+  /** An empty string is the standard view. */
+  libraryView?: string;
 };
 
 /** "After a capture" (the Mac repo's docs/capture-editor.md). */

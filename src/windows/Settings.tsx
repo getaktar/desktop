@@ -71,6 +71,7 @@ import { SyncSettings } from "./settings/Sync";
 import { ApiTokensSection } from "./settings/ApiTokens";
 import { useSyncStatus } from "../lib/sync";
 import { isLinux } from "../lib/platform";
+import { layoutChoices } from "./library/layouts";
 
 type TabName = "general" | "destinations" | "watched" | "sync" | "output" | "recording" | "capture" | "integrations" | "about";
 
@@ -301,6 +302,20 @@ function GeneralSettings() {
             checked={settings.checkLinksDaily ?? true}
             onChange={(value) => api.updateSettings({ checkLinksDaily: value })}
           />
+        </Card>
+      </SettingsSection>
+
+      <SettingsSection title={t("Library")}>
+        <Card>
+          <CardRow title={t("Default view")} subtitle={t("The view a new Library window opens in. Each window remembers the view you pick there.")}>
+            <Select value={settings.libraryView ?? "standard"} onChange={(_, data) => api.updateSettings({ libraryView: data.value === "standard" ? "" : data.value })}>
+              {layoutChoices(t).map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </Select>
+          </CardRow>
         </Card>
       </SettingsSection>
 

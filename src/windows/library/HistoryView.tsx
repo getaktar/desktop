@@ -85,6 +85,8 @@ import {
   TagsEditor,
 } from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
+import { HistoryLayouts } from "./HistoryLayouts";
+import { ViewMenuButton, type LibraryLayout } from "./layouts";
 
 /** What the History list is narrowed to from the Library sidebar. */
 export type LibraryFilter = { kind: "starred" } | { kind: "broken" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
@@ -115,7 +117,12 @@ export function HistoryView({
   overview,
   selectRequest,
   onSelectHandled,
+  layout,
+  onLayout,
 }: {
+  /** Standard, or one of the layouts over the History list. */
+  layout: LibraryLayout;
+  onLayout: (layout: LibraryLayout) => void;
   active: boolean;
   filter: LibraryFilter | null;
   onClearFilter: () => void;
@@ -239,12 +246,14 @@ export function HistoryView({
   const selection = useSelection(ids);
   const selectedRecords = filtered.filter((record) => selection.selected.has(record.id));
 
-  // Select the newest upload when nothing is selected yet.
+  // Select the newest upload when nothing is selected yet, where the
+  // layout has a details pane to fill.
   const selectionIsEmpty = selection.selected.size === 0;
   const selectRecords = selection.set;
+  const fillsDetails = layout === "standard" || layout === "grid" || layout === "viewer";
   useEffect(() => {
-    if (selectionIsEmpty && ids.length > 0) selectRecords([ids[0]]);
-  }, [ids, selectionIsEmpty, selectRecords]);
+    if (fillsDetails && selectionIsEmpty && ids.length > 0) selectRecords([ids[0]]);
+  }, [ids, selectionIsEmpty, selectRecords, fillsDetails]);
 
   // Asked from elsewhere (a gallery, Statistics): those uploads selected.
   useEffect(() => {
@@ -439,9 +448,11 @@ export function HistoryView({
         chooseAndUpload();
       } else if (typing || document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) {
         return;
-      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        const id = selection.move(event.key === "ArrowDown" ? 1 : -1);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp" || (layout !== "standard" && (event.key === "ArrowLeft" || event.key === "ArrowRight"))) {
+        const id = selection.move(event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1);
         if (id) document.getElementById(`record-${id}`)?.scrollIntoView({ block: "nearest" });
+      } else if (event.key === " " && layout === "viewer" && selectedRecords.length === 1) {
+        setZoomed(selectedRecords[0]);
       } else if (event.ctrlKey && event.key.toLowerCase() === "c" && selectedRecords.length === 1 && !hasTextSelection()) {
         api.copyText(recordLink(selectedRecords[0]));
       } else if (event.ctrlKey && event.key.toLowerCase() === "a") {
@@ -528,12 +539,55 @@ export function HistoryView({
   };
 
   return (
-    <div className="library-content-and-detail" hidden={!active}>
+    <div className={layout === "standard" ? "library-content-and-detail" : "library-layout"} hidden={!active}>
+      {layout !== "standard" ? (
+        <HistoryLayouts
+          layout={layout}
+          onLayout={onLayout}
+          title={filterLabelText ?? t("History")}
+          records={filtered}
+          jobs={activeJobs}
+          selection={selection}
+          selectedRecords={selectedRecords}
+          tags={tags}
+          collections={collections}
+          destinations={destinations}
+          linkHealth={linkHealth}
+          searchText={searchText}
+          onSearch={setSearchText}
+          isEmpty={records.length === 0}
+          narrowed={!!query || !!filter || !!destinationFilter || deviceFilter !== "all"}
+          onClearNarrowing={() => {
+            setSearchText("");
+            setDestinationFilter(null);
+            setDeviceFilter("all");
+            onClearFilter();
+          }}
+          onUpload={chooseAndUpload}
+          onContextMenu={(record, event) => {
+            event.preventDefault();
+            if (!selection.selected.has(record.id)) selection.set([record.id]);
+            setContextMenu({ x: event.clientX, y: event.clientY, items: recordMenu(record) });
+          }}
+          onMenuAt={(record, x, y) => setContextMenu({ x, y, items: recordMenu(record) })}
+          copy={(targets) => copyAll(targets, settings?.outputMode ?? "url")}
+          showQr={setQrRecord}
+          zoom={setZoomed}
+          trashable={deletable}
+          trash={startDelete}
+          tag={setTaggingIds}
+          collect={(targets, collection) => void addToCollection(targets, collection, bulk, t, setLibraryError)}
+          newCollection={setNewCollectionFor}
+          gallery={(targets) => void bulk.start({ kind: "gallery", ids: targets })}
+        />
+      ) : (
+      <>
       <section className="library-list">
         <div className="toolbar">
           <Text weight="semibold" size={400} className="toolbar-title">
             {t("Library")}
           </Text>
+          <ViewMenuButton layout={layout} onChange={onLayout} />
           <Button appearance="subtle" icon={<AddRegular />} onClick={chooseAndUpload}>
             {t("Upload")}
           </Button>
@@ -763,6 +817,8 @@ export function HistoryView({
           </div>
         )}
       </section>
+      </>
+      )}
 
       <ContextMenu state={contextMenu} onClose={() => setContextMenu(null)} />
       <EditGalleryDialog target={editingGallery} onClose={() => setEditingGallery(null)} />

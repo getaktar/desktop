@@ -16,13 +16,14 @@ import {
   TagRegular,
 } from "@fluentui/react-icons";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ConfirmDialog, ContextMenu, PromptDialog, type ContextMenuState, type MenuEntry } from "../components/Dialogs";
 import { ProviderIcon } from "../components/FileVisuals";
 import { api, errorMessage, events, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
-import { storageLocation } from "../lib/format";
-import { useDestinations, useHistory, useLibraryOverview, useTauriEvent } from "../lib/hooks";
+import { formatRecord, storageLocation } from "../lib/format";
+import { useDestinations, useHistory, useJobs, useLibraryOverview, useRequests, useSettings, useTauriEvent } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { libraryApi, libraryErrorMessage, tagColors, type CommandError, type Group } from "../lib/library";
 import { BucketView } from "./library/BucketView";
@@ -35,6 +36,8 @@ import { StatisticsView } from "./library/StatisticsView";
 import { TrashView } from "./library/TrashView";
 import { SyncStatusButton } from "./library/SyncStatusButton";
 import { useLinkHealth } from "../lib/linkHealth";
+import { GlobalLayouts } from "./library/GlobalLayouts";
+import { historyLayouts, layoutForDigit, sidebarless, useLibraryLayout, type LibraryLayout } from "./library/layouts";
 
 type Source =
   | { kind: "history"; filter: LibraryFilter | null }
@@ -66,6 +69,10 @@ export default function Library() {
   const [source, setSource] = useState<Source>({ kind: "history", filter: null });
   const [overview] = useLibraryOverview();
   const [records] = useHistory();
+  const [jobs] = useJobs();
+  const [requests] = useRequests();
+  const [settings] = useSettings();
+  const [layout, setLayoutState] = useLibraryLayout();
   const bulk = useBulkActions();
   const [tagsOpen, setTagsOpen] = useState(true);
   const [selectRequest, setSelectRequest] = useState<string[] | null>(null);
@@ -142,6 +149,44 @@ export default function Library() {
       setSource({ kind: "history", filter: null });
     }
   }, [overview, source]);
+
+  /** A layout without the sidebar shows History: nothing else could be
+   * reached from it. */
+  const setLayout = useCallback(
+    (next: LibraryLayout) => {
+      if (sidebarless.has(next) && sourceRef.current.kind !== "history") setSource({ kind: "history", filter: null });
+      setLayoutState(next);
+    },
+    [setLayoutState],
+  );
+
+  // Ctrl+0 is the standard layout, Ctrl+1 to Ctrl+9 the next nine.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || !/^[0-9]$/.test(event.key)) return;
+      const next = layoutForDigit(Number(event.key));
+      if (!next) return;
+      event.preventDefault();
+      setLayout(next);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setLayout]);
+
+  // Picking something in the sidebar while a whole-library layout shows
+  // goes back to the standard one, which shows it.
+  const shownSource = useRef(source);
+  useEffect(() => {
+    if (shownSource.current !== source && !historyLayouts.has(layout)) setLayoutState("standard");
+    shownSource.current = source;
+  }, [source]);
+
+  const isGlobal = !historyLayouts.has(layout);
+
+  const chooseAndUpload = async () => {
+    const paths = await openDialog({ multiple: true, directory: false });
+    if (Array.isArray(paths) && paths.length > 0) api.uploadFiles(paths);
+  };
 
   const linkHealth = useLinkHealth();
   const brokenCount = Object.values(linkHealth.entries).filter((entry) => entry.broken).length;
@@ -228,8 +273,8 @@ export default function Library() {
   };
 
   return (
-    <div className="library">
-      <nav className="library-sources">
+    <div className={`library ${sidebarless.has(layout) ? "library-no-sources" : ""} ${layout === "table" ? "library-compact-sources" : ""}`}>
+      <nav className="library-sources" hidden={sidebarless.has(layout)}>
         <Text size={200} weight="semibold" className="secondary sources-heading">
           {t("Library")}
         </Text>
@@ -339,18 +384,53 @@ export default function Library() {
         <SyncStatusButton />
       </nav>
 
+      {isGlobal && (
+        <div className="library-layout">
+          <GlobalLayouts
+            layout={layout}
+            onLayout={setLayout}
+            records={records}
+            jobs={jobs.filter((job) => job.state.kind !== "succeeded" && job.state.kind !== "cancelled")}
+            destinations={allDestinations}
+            overview={overview}
+            linkHealth={linkHealth}
+            requests={requests}
+            copy={(targets) => void api.copyText(targets.map((record) => formatRecord(record, settings?.outputMode ?? "url", settings?.customTemplate)).join("\n"))}
+            openUploads={(ids) => {
+              setLayoutState("standard");
+              openUploads(ids);
+            }}
+            openBroken={() => {
+              setLayoutState("standard");
+              setSource({ kind: "history", filter: { kind: "broken" } });
+            }}
+            openCollection={(collection) => {
+              setLayoutState("grid");
+              setSource({ kind: "history", filter: { kind: "collection", id: collection.id } });
+            }}
+            openRequests={() => {
+              setLayoutState("standard");
+              setSource({ kind: "requests" });
+            }}
+            newCollection={() => setCreatingCollection(true)}
+            onUpload={chooseAndUpload}
+          />
+        </div>
+      )}
       <HistoryView
-        active={source.kind === "history"}
+        layout={isGlobal ? "standard" : layout}
+        onLayout={setLayout}
+        active={source.kind === "history" && !isGlobal}
         filter={source.kind === "history" ? source.filter : null}
         onClearFilter={() => setSource({ kind: "history", filter: null })}
         overview={overview}
         selectRequest={selectRequest}
         onSelectHandled={clearSelectRequest}
       />
-      <GalleriesView active={source.kind === "galleries"} galleries={overview.galleries} onSelectUploads={openUploads} />
-      <StatisticsView active={source.kind === "statistics"} onOpenUpload={(id) => openUploads([id])} />
-      <RequestsView active={source.kind === "requests"} />
-      <TrashView active={source.kind === "trash"} />
+      <GalleriesView active={source.kind === "galleries" && !isGlobal} galleries={overview.galleries} onSelectUploads={openUploads} />
+      <StatisticsView active={source.kind === "statistics" && !isGlobal} onOpenUpload={(id) => openUploads([id])} />
+      <RequestsView active={source.kind === "requests" && !isGlobal} />
+      <TrashView active={source.kind === "trash" && !isGlobal} />
       {visited.map((id) => {
         const destination = destinations.find((candidate) => candidate.id === id);
         if (!destination) return null;
@@ -358,7 +438,7 @@ export default function Library() {
           <BucketView
             key={browserKey(destination)}
             destination={destination}
-            active={source.kind === "bucket" && source.id === id}
+            active={source.kind === "bucket" && source.id === id && !isGlobal}
             registerUpload={registerUpload}
           />
         );
