@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "notes": "Shared vectors for docs/checks-and-extras.md part 1 (sensitive info in PDFs, text files and ZIPs). Patterns, overlap rule and kinds are those of sensitive-info-vectors.json; this file adds one kind, 'author-name' (category authorName, counted as 'author name'). Fixtures are in docs/fixtures/, made by scripts/make-sensitive-fixtures.py (deterministic; rerun it instead of editing them). Paths in 'fixtures' are relative to docs/. Entry names in ZIPs use '/' and are matched on their last path component, ASCII case-insensitively. An entry flagged by its name is reported by name only (its text isn't read, so a .env holding a key counts once). Text entries are read only when the entry isn't a directory, its uncompressed size is at most limits.zipEntryTextMaxBytes, the running total of text read stays within limits.zipTextTotalBytes (entries past it are skipped, not flagged) and it passes the text rule. Nested archives are never opened. 'findings' of a fixture list every reported item in the order the entries (or pages) appear: {entry, byName: true} for a name, {entry, kinds} for text (kinds sorted as in sensitive-info-vectors.json 'kinds'), {page, kinds} for a PDF page (1-based), {metadata: field, kinds} for PDF document info, {metadata: 'Author'|'dc:creator', kinds: ['author-name'], value} for the author. An empty list means nothing is reported.",
+  "limits": {
+    "pdfMaxBytes": 50000000,
+    "pdfMaxPages": 200,
+    "textMaxBytes": 1000000,
+    "textSniffBytes": 8192,
+    "zipMaxBytes": 500000000,
+    "zipMaxEntries": 2000,
+    "zipEntryTextMaxBytes": 1000000,
+    "zipTextTotalBytes": 10000000
+  },
+  "secretEntryNames": {
+    "rule": "Last path component, lowercased: '.env' or starting with '.env.' (except '.env.example', '.env.sample', '.env.template', '.env.dist', which hold placeholders); exactly 'id_rsa', 'id_ed25519', '.npmrc', '.netrc', '.git-credentials', 'credentials.json'; or ending in '.pem', '.p12', '.pfx', '.key', '.kdbx'.",
+    "match": [
+      ".env",
+      ".ENV",
+      ".env.local",
+      ".env.production",
+      "app/.env",
+      "deep/nested/dir/.env.staging",
+      "id_rsa",
+      ".ssh/id_rsa",
+      "home/.ssh/id_ed25519",
+      "certs/server.pem",
+      "Certs/Server.PEM",
+      "signing.p12",
+      "win/cert.pfx",
+      "tls/private.key",
+      ".npmrc",
+      "project/.netrc",
+      ".git-credentials",
+      "gcp/credentials.json",
+      "Passwords.kdbx"
+    ],
+    "noMatch": [
+      ".env.example",
+      "app/.env.sample",
+      ".env.template",
+      ".env.dist",
+      "env",
+      "my.env.txt",
+      "environment.ts",
+      "id_rsa.pub",
+      ".ssh/id_ed25519.pub",
+      "id_rsa_backup.txt",
+      "known_hosts",
+      "readme.pem.md",
+      "keys.txt",
+      "keyboard.svg",
+      "monkey",
+      "credentials.json.example",
+      "my-credentials.json",
+      "npmrc",
+      "docs/.env/readme.md",
+      "passwords.kdbx.bak"
+    ]
+  },
+  "textRule": {
+    "rule": "A file (or ZIP entry) is text when it is at most textMaxBytes, its first textSniffBytes bytes contain no NUL byte, and those bytes decode as UTF-8 (a multi-byte sequence cut off by the end of the sniffed bytes is fine). The extension doesn't matter. An empty file is text (and has nothing to report). A UTF-8 BOM is allowed.",
+    "cases": [
+      { "name": "plain ascii", "hex": "68656c6c6f0a", "text": true },
+      { "name": "utf-8 two-byte", "hex": "c3a7616c69c59f", "text": true },
+      { "name": "utf-8 bom", "hex": "efbbbf6869", "text": true },
+      { "name": "empty", "hex": "", "text": true },
+      { "name": "nul byte", "hex": "6869006869", "text": false },
+      { "name": "invalid utf-8 (latin-1 e9)", "hex": "636166e90a", "text": false },
+      { "name": "lone continuation byte", "hex": "6180", "text": false },
+      { "name": "png signature", "hex": "89504e470d0a1a0a", "text": false },
+      { "name": "utf-16le bom with nul", "hex": "fffe680069", "text": false }
+    ],
+    "cutAtSniffEnd": "When a file is longer than textSniffBytes, a multi-byte character starting in the last 3 sniffed bytes and ending after them doesn't make it binary. Test: 8191 bytes of 'a' then c3 a7 (8193 bytes) is text."
+  },
+  "pdfMetadata": {
+    "rule": "Author (document info) and XMP dc:creator: reported as kind 'author-name' when not empty after trimming whitespace (one finding per field that has a name; the same name in both is reported once, as 'Author'). Creator, Producer, Title, Subject and Keywords aren't names by themselves: they go through the text patterns like a page, and what they match is reported with {metadata: field}. Page text is read with each platform's text extraction; only the kinds and page numbers are compared, not offsets.",
+    "cases": [
+      { "fields": { "Author": "Jane Doe" }, "findings": [ { "metadata": "Author", "kinds": ["author-name"], "value": "Jane Doe" } ] },
+      { "fields": { "Author": "   " }, "findings": [] },
+      { "fields": { "Author": "" }, "findings": [] },
+      { "fields": { "dc:creator": "Jane Doe" }, "findings": [ { "metadata": "dc:creator", "kinds": ["author-name"], "value": "Jane Doe" } ] },
+      { "fields": { "Author": "Jane Doe", "dc:creator": "Jane Doe" }, "findings": [ { "metadata": "Author", "kinds": ["author-name"], "value": "Jane Doe" } ] },
+      { "fields": { "Author": "Jane Doe", "dc:creator": "J. Doe" }, "findings": [ { "metadata": "Author", "kinds": ["author-name"], "value": "Jane Doe" }, { "metadata": "dc:creator", "kinds": ["author-name"], "value": "J. Doe" } ] },
+      { "fields": { "Creator": "Pages", "Producer": "macOS Version 15.0 Quartz PDFContext" }, "findings": [] },
+      { "fields": { "Subject": "Questions to jane.doe@example.com" }, "findings": [ { "metadata": "Subject", "kinds": ["email"] } ] },
+      { "fields": { "Keywords": "invoice, +44 20 7946 0958" }, "findings": [ { "metadata": "Keywords", "kinds": ["phone"] } ] },
+      { "fields": { "Title": "Quarterly report" }, "findings": [] }
+    ]
+  },
+  "fixtures": [
+    { "file": "fixtures/pdf-clean.pdf", "type": "pdf", "pages": 2, "findings": [] },
+    { "file": "fixtures/pdf-key-page3.pdf", "type": "pdf", "pages": 3, "findings": [ { "page": 3, "kinds": ["api-key"] } ], "summaryEnglish": "pdf-key-page3.pdf has 1 API key on page 3" },
+    { "file": "fixtures/pdf-author.pdf", "type": "pdf", "pages": 1, "findings": [ { "metadata": "Author", "kinds": ["author-name"], "value": "Jane Doe" } ] },
+    { "file": "fixtures/pdf-author-blank.pdf", "type": "pdf", "pages": 1, "findings": [] },
+    { "file": "fixtures/pdf-xmp-creator.pdf", "type": "pdf", "pages": 1, "findings": [ { "metadata": "dc:creator", "kinds": ["author-name"], "value": "Jane Doe" } ] },
+    { "file": "fixtures/pdf-email-in-subject.pdf", "type": "pdf", "pages": 1, "findings": [ { "metadata": "Subject", "kinds": ["email"] } ] },
+    { "file": "fixtures/zip-clean.zip", "type": "zip", "entries": 3, "findings": [] },
+    { "file": "fixtures/zip-env.zip", "type": "zip", "entries": 2, "findings": [ { "entry": ".env", "byName": true } ], "leaveOut": [".env"], "summaryEnglish": "zip-env.zip has .env" },
+    { "file": "fixtures/zip-config-keys.zip", "type": "zip", "entries": 2, "findings": [ { "entry": "config/app.yml", "kinds": ["api-key", "api-key"] } ], "leaveOut": ["config/app.yml"], "summaryEnglish": "zip-config-keys.zip has 2 API keys in config/app.yml" },
+    { "file": "fixtures/zip-ssh.zip", "type": "zip", "entries": 3, "findings": [ { "entry": ".ssh/id_rsa", "byName": true }, { "entry": "notes.txt", "kinds": ["email"] } ], "leaveOut": [".ssh/id_rsa", "notes.txt"], "summaryEnglish": "zip-ssh.zip has id_rsa and 1 email address in notes.txt" },
+    { "file": "fixtures/zip-nested.zip", "type": "zip", "entries": 2, "findings": [] },
+    { "file": "fixtures/zip-binary.zip", "type": "zip", "entries": 2, "findings": [] }
+  ],
+  "summary": {
+    "rule": "The sheet's sentence names the file, then: secret entry names by their last path component (joined with the language's list format, at most 3 then 'and N more files'), then the counts of what was found (categories as in sensitive-info-vectors.json plus 'author name') with where: 'on page N' / 'on pages N and M' (at most 3 pages listed, then 'and N more pages') for a PDF, 'in <entry path>' for one ZIP entry or 'in N files' for several, 'in the document info' for PDF metadata. Each platform words and localizes it; 'summaryEnglish' shows the English the Mac uses for the fixtures above."
+  }
+}

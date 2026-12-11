@@ -42,6 +42,8 @@ pub struct WindowFrame {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// The HWND, for recording the window (`crate::recording`).
+    pub handle: isize,
 }
 
 pub fn monitors() -> Vec<Monitor> {
@@ -138,6 +140,28 @@ pub fn windows() -> Vec<WindowFrame> {
     list
 }
 
+/// The windows worth picking with their titles, front to back (the local
+/// API's `windowTitle`).
+pub fn titled_windows() -> Vec<(String, WindowFrame)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
+    windows()
+        .into_iter()
+        .map(|frame| {
+            let window = frame.handle as HWND;
+            // SAFETY: reads the title of a window that existed a moment
+            // ago into a buffer of the length asked for; a stale handle
+            // reads as empty.
+            let title = unsafe {
+                let length = GetWindowTextLengthW(window).max(0) as usize;
+                let mut buffer = vec![0u16; length + 1];
+                let copied = GetWindowTextW(window, buffer.as_mut_ptr(), buffer.len() as i32).max(0) as usize;
+                String::from_utf16_lossy(&buffer[..copied.min(length)])
+            };
+            (title, frame)
+        })
+        .collect()
+}
+
 /// A window worth picking: visible, not minimized, not cloaked (another
 /// virtual desktop, a suspended Store app), not a tool window (menus,
 /// tooltips, the taskbar) and not Aktar's own (the overlay).
@@ -166,7 +190,7 @@ unsafe fn frame_of(window: HWND) -> Option<WindowFrame> {
             return None;
         }
         let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-        (width > 1 && height > 1).then_some(WindowFrame { x: rect.left, y: rect.top, width, height })
+        (width > 1 && height > 1).then_some(WindowFrame { x: rect.left, y: rect.top, width, height, handle: window as isize })
     }
 }
 

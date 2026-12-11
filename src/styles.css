@@ -81,6 +81,10 @@ body {
   color: var(--colorPaletteRedForeground1);
 }
 
+.text-muted {
+  color: var(--colorNeutralForeground3);
+}
+
 .text-warning {
   color: var(--colorPaletteDarkOrangeForeground1);
 }
@@ -2173,6 +2177,7 @@ html.overlay .app {
   padding: 6px;
 }
 .quick-card {
+  position: relative;
   display: flex;
   gap: 10px;
   padding: 8px;
@@ -2328,6 +2333,48 @@ html.overlay .app {
   border-radius: 50%;
   background: var(--colorPaletteGreenBackground3);
   border: 1px solid #fff;
+}
+
+/* Combine's picker (src/components/CombineDialog.tsx). */
+.combine-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.recent-capture.picked {
+  outline: 2px solid var(--colorBrandStroke1);
+  outline-offset: 1px;
+}
+.recent-capture .pick-number {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  color: #fff;
+  background: var(--colorBrandBackground);
+}
+
+/* Split's guides and the editor's drop target (src/windows/capture/Editor.tsx). */
+/* A scrolling column: its rows keep their height instead of shrinking
+   to fit (Split's buttons were squashed with Border and Shadow open). */
+.editor-side > * {
+  flex-shrink: 0;
+}
+
+.editor-side .divider-horizontal {
+  border-top: 1px solid var(--colorNeutralStroke2);
+  margin: 4px 0;
+}
+.editor-stage.dropping {
+  outline: 2px dashed var(--colorBrandStroke1);
+  outline-offset: -6px;
 }
 
 /* Scrolling capture's toolbar (src/windows/capture/Scrolling.tsx). */
@@ -2551,4 +2598,360 @@ html.overlay .app {
 
 .transcripts-progress {
   width: 120px;
+}
+
+/* Screen recording (docs/screen-recording.md in the Mac repo): the control
+   bar beside the area and the red line around it. */
+
+.recording-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100vh;
+  padding: 0 6px;
+  box-sizing: border-box;
+  user-select: none;
+}
+.recording-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  height: 100%;
+  padding-left: 4px;
+  font-variant-numeric: tabular-nums;
+  cursor: grab;
+}
+.recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e81123;
+  flex: none;
+}
+.recording-dot.paused {
+  background: #f7a600;
+}
+.recording-border {
+  position: fixed;
+  inset: 0;
+  border: 3px solid #e81123;
+  pointer-events: none;
+}
+
+/* A recording's length on its still (quick access, Recent Captures). */
+.duration-badge {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.duration-badge.small {
+  left: 3px;
+  bottom: 3px;
+  padding: 0 3px;
+  font-size: 10px;
+}
+
+/* The trim editor (windows/capture/VideoEditor.tsx). */
+.video-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.video-editor-loading {
+  margin: auto;
+  width: 240px;
+}
+.video-editor-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+}
+.video-editor-progress .fui-ProgressBar {
+  flex: 1;
+}
+.video-editor-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+.video-editor-stage video {
+  max-width: 100%;
+  max-height: 100%;
+}
+.video-editor-times {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 4px 12px;
+  color: var(--colorNeutralForeground2);
+}
+.video-editor-times .spacer {
+  flex: 1;
+}
+.video-editor-timeline {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0 10px;
+  border-top: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground2);
+  user-select: none;
+  touch-action: none;
+}
+.video-editor-track {
+  position: relative;
+  height: 96px;
+  margin: 0 6px;
+}
+.video-editor-filmstrip {
+  display: flex;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.video-editor-filmstrip > div {
+  flex: none;
+  height: 100%;
+  background: var(--colorNeutralBackground4) center / cover no-repeat;
+}
+.video-editor-wave {
+  display: block;
+  margin-top: 4px;
+}
+.video-editor-out,
+.video-editor-gap,
+.video-editor-muted,
+.video-editor-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.video-editor-out {
+  background: rgba(0, 0, 0, 0.55);
+}
+.video-editor-gap {
+  background: repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.6) 0 6px, rgba(0, 0, 0, 0.35) 6px 12px);
+}
+.video-editor-gap.selected {
+  outline: 2px solid var(--colorBrandStroke1);
+  outline-offset: -2px;
+}
+.video-editor-muted {
+  top: 60px;
+  border-bottom: 3px solid var(--colorPaletteRedBorder2);
+}
+.video-editor-selection {
+  background: rgba(15, 108, 189, 0.25);
+  border-left: 1px solid var(--colorBrandStroke1);
+  border-right: 1px solid var(--colorBrandStroke1);
+}
+.video-editor-handle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 12px;
+  border-radius: 3px;
+  background: var(--colorPaletteYellowBackground3);
+  cursor: ew-resize;
+}
+.video-editor-playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--colorNeutralForeground1);
+  pointer-events: none;
+}
+
+.settings-subheading {
+  display: block;
+  margin: 16px 0 6px;
+}
+
+/* What's drawn into a recording (windows/capture/RecordingWebcam.tsx and
+   RecordingEffects.tsx). */
+.webcam-bubble {
+  position: fixed;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #111;
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.85);
+  cursor: grab;
+}
+.webcam-bubble.square {
+  border-radius: 22%;
+}
+.webcam-bubble video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  pointer-events: none;
+}
+.webcam-bubble.failed {
+  background: #333;
+}
+.recording-effects {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.effects-cursor {
+  position: absolute;
+  width: 60px;
+  height: 60px;
+  margin: -30px 0 0 -30px;
+  border-radius: 50%;
+  background: rgba(255, 214, 0, 0.3);
+}
+.effects-ring {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  border: 3px solid #0f6cbd;
+  animation: effects-ring 0.4s ease-out forwards;
+}
+.effects-ring.right {
+  border-color: #e3008c;
+}
+@keyframes effects-ring {
+  from {
+    transform: scale(0.4);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.2);
+    opacity: 0;
+  }
+}
+.effects-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(20, 20, 20, 0.82);
+  color: #fff;
+  font: 600 22px/1.2 "Segoe UI", system-ui, sans-serif;
+  white-space: pre;
+  animation: effects-pill 1.5s ease-in forwards;
+}
+.effects-pill kbd {
+  font: inherit;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+}
+@keyframes effects-pill {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Check Bucket: one row per check. */
+.bucket-check {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bucket-check-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.bucket-check-icon {
+  font-size: 18px;
+  line-height: 20px;
+  display: flex;
+}
+
+.bucket-check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.bucket-check-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bucket-check-row.level-ok :is(.bucket-check-icon, .bucket-check-level) {
+  color: var(--colorPaletteGreenForeground1);
+}
+
+.bucket-check-row.level-info :is(.bucket-check-icon, .bucket-check-level) {
+  color: var(--colorBrandForeground1);
+}
+
+.bucket-check-row.level-warning :is(.bucket-check-icon, .bucket-check-level) {
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+
+.bucket-check-row.level-problem :is(.bucket-check-icon, .bucket-check-level) {
+  color: var(--colorPaletteRedForeground1);
+}
+
+.bucket-check-row.level-unknown :is(.bucket-check-icon, .bucket-check-level) {
+  color: var(--colorNeutralForeground3);
+}
+
+.bucket-check-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* Link health: the row's mark and the Broken Links bar. */
+.link-health-glyph {
+  display: inline-flex;
+  flex: none;
+}
+
+.link-health-glyph.broken {
+  color: var(--colorPaletteRedForeground1);
+}
+
+.link-health-glyph.expiring {
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+
+.link-health-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 8px;
 }

@@ -481,7 +481,12 @@ pub async fn create(core: &SharedCore, new: NewRequest) -> Result<FileRequest, C
         .destinations
         .find(new.destination_id.as_deref())
         .ok_or_else(|| t!("This upload’s destination was removed."))?;
-    if !DURATIONS.contains(&new.seconds) || !SLOT_COUNTS.contains(&new.slot_count) || !SIZE_LIMITS.contains(&new.max_bytes) {
+    // The dialog offers the fixed options; the local API (POST
+    // /v1/file-requests) any value in their ranges, like the Mac.
+    let longest = DURATIONS[DURATIONS.len() - 1];
+    let most = SLOT_COUNTS[SLOT_COUNTS.len() - 1];
+    let largest = SIZE_LIMITS[SIZE_LIMITS.len() - 1];
+    if !(DURATIONS[0]..=longest).contains(&new.seconds) || !(1..=most).contains(&new.slot_count) || !(1..=largest).contains(&new.max_bytes) {
         return Err(t!("The request could not be made.").into());
     }
     let accept = parse_accept(&new.accept).map_err(|_| t!("Write file types as extensions, such as png, jpg or pdf."))?;

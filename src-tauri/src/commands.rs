@@ -844,7 +844,7 @@ pub fn expiry_rules_status(core: Core, destination_id: String) -> Option<RulesCh
 }
 
 /// The entered credentials, or the saved destination's.
-fn credentials_for(config: &DestinationConfig, credentials: Option<StorageCredentials>) -> Result<StorageCredentials, String> {
+pub(crate) fn credentials_for(config: &DestinationConfig, credentials: Option<StorageCredentials>) -> Result<StorageCredentials, String> {
     match filled_for(config, credentials) {
         Some(credentials) => Ok(credentials),
         None if !config.id.is_empty() => credentials::load(&config.id).map_err(|error| error.to_string()),
@@ -2164,4 +2164,10 @@ pub fn show_folder(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn take_settings_request(core: Core) -> crate::watched::SettingsRequest {
     crate::watched::take_request(&core)
+}
+
+/// The upload the Library should select on opening (a widget's thumbnail).
+#[tauri::command]
+pub fn take_library_reveal() -> Option<String> {
+    crate::deeplink::take_library_reveal()
 }

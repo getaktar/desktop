@@ -376,7 +376,7 @@ fn schedule_uploading_notice(core: &SharedCore, job_id: &str, action_id: Option<
             .lock()
             .unwrap()
             .iter()
-            .any(|job| job.id == job_id && job.early_link.is_some() && matches!(job.state, JobState::Uploading { .. }));
+            .any(|job| job.id == job_id && job.early_link.is_some() && matches!(job.state, JobState::Uploading { .. } | JobState::Converting { .. }));
         if still_uploading {
             let body = t!("Still uploading. The link works once the upload is done.");
             notify(&core, &job_id, action_id.as_deref(), None, &t!("Link copied"), &[&filename, &body]);
@@ -504,6 +504,8 @@ pub fn outbox_entry(core: &SharedCore, job_id: &str, failure: Option<String>) ->
         expiry_days: job.input.expire_after_days(),
         short_link_override: job.input.short_link,
         capture_id: job.input.capture_id.clone(),
+        live_session: job.input.live_session.clone(),
+        make_gif: job.input.make_gif,
         early_link,
         first_attempt_at: job.first_attempt_at.unwrap_or_else(crate::util::now_millis),
         failure,

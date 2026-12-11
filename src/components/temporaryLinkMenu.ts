@@ -12,12 +12,14 @@ export function temporaryLinkMenu(
   destinations: DestinationConfig[],
   t: Translate,
   onError: (message: string) => void,
+  /** The submenu's title: Broken Links says "Copy New Link". */
+  title?: string,
 ): MenuEntry[] {
   const destination = destinations.find((candidate) => candidate.id === record.destinationId);
   if (destination && !canDo(destination, "temporaryLinks")) return [];
   return [
     {
-      submenu: t("Copy Temporary Link"),
+      submenu: title ?? t("Copy Temporary Link"),
       items: temporaryLinkDurations.map((seconds) => ({
         label: temporaryLinkTitle(seconds, t),
         onClick: () => {

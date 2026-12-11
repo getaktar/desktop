@@ -473,7 +473,10 @@ impl S3Provider {
     }
 
     /// The parts the server has of a multipart upload, or None when it no
-    /// longer knows the upload (aborted, or cleaned up by the bucket).
+    /// longer knows the upload (aborted, or cleaned up by the bucket) or
+    /// answers with a list that can't be read (some S3 servers name its
+    /// root differently): that upload is aborted and the caller starts a
+    /// new one, as the Mac does.
     pub async fn uploaded_parts(&self, object_key: &str, upload_id: &str) -> Result<Option<Vec<UploadedPart>>, StorageError> {
         let mut parts = Vec::new();
         let mut marker: Option<String> = None;
@@ -490,6 +493,12 @@ impl S3Provider {
             let output = match result {
                 Ok(output) => output,
                 Err(error) if error.code() == Some("NoSuchUpload") || error.raw_response().is_some_and(|r| r.status().as_u16() == 404) => {
+                    return Ok(None);
+                }
+                // A 2xx answer that's an error can only be a reply the SDK couldn't read.
+                Err(error) if error.raw_response().is_some_and(|r| r.status().is_success()) => {
+                    log::warn!("Unreadable list of parts, starting the upload over: {}", DisplayErrorContext(&error));
+                    let _ = self.abort_multipart(object_key, upload_id).await;
                     return Ok(None);
                 }
                 Err(error) => return Err(upload_error(error, self.bucket())),
@@ -931,7 +940,42 @@ impl S3Provider {
     /// `?lifecycle` on the bucket, signed here and sent as is: the SDK's
     /// operations would decode and re-encode the rules (see `expiry`).
     async fn lifecycle_request(&self, method: reqwest::Method, body: Option<&[u8]>) -> Result<RawResponse, StorageError> {
-        let url = bucket_url(&self.config, "lifecycle")?;
+        self.bucket_request(method, "lifecycle", body).await
+    }
+
+    /// A signed GET of a bucket subresource (`policy`, `cors`, `lifecycle`,
+    /// `versioning`, `encryption`, `object-lock`) for Check Bucket
+    /// (docs/checks-and-extras.md, part 3): its status and body.
+    pub async fn bucket_get(&self, query: &str) -> Result<(u16, String), StorageError> {
+        let response = self.bucket_request(reqwest::Method::GET, query, None).await?;
+        Ok((response.status, response.body))
+    }
+
+    /// An unsigned listing of the bucket (one key), as anyone could ask
+    /// for it: its status and body.
+    pub async fn anonymous_listing(&self) -> Result<(u16, String), StorageError> {
+        let url = bucket_url(&self.config, "list-type=2&max-keys=1")?;
+        let client = crate::http::client_builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| StorageError::Unknown(error.to_string()))?;
+        let response = client.get(url).send().await.map_err(|error| StorageError::Connection(innermost(&error)))?;
+        let status = response.status().as_u16();
+        let body = response.text().await.unwrap_or_default();
+        Ok((status, body))
+    }
+
+    /// Check Bucket's Add Rule: Aktar's abort rule for unfinished multipart
+    /// uploads, every other rule kept as it came.
+    pub async fn add_abort_rule(&self) -> Result<(), StorageError> {
+        let existing = self.lifecycle_rules().await?.unwrap_or_default();
+        self.put_lifecycle(Some(crate::bucket_check::merged_with_abort_rule(&existing))).await
+    }
+
+    async fn bucket_request(&self, method: reqwest::Method, query: &str, body: Option<&[u8]>) -> Result<RawResponse, StorageError> {
+        let url = bucket_url(&self.config, query)?;
         let content_md5 = body.map(|body| {
             use md5::Digest;
             aws_smithy_types::base64::encode(md5::Md5::digest(body))
@@ -1531,6 +1575,8 @@ mod tests {
             image_metadata: None,
             folder_upload: None,
             image_processing: None,
+            video_processing: None,
+            audio_processing: None,
             thumbnails: None,
             thumbnail_prefix: None,
             use_for: None,
@@ -1679,6 +1725,8 @@ mod live_tests {
             image_metadata: None,
             folder_upload: None,
             image_processing: None,
+            video_processing: None,
+            audio_processing: None,
             thumbnails: None,
             thumbnail_prefix: None,
             use_for: None,
@@ -2065,6 +2113,47 @@ mod live_tests {
         storage.delete(key).await.unwrap();
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Check Bucket (docs/checks-and-extras.md, part 3): the replies moto
+    /// gives map as the vectors say, and Add Rule keeps the other rules.
+    #[tokio::test]
+    #[ignore]
+    async fn bucket_check_requests_and_add_rule() {
+        use crate::bucket_check::{aborts_multipart, reply, Reply};
+        let Some(storage) = provider("aktar-test", "secret") else { return };
+        let own = "<ID>user-logs</ID><Filter><Prefix>logs/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>90</Days></Expiration>";
+        storage
+            .put_lifecycle(Some(format!(r#"<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule>{own}</Rule></LifecycleConfiguration>"#)))
+            .await
+            .unwrap();
+        let answer = |result: Result<(u16, String), StorageError>| {
+            let (status, body) = result.unwrap();
+            reply(Some(status), &body)
+        };
+        // No policy and no CORS rules: "none", not "couldn't check".
+        assert_eq!(answer(storage.bucket_get("policy").await), Reply::None);
+        assert_eq!(answer(storage.bucket_get("cors").await), Reply::None);
+        assert!(matches!(answer(storage.bucket_get("versioning").await), Reply::Read(_)));
+        let Reply::Read(xml) = answer(storage.bucket_get("lifecycle").await) else { panic!("lifecycle") };
+        let rules = crate::expiry::parse_configuration(&xml).unwrap();
+        assert!(!aborts_multipart(&rules, ""));
+
+        storage.add_abort_rule().await.unwrap();
+        let Reply::Read(xml) = answer(storage.bucket_get("lifecycle").await) else { panic!("lifecycle") };
+        let rules = crate::expiry::parse_configuration(&xml).unwrap();
+        let ids: Vec<_> = rules.iter().map(|rule| rule.id.clone().unwrap_or_default()).collect();
+        assert_eq!(ids, vec!["user-logs".to_string(), crate::bucket_check::ABORT_RULE_ID.to_string()]);
+        assert!(aborts_multipart(&rules, "shots/"));
+        // Twice is the same.
+        storage.add_abort_rule().await.unwrap();
+        let Reply::Read(xml) = answer(storage.bucket_get("lifecycle").await) else { panic!("lifecycle") };
+        assert_eq!(crate::expiry::parse_configuration(&xml).unwrap().len(), 2);
+        storage.put_lifecycle(None).await.unwrap();
+
+        // Anyone may list a moto bucket: the problem the check reports.
+        let (status, body) = storage.anonymous_listing().await.unwrap();
+        assert_eq!(crate::bucket_check::public_listing(Some(status), &body), crate::bucket_check::Level::Problem);
     }
 
     async fn lifecycle_xml(storage: &S3Provider) -> Option<String> {

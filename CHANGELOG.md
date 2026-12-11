@@ -7,6 +7,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Widgets on the Windows 11 Widgets Board (the Mac repo's
+  docs/checks-and-extras.md, part 6), in the Microsoft Store version:
+  Recent Uploads (small: the last one, medium: 4, large: 8; click a row to
+  copy its link, click the thumbnail to open it in the Library), Quick
+  Upload (Paste and Upload, Capture, Record Screen) and Storage (files and
+  bytes uploaded this month per destination with the estimated monthly
+  cost). They're drawn from a snapshot Aktar writes into the package's
+  folder after every change, never from the network; their buttons reach
+  Aktar through `aktar://widget/...` links with a token only the package
+  can read. The package now depends on the Windows App Runtime (Windows
+  App SDK 2.x), which the Store installs when it's missing. The exe
+  install has no widgets: a widget provider needs the package.
+- Screen recording (the Mac repo's docs/screen-recording.md): Record
+  Screen from the tray, the panel, a shortcut or V in the capture overlay
+  records an area, a window (Windows; X11 records its frame) or a whole
+  display to a fragmented MP4 in the captures folder, with system audio
+  and a microphone mixed into one track, the cursor, Pause, Restart and
+  Cancel in the tray and a control bar, and Settings > Screen Recording.
+  Windows records through Graphics Capture and Media Foundation, Linux
+  through GStreamer (the ScreenCast portal on Wayland; WebM without an
+  H.264 encoder). `--record` starts or stops it from the command line.
+- Upload while recording: with "Copy the link right away" and an S3
+  destination, the recording goes up in 8 MiB parts while it's made, so
+  its link is ready at Stop.
+- Video and Audio per destination: videos become MP4 (H.264), AIFF and
+  CAF become WAV, before the upload; on a failure the original goes up.
+- Local API: POST /v1/captures, POST /v1/recordings,
+  POST /v1/recordings/current/stop, GET /v1/recordings/current,
+  POST /v1/text-recognition (read-only tokens too), POST /v1/galleries,
+  POST /v1/uploads/{id}/share-page, POST /v1/file-requests,
+  GET /v1/stats.
+- Trim editor for recordings (the Mac repo's docs/recording-tools.md,
+  part 3): Edit on a recording in Recent Captures and the quick access
+  card, Edit Again in the Library and "After a capture: Open the editor"
+  open it. Trim the ends, cut and restore ranges, mute the whole video or
+  a range, 0.5x to 2x speed with the pitch kept, undo and redo; Upload,
+  Save and Replace, Save As, Copy and Export as GIF. The edits are kept
+  next to the capture (edits.json), the recording itself never changes.
+- GIFs (part 1): Settings > Screen Recording > Format: Video (MP4) / GIF
+  (also in the overlay's Options) makes a recording into a GIF, Convert
+  to GIF on a recording in Recent Captures, the quick access card, the
+  trim editor and the Library's upload menu makes one as a new upload,
+  with Frame rate, Width, Quality and Loop options. "Making GIF... 40%"
+  shows in the panel; Cancel stops it. GIFs over a minute ask first, and
+  a GIF stops at 100 MB. Encoded by the new shared crates/gif-core.
+- Webcam bubble, clicks, cursor highlight and keystrokes in recordings
+  (part 2), all off by default, in Settings > Screen Recording and the
+  overlay's Options. Keystrokes are only read while a recording runs,
+  after you turn them on (Windows explains it once first). Clicks, the
+  cursor and keys aren't available on Wayland.
+- Local API: POST /v1/recordings takes "format": "gif" and "webcam",
+  "clicks" and "keys"; POST /v1/uploads/{id}/gif makes a video upload
+  into a GIF.
+- Sensitive info in PDFs, text files and ZIPs (the Mac repo's
+  docs/checks-and-extras.md, part 1): before an upload, a PDF's text (up
+  to 200 pages) and its document info (author names), any text file up to
+  1 MB whatever its extension, and the files in a ZIP or a folder that
+  goes up as a ZIP are checked like images are, with secret files (.env,
+  id_rsa, credentials.json...) found by name. "report.pdf has 1 API key on
+  page 3." with Upload Anyway or Cancel; for a folder, Leave Out These
+  Files makes the ZIP without them.
+- Check Bucket (part 3): in an S3 destination's form, and offered once
+  after the first good Test Connection of a new one. Read-only requests
+  with the destination's keys plus one anonymous listing: public listing,
+  public write in the bucket policy, CORS rules any website can write
+  through, a rule for unfinished multipart uploads (Add Rule adds one,
+  keeping the other rules), the Delete after rules (Set Up Rules),
+  versioning without expiring old versions, r2.dev links, Amazon S3
+  download costs, default encryption and object lock. Local API:
+  GET /v1/destinations/{id}/check.
+- Link health (part 2): once a day while Aktar runs, the shared links of
+  the last 90 days (at most 300) get one request each; links that stopped
+  working (not found, forbidden, server errors three runs in a row,
+  certificate problems, a short link that no longer redirects to the
+  file) get a red mark in the Library, a Broken Links list with Re-upload,
+  Copy New Link and Remove from History, and one notification per run.
+  Check Links Now runs it right away; Settings > General > Check shared
+  links daily turns it off.
+- Image editor (part 4): Border (1 to 40 px, color, inside or outside,
+  corner radius) and Shadow without a backdrop; Split into a grid or
+  along guides you drag, the parts uploaded as one gallery or saved as
+  files; Combine 2 to 20 images (Recent Captures, the Library, or images
+  dropped on the editor) side by side, stacked or in a grid with a gap,
+  background and alignment, opened in the editor with each image as a
+  layer you can move.
+
 ## [0.23.0] - 2026-12-09
 
 ### Added

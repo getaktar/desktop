@@ -410,6 +410,14 @@ pub struct DestinationConfig {
     /// uploaded here; none leaves them as they are.
     #[serde(default, deserialize_with = "lenient")]
     pub image_processing: Option<ImageProcessing>,
+    /// Videos converted to MP4 before they're uploaded here; none leaves
+    /// them as they are (the Mac repo's docs/screen-recording.md, part 3).
+    /// An unknown format reads as none.
+    #[serde(default, deserialize_with = "lenient_video", skip_serializing_if = "Option::is_none")]
+    pub video_processing: Option<crate::media_processing::VideoProcessing>,
+    /// AIFF, AIFC and CAF converted to WAV; none leaves them as they are.
+    #[serde(default, deserialize_with = "lenient_audio", skip_serializing_if = "Option::is_none")]
+    pub audio_processing: Option<crate::media_processing::AudioProcessing>,
     /// Where thumbnails of uploads here are kept; none is
     /// `ThumbnailMode::default()` (on this PC). See `thumbnail_mode`.
     #[serde(default, deserialize_with = "crate::thumbnails::lenient_mode")]
@@ -549,6 +557,16 @@ pub enum EncryptionMode {
     Link,
     /// "Ask for a Password": asked for each upload made by hand.
     Password,
+}
+
+/// Video conversion, none when it's off or unreadable.
+fn lenient_video<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<crate::media_processing::VideoProcessing>, D::Error> {
+    Ok(lenient::<D, crate::media_processing::VideoProcessing>(deserializer)?.filter(|video| !video.is_off()))
+}
+
+/// Audio conversion, none when it's off or unreadable.
+fn lenient_audio<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<crate::media_processing::AudioProcessing>, D::Error> {
+    Ok(lenient::<D, crate::media_processing::AudioProcessing>(deserializer)?.filter(|audio| !audio.is_off()))
 }
 
 /// A setting this version can't read (a mode a newer one added, say) is
@@ -849,6 +867,8 @@ impl DestinationConfig {
                 self.image_processing = None;
             }
         }
+        self.video_processing = self.video_processing.filter(|video| !video.is_off());
+        self.audio_processing = self.audio_processing.filter(|audio| !audio.is_off());
         self.thumbnail_prefix = self
             .thumbnail_prefix
             .take()

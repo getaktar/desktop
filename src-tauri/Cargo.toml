@@ -6,7 +6,7 @@ authors = ["Mert Topuz"]
 license = "MIT"
 repository = "https://github.com/getaktar/desktop"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.90"
 
 [lib]
 name = "aktar_lib"
@@ -74,6 +74,9 @@ aktar-sftp-core = { path = "../crates/sftp-core" }
 # FTP and FTPS destinations (see `storage::ftp`): the shared core in
 # crates/ftp-core (suppaftp with ring, see its Cargo.toml).
 aktar-ftp-core = { path = "../crates/ftp-core" }
+# GIFs from videos (gif_maker): the shared encoder in crates/gif-core
+# (gif + quantette, MIT/Apache), which the Mac and mobile apps use too.
+aktar-gif-core = { path = "../crates/gif-core" }
 
 # Secrets: keyring 4 is keyring-core plus one crate per store (below, per
 # platform; see `credentials`).
@@ -121,6 +124,9 @@ url = "2"
 # opinion (see `image_metadata`), and zips folders.
 exif = { package = "kamadak-exif", version = "0.6" }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# The text layer and document info of PDFs for the sensitive info check
+# (the Mac repo's docs/checks-and-extras.md, part 1). MIT, on lopdf (MIT).
+pdf-extract = "0.12"
 # History sync's snapshots are raw DEFLATE (RFC 1951). Already built for
 # `zip`'s "deflate" feature.
 flate2 = "1"
@@ -156,7 +162,13 @@ glib = "0.18"
 # Capture through the desktop's own screenshot dialog (xdg-desktop-portal,
 # the only way on Wayland) and the light/dark setting. zbus is already
 # built for the notification plugin.
-ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "settings"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "screencast", "settings"] }
+# Screen recording and video conversion (src/recording/capture_linux.rs,
+# src/media_processing/transcode_linux.rs). 0.21 is the line on glib 0.18,
+# which GTK 3 already builds; WebKitGTK already brings GStreamer's core and
+# base plugins, so this links to libraries that are installed anyway.
+gstreamer = "0.21"
+gstreamer-app = "0.21"
 # Notifications with an Undo or Retry button, replaced and taken back by
 # tag. Already built for the notification plugin.
 notify-rust = "4"
@@ -175,9 +187,13 @@ futures-util = { version = "0.3", default-features = false }
 # access card through GTK, and on X11 the screen and its windows through
 # the X protocol. Both already built (Tauri, arboard). XTEST sends
 # Auto-scroll's wheel clicks in a scrolling capture on X11 (part of
-# x11rb-protocol, nothing new to fetch).
+# x11rb-protocol, nothing new to fetch). XInput2's raw events show clicks
+# and keys while recording (recording/input_linux.rs), also x11rb-protocol.
 gtk = "0.18"
-x11rb = { version = "0.13", features = ["xtest"] }
+x11rb = { version = "0.13", features = ["xtest", "xinput"] }
+# The webcam bubble's view needs WebKitGTK's media streams turned on
+# (recording/input_linux.rs). The version wry already builds.
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 
 [target.'cfg(windows)'.dependencies]
 # Credential Manager.
@@ -187,20 +203,38 @@ windows-native-keyring-store = { version = "1", default-features = false }
 # and Diagnostics_Debug (see src/win32.rs). ShareX's secret keys are read
 # with DPAPI (Security_Cryptography, see src/sharex/platform.rs). The
 # capture overlay's stills, monitors and windows come from Graphics_Gdi,
-# Graphics_Dwm and UI_HiDpi (see src/captures/grab_windows.rs).
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Registry", "Win32_Globalization", "Win32_Networking_WinSock", "Win32_Storage_Packaging_Appx", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_HiDpi"] }
+# Graphics_Dwm and UI_HiDpi (see src/captures/grab_windows.rs). The
+# recording's click and key hooks need System_LibraryLoader (see
+# src/recording/input_windows.rs).
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Registry", "Win32_Globalization", "Win32_Networking_WinSock", "Win32_Storage_Packaging_Appx", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_System_LibraryLoader"] }
 # WinRT, for the Microsoft Store (MSIX) build: its startup task, how it was
 # launched, and notifications under the package's own identity, and the
 # quick access card's drag of a capture (System_Ole, see
-# src/captures/drag_windows.rs). The same
+# src/captures/drag_windows.rs). Screen recording: Graphics_Capture,
+# Direct3D 11, Media Foundation and WASAPI (Media_Audio; the microphones'
+# names from FunctionDiscovery, PropertiesSystem and StructuredStorage;
+# Performance for the clock frames and audio share), see
+# src/recording/capture_windows.rs and
+# src/media_processing/transcode_windows.rs. The same
 # version Tauri already builds, so nothing extra is compiled.
-windows = { version = "0.62", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams", "UI_Notifications", "Data_Xml_Dom", "Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Ole", "Win32_System_SystemServices"] }
+windows = { version = "0.62", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams", "UI_Notifications", "Data_Xml_Dom", "Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Ole", "Win32_System_SystemServices", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Security_Authorization_AppCapabilityAccess", "Win32_Devices_FunctionDiscovery", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Performance", "Win32_System_Variant", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_UI_Shell_PropertiesSystem"] }
 # For `#[implement]`: the Store package's File Explorer menu is a COM
 # server (see src/explorer_command.rs).
 windows-core = "0.62"
 # A notification with a Retry button for a short link that couldn't be made
 # (see src/short_links). Already built for the notification plugin.
 tauri-winrt-notification = "0.8"
+
+# GIFs: unoptimized, the encoder takes minutes for seconds of video, too
+# slow to try a debug build with.
+[profile.dev.package.aktar-gif-core]
+opt-level = 3
+[profile.dev.package.quantette]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.weezl]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

@@ -95,6 +95,7 @@ import { formProblem, formSettings, shortLinkFormState, type ShortLinkFormState 
 import { useI18n, type Translate } from "../lib/i18n";
 import { defaultThumbnailPrefix, normalizedThumbnailPrefix, thumbnailPrefixProblem } from "../lib/thumbnails";
 import { ConnectionTestResult } from "./ConnectionTestResult";
+import { BucketCheckDialog } from "./BucketCheckDialog";
 import { CustomUploaderFormSection } from "./CustomUploaderFormSection";
 import { ConfirmDialog } from "./Dialogs";
 import { HookEditor } from "./HookEditor";
@@ -311,6 +312,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   const [imageMetadata, setImageMetadata] = useState<ImageMetadataPolicy>("removeLocation");
   const [folderUpload, setFolderUpload] = useState<FolderUploadMode>("zip");
   const [imageFormat, setImageFormat] = useState<ImageFormat>("original");
+  const [videoFormat, setVideoFormat] = useState<"original" | "mp4">("original");
+  const [audioFormat, setAudioFormat] = useState<"original" | "wav">("original");
   const [imageQuality, setImageQuality] = useState<number | null>(null);
   const [imageMaxLongEdge, setImageMaxLongEdge] = useState<number | null>(null);
   /** docs/watermark.md: off, text, or a logo kept on this PC. */
@@ -378,6 +381,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setPrefixesInUse(null);
     // A new one may start from an uploader file's settings.
     const initial = existing ?? prefilled?.config ?? null;
+    setOffersBucketCheck(false);
+    setIsCheckingBucket(false);
+    offeredBucketCheck.current = false;
     if (existing) api.expiryRulesStatus(existing.id).then(setRulesCheck).catch(() => {});
     const initialPreset = initial?.preset ?? "cloudflareR2";
     setPreset(initialPreset);
@@ -421,6 +427,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setImageMetadata(initial?.imageMetadata ?? "removeLocation");
     setFolderUpload(initial?.folderUpload ?? "zip");
     setImageFormat(initial?.imageProcessing?.format ?? "original");
+    setVideoFormat(initial?.videoProcessing?.format === "mp4" ? "mp4" : "original");
+    setAudioFormat(initial?.audioProcessing?.format === "wav" ? "wav" : "original");
     setImageQuality(initial?.imageProcessing?.quality ?? null);
     setImageMaxLongEdge(initial?.imageProcessing?.maxLongEdge ?? null);
     const watermark = initial?.imageProcessing?.watermark;
@@ -606,6 +614,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     imageMetadata,
     folderUpload,
     imageProcessing: imageProcessingConfig(),
+    videoProcessing: videoFormat === "original" ? null : { format: videoFormat },
+    audioProcessing: audioFormat === "original" ? null : { format: audioFormat },
     thumbnails: thumbnailMode,
     thumbnailPrefix: thumbnailPrefixConfig(),
     useFor: useForConfig(),
@@ -802,6 +812,12 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     }
   };
 
+  /** Check Bucket: open, and whether it's offered after the first good
+   * test of a new S3 destination (once per form). */
+  const [isCheckingBucket, setIsCheckingBucket] = useState(false);
+  const [offersBucketCheck, setOffersBucketCheck] = useState(false);
+  const offeredBucketCheck = useRef(false);
+
   const setUpRules = async () => {
     setIsCheckingRules(true);
     setRulesError(null);
@@ -860,6 +876,11 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
       if (result.defaultBranch) setMore((current) => (current.githubBranch.trim() ? current : { ...current, githubBranch: result.defaultBranch ?? "" }));
       if (result.externalDomain && kind === "immich" && publicBaseURL.trim() === "") setPublicBaseURL(result.externalDomain);
       setTestResult(result);
+      // Offered once, after a new S3 destination's first good test.
+      if (!existing && isS3 && result.bucketReachable && !offeredBucketCheck.current) {
+        offeredBucketCheck.current = true;
+        setOffersBucketCheck(true);
+      }
     } catch (error) {
       setTestError(errorMessage(error));
     } finally {
@@ -1808,6 +1829,29 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
               </div>
 
               <Text weight="semibold" className="form-heading">
+                {t("Video and Audio")}
+              </Text>
+              <div className="form-group">
+                <Field label={t("Video")}>
+                  <Select value={videoFormat} onChange={(_, data) => setVideoFormat(data.value as "original" | "mp4")}>
+                    <option value="original">{t("Original")}</option>
+                    <option value="mp4">{t("MP4 (H.264)")}</option>
+                  </Select>
+                </Field>
+                <Field label={t("Audio")}>
+                  <Select value={audioFormat} onChange={(_, data) => setAudioFormat(data.value as "original" | "wav")}>
+                    <option value="original">{t("Original")}</option>
+                    <option value="wav">{t("WAV")}</option>
+                  </Select>
+                </Field>
+                <Text size={200} className="secondary">
+                  {t(
+                    "MOV, M4V and HEVC videos become MP4 files that play everywhere; MP4s with H.264 stay as they are. AIFF and CAF audio becomes WAV. Replacing a file keeps its format.",
+                  )}
+                </Text>
+              </div>
+
+              <Text weight="semibold" className="form-heading">
                 {t("Thumbnails")}
               </Text>
               <div className="form-group">
@@ -1969,6 +2013,14 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               <div ref={testOutcome}>
                 <ConnectionTestResult result={testResult} error={testError} kind={kind} />
+                {offersBucketCheck && testResult && isS3 && (
+                  <div className="bucket-check-offer">
+                    <Text size={200}>{t("Check the bucket for public listing, open CORS rules and missing cleanup rules?")}</Text>
+                    <Button size="small" onClick={() => setIsCheckingBucket(true)}>
+                      {t("Check Bucket")}
+                    </Button>
+                  </div>
+                )}
               </div>
               {saveError && (
                 <Text size={200} className="text-error">
@@ -1985,6 +2037,11 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
               >
                 {isTesting ? t("Testing…") : t("Test Connection")}
               </Button>
+              {isS3 && (
+                <Button appearance="secondary" disabled={isTesting || !canTest} onClick={() => setIsCheckingBucket(true)}>
+                  {t("Check Bucket")}
+                </Button>
+              )}
             </DialogActions>
             <DialogActions position="end">
               <Button appearance="secondary" onClick={onCancel}>
@@ -1996,6 +2053,15 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
             </DialogActions>
           </DialogBody>
         </form>
+        {isS3 && (
+          <BucketCheckDialog
+            open={isCheckingBucket}
+            config={currentConfig()}
+            credentials={credentials()}
+            onSetUpExpiryRules={setUpRules}
+            onClose={() => setIsCheckingBucket(false)}
+          />
+        )}
         <ConfirmDialog
           open={isConfirmingTurnOff}
           title={t("Turn off auto-delete for this destination?")}

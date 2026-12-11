@@ -11,7 +11,8 @@
 #
 # Needs Rust, Node.js 22+, pnpm, and the WebKitGTK and tray libraries:
 #   sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev \
-#     libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+#     libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+#     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

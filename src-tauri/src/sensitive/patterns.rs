@@ -100,6 +100,8 @@ pub enum Group {
     Card,
     Iban,
     Phone,
+    /// A PDF's author (docs/checks-and-extras.md, part 1).
+    AuthorName,
 }
 
 /// A match: byte offsets into the text.
@@ -367,6 +369,7 @@ pub fn mask(text: &str, matches: &[Match]) -> String {
 }
 
 /// How many of each group, in the prompt's order.
+#[cfg(test)]
 pub fn counts(kinds: impl IntoIterator<Item = Kind>) -> Vec<(Group, usize)> {
     let mut counts: std::collections::BTreeMap<Group, usize> = std::collections::BTreeMap::new();
     for kind in kinds {

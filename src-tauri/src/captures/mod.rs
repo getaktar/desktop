@@ -11,15 +11,21 @@
 //! exported, and `thumbnail.png`, a small copy for Recent Captures and the
 //! quick access card (desktop only, made again when missing). Uploads made
 //! from a capture keep its id (`UploadRecord::capture_id`) for Edit Again.
+//!
+//! A screen recording (`crate::recording`) is a capture too:
+//! `recording.mp4` (or `recording.webm`), its first frame as `original.png`
+//! (dated when the recording started, which names it), and
+//! `recording.json` with its length. Edit and Pin don't apply to it.
 
+pub mod combine;
 pub mod commands;
 pub mod document;
 #[cfg(windows)]
 mod drag_windows;
 #[cfg(windows)]
-mod grab_windows;
+pub(crate) mod grab_windows;
 #[cfg(target_os = "linux")]
-mod grab_linux;
+pub(crate) mod grab_linux;
 pub mod overlay;
 pub mod scrolling;
 pub mod steps;
@@ -70,6 +76,30 @@ const ORIGINAL: &str = "original.png";
 const DOCUMENT: &str = "document.json";
 const RENDERED: &str = "rendered.png";
 const THUMBNAIL: &str = "thumbnail.png";
+/// Combine's images, one file per `image` item.
+const LAYERS: &str = "layers";
+const RECORDING_INFO: &str = "recording.json";
+/// The recording's file, by extension.
+const RECORDINGS: [&str; 2] = ["recording.mp4", "recording.webm"];
+/// The trim editor's edit list (the Mac repo's docs/recording-tools.md,
+/// part 3) and the video it made; the recording itself stays as it was.
+const EDITS: &str = "edits.json";
+const EDITED: [&str; 2] = ["edited.mp4", "edited.webm"];
+/// A GIF recording's GIF, made when it's first needed here (Copy, Save).
+const GIF: &str = "recording.gif";
+/// The longest side of a recording's still.
+const RECORDING_STILL_SIZE: u32 = 1280;
+
+/// `recording.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordingInfo {
+    duration_seconds: f64,
+    /// "gif" for Record as GIF: the GIF is what's uploaded, copied and
+    /// saved; the video stays as its source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
+}
 
 /// A capture in the folder, as Recent Captures and the quick access card
 /// show it.
@@ -86,6 +116,11 @@ pub struct CaptureInfo {
     pub record_id: Option<String>,
     pub width: u32,
     pub height: u32,
+    /// A screen recording: its length in seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    /// A recording made with Record as GIF.
+    pub gif: bool,
 }
 
 /// The captures folder.
@@ -146,8 +181,154 @@ impl CaptureStore {
         Ok(id)
     }
 
+    /// Combine's capture (`combine`): the background as the original, the
+    /// layers' files, and the document that places them.
+    /// `rendered` is the images flattened on the background, so the capture
+    /// looks right before its first edit too.
+    pub fn create_combined(&self, background: &[u8], rendered: &[u8], layers: &[(String, Vec<u8>)], document: &document::Document) -> Result<String, String> {
+        let id = uuid::Uuid::new_v4().to_string().to_uppercase();
+        let folder = self.root.join(&id);
+        let written = (|| -> Result<(), String> {
+            std::fs::create_dir_all(folder.join(LAYERS)).map_err(|error| error.to_string())?;
+            for (src, png) in layers {
+                if !document::is_layer_source(src) {
+                    return Err(format!("Not a layer: {src}"));
+                }
+                write_atomically(&folder.join(src), png).map_err(|error| error.to_string())?;
+            }
+            let json = serde_json::to_vec_pretty(document).map_err(|error| error.to_string())?;
+            write_atomically(&folder.join(DOCUMENT), &json).map_err(|error| error.to_string())?;
+            write_atomically(&folder.join(RENDERED), rendered).map_err(|error| error.to_string())?;
+            // The original last: a folder is a capture once it has one.
+            write_atomically(&folder.join(ORIGINAL), background).map_err(|error| error.to_string())
+        })();
+        if let Err(error) = written {
+            let _ = std::fs::remove_dir_all(&folder);
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// A layer's file (an `image` item's `src`), when it's there.
+    pub fn layer(&self, id: &str, src: &str) -> Option<PathBuf> {
+        document::is_layer_source(src).then(|| self.folder(id)).flatten().map(|folder| folder.join(src)).filter(|path| path.is_file())
+    }
+
     pub fn original(&self, id: &str) -> Option<PathBuf> {
         self.folder(id).map(|folder| folder.join(ORIGINAL))
+    }
+
+    /// A new capture folder for a recording being made; returns its id
+    /// and the file to record to. It's a capture once `add_recording` gave
+    /// it its still.
+    pub fn new_recording(&self, extension: &str) -> std::io::Result<(String, PathBuf)> {
+        let id = uuid::Uuid::new_v4().to_string().to_uppercase();
+        let folder = self.root.join(&id);
+        std::fs::create_dir_all(&folder)?;
+        let name = if extension == "webm" { RECORDINGS[1] } else { RECORDINGS[0] };
+        Ok((id, folder.join(name)))
+    }
+
+    /// The recording is closed: its first frame becomes the capture's
+    /// still, dated `started_at` (Unix milliseconds), and its length is
+    /// kept.
+    pub fn add_recording(&self, id: &str, still: &image::RgbaImage, started_at: i64, duration: f64, gif: bool) -> Result<(), String> {
+        if !is_capture_id(id) {
+            return Err("Not a capture".into());
+        }
+        let folder = self.root.join(id);
+        if !RECORDINGS.iter().any(|name| folder.join(name).is_file()) {
+            return Err(crate::t!("This capture is no longer on this PC."));
+        }
+        let small = if still.width().max(still.height()) > RECORDING_STILL_SIZE {
+            image::DynamicImage::ImageRgba8(still.clone()).thumbnail(RECORDING_STILL_SIZE, RECORDING_STILL_SIZE).to_rgba8()
+        } else {
+            still.clone()
+        };
+        let info = RecordingInfo { duration_seconds: (duration * 10.0).round() / 10.0, format: gif.then(|| "gif".to_string()) };
+        let info = serde_json::to_vec(&info).map_err(|error| error.to_string())?;
+        write_atomically(&folder.join(RECORDING_INFO), &info).map_err(|error| error.to_string())?;
+        let original = folder.join(ORIGINAL);
+        write_atomically(&original, &encode_png(&small)?).map_err(|error| error.to_string())?;
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(started_at.max(0) as u64);
+        std::fs::File::options().write(true).open(&original).and_then(|file| file.set_modified(when)).map_err(|error| error.to_string())
+    }
+
+    /// A recording's file, when the capture is one.
+    pub fn recording(&self, id: &str) -> Option<PathBuf> {
+        let folder = self.folder(id)?;
+        RECORDINGS.iter().map(|name| folder.join(name)).find(|path| path.is_file())
+    }
+
+    fn recording_info(folder: &Path) -> Option<RecordingInfo> {
+        let data = std::fs::read(folder.join(RECORDING_INFO)).ok()?;
+        serde_json::from_slice::<RecordingInfo>(&data).ok()
+    }
+
+    fn recording_duration(folder: &Path) -> Option<f64> {
+        Self::recording_info(folder).map(|info| info.duration_seconds)
+    }
+
+    /// The recording's length as recording.json keeps it.
+    pub fn duration(&self, id: &str) -> Option<f64> {
+        Self::recording_duration(&self.folder(id)?)
+    }
+
+    /// A recording made with Record as GIF.
+    pub fn is_gif_recording(&self, id: &str) -> bool {
+        self.folder(id).and_then(|folder| Self::recording_info(&folder)).is_some_and(|info| info.format.as_deref() == Some("gif"))
+    }
+
+    /// The trim editor's edits, when it saved some.
+    pub fn edits(&self, id: &str) -> Option<crate::video_edit::edits::Edits> {
+        let data = std::fs::read(self.folder(id)?.join(EDITS)).ok()?;
+        serde_json::from_slice::<crate::video_edit::edits::Edits>(&data).ok().map(crate::video_edit::edits::Edits::normalized)
+    }
+
+    /// Keeps the edits; with no change the edited video goes.
+    pub fn save_edits(&self, id: &str, edits: &crate::video_edit::edits::Edits) -> Result<(), String> {
+        let folder = self.folder(id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
+        if edits.is_unchanged() {
+            let _ = std::fs::remove_file(folder.join(EDITS));
+            self.remove_edited(id);
+            return Ok(());
+        }
+        let json = serde_json::to_vec_pretty(edits).map_err(|error| error.to_string())?;
+        write_atomically(&folder.join(EDITS), &json).map_err(|error| error.to_string())
+    }
+
+    /// The trim editor's video, when it made one.
+    pub fn edited_video(&self, id: &str) -> Option<PathBuf> {
+        let folder = self.folder(id)?;
+        EDITED.iter().map(|name| folder.join(name)).find(|path| path.is_file())
+    }
+
+    /// Where the trim editor writes its video (`extension`: mp4 or webm).
+    pub fn edited_path(&self, id: &str, extension: &str) -> Option<PathBuf> {
+        Some(self.folder(id)?.join(if extension == "webm" { EDITED[1] } else { EDITED[0] }))
+    }
+
+    /// Drops the trim editor's video (and a GIF made from it).
+    pub fn remove_edited(&self, id: &str) {
+        if let Some(folder) = self.folder(id) {
+            for name in EDITED.iter().chain([&GIF]) {
+                let _ = std::fs::remove_file(folder.join(name));
+            }
+        }
+    }
+
+    /// The video as it is now: the trim editor's, else the recording.
+    pub fn current_video(&self, id: &str) -> Option<PathBuf> {
+        self.edited_video(id).or_else(|| self.recording(id))
+    }
+
+    /// A GIF recording's GIF, when it was made already.
+    pub fn gif(&self, id: &str) -> Option<PathBuf> {
+        Some(self.folder(id)?.join(GIF)).filter(|path| path.is_file())
+    }
+
+    pub fn gif_path(&self, id: &str) -> Option<PathBuf> {
+        Some(self.folder(id)?.join(GIF))
     }
 
     /// The image as it is now: the last export, else the original.
@@ -234,6 +415,11 @@ impl CaptureStore {
             record_id: latest.map(|record| record.id.clone()),
             width,
             height,
+            duration: RECORDINGS.iter().any(|name| folder.join(name).is_file()).then(|| {
+                // The trim editor's length once it made a video.
+                self.edits(id).filter(|_| EDITED.iter().any(|name| folder.join(name).is_file())).map(|edits| edits.output_duration()).unwrap_or_else(|| Self::recording_duration(&folder).unwrap_or(0.0))
+            }),
+            gif: Self::recording_info(&folder).is_some_and(|info| info.format.as_deref() == Some("gif")),
         })
     }
 
@@ -269,13 +455,19 @@ impl CaptureStore {
         if let Ok(entries) = std::fs::read_dir(&self.root) {
             for entry in entries.flatten() {
                 let id = entry.file_name().to_string_lossy().into_owned();
-                if is_capture_id(&id) && !entry.path().join(ORIGINAL).exists() {
+                if is_capture_id(&id) && !entry.path().join(ORIGINAL).exists() && !kept.contains(&id) {
                     let _ = std::fs::remove_dir_all(entry.path());
                 }
             }
         }
         removed
     }
+}
+
+/// Keeps a window (a recording's control bar) out of screen captures.
+#[cfg(windows)]
+pub fn exclude_from_capture(hwnd: isize) -> bool {
+    grab_windows::exclude_from_capture(hwnd)
 }
 
 /// Recent Captures: the newest captures with their uploads.
@@ -300,7 +492,9 @@ pub fn schedule_cleanup(core: &SharedCore) {
             let pruning = core.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 let days = pruning.settings.get().keep_captures_days;
-                let kept = pruning.history.starred_capture_ids();
+                let mut kept = pruning.history.starred_capture_ids();
+                // The recording being made has no still yet.
+                kept.extend(crate::recording::session::current_capture_id());
                 let removed = pruning.captures.prune(days, crate::util::now_millis(), &kept);
                 if removed > 0 {
                     log::info!("Removed {removed} captures older than {days} days");
@@ -337,11 +531,50 @@ pub fn upload(core: &SharedCore, id: &str, origin: Origin) -> Result<(), String>
 /// The capture as it is now, copied to the temp folder as an upload that
 /// keeps the capture's id.
 pub fn upload_input(core: &SharedCore, id: &str) -> Result<UploadInput, String> {
+    if let Some(input) = recording_input(core, id) {
+        return Ok(input);
+    }
     let source = core.captures.current_image(id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
     let created_at = core.captures.list().into_iter().find(|(capture, _)| capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
     let (copy, _) = crate::clipboard::new_capture_file("png").ok_or_else(|| t!("The upload could not be queued."))?;
     std::fs::copy(&source, &copy).map_err(|error| error.to_string())?;
     Ok(UploadInput { capture_id: Some(id.to_string()), ..crate::clipboard::temporary_input(copy, capture_filename(created_at)) })
+}
+
+/// A recording goes up from the captures folder itself (no copy of a
+/// file that may be big), named as macOS names its recordings.
+/// The trim editor's video when it made one (docs/recording-tools.md,
+/// part 3); a GIF recording's upload makes its GIF first (part 1).
+pub fn recording_input(core: &SharedCore, id: &str) -> Option<UploadInput> {
+    let path = core.captures.current_video(id)?;
+    let created_at = core.captures.list().into_iter().find(|(capture, _)| capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("mp4").to_string();
+    // A GIF made already (Copy, Save) goes up as it is.
+    if core.captures.is_gif_recording(id) {
+        if let Some(gif) = core.captures.gif(id) {
+            return Some(UploadInput {
+                original_filename: crate::recording::filename(created_at, "gif"),
+                capture_id: Some(id.to_string()),
+                ..UploadInput::from_path(gif)
+            });
+        }
+    }
+    Some(UploadInput {
+        original_filename: crate::recording::filename(created_at, &extension),
+        capture_id: Some(id.to_string()),
+        make_gif: core.captures.is_gif_recording(id).then(|| core.settings.get().recording.gif),
+        ..UploadInput::from_path(path)
+    })
+}
+
+/// "Convert to GIF": the capture's video as a GIF upload.
+pub fn gif_input(core: &SharedCore, id: &str) -> Option<UploadInput> {
+    let mut input = recording_input(core, id)?;
+    if input.make_gif.is_none() && input.original_filename.ends_with(".gif") {
+        return Some(input);
+    }
+    input.make_gif = Some(core.settings.get().recording.gif);
+    Some(input)
 }
 
 /// The edited image goes up over the record's file (Replace File): same
@@ -357,8 +590,30 @@ pub fn replace(core: &SharedCore, id: &str, record_id: &str) -> Result<(), Strin
     crate::uploads::replace_upload_temporary(core, record_id, copy).map(drop)
 }
 
+/// A recording's file as it's copied and saved: the trim editor's video,
+/// or for Record as GIF its GIF, made here once and kept. Blocks.
+pub fn recording_file(core: &SharedCore, id: &str) -> Option<Result<PathBuf, String>> {
+    let video = core.captures.current_video(id)?;
+    if !core.captures.is_gif_recording(id) {
+        return Some(Ok(video));
+    }
+    if let Some(gif) = core.captures.gif(id) {
+        return Some(Ok(gif));
+    }
+    let target = core.captures.gif_path(id)?;
+    let partial = target.with_extension("gif.part");
+    let made = crate::gif_maker::make(&video, &partial, &core.settings.get().recording.gif, &|_| {}, &aktar_gif_core::CancelFlag::new())
+        .and_then(|_| std::fs::rename(&partial, &target).map_err(|error| error.to_string()));
+    Some(made.map(|_| target))
+}
+
 /// Puts the capture's current image on the clipboard.
 pub fn copy(core: &SharedCore, id: &str) -> Result<(), String> {
+    // A recording: the file itself.
+    if let Some(path) = recording_file(core, id) {
+        let path = path?;
+        return crate::clipboard::with(|clipboard| clipboard.set().file_list(&[path])).map_err(|error| error.to_string())?.map_err(|error| error.to_string());
+    }
     let path = core.captures.current_image(id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
     let image = image::open(path).map_err(|error| error.to_string())?.to_rgba8();
     crate::clipboard::copy_rgba(&image)
@@ -369,6 +624,20 @@ pub async fn save_as(core: &SharedCore, id: &str) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
     let path = core.captures.current_image(id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
     let created_at = core.captures.list().into_iter().find(|(capture, _)| capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    // A recording: a copy of its file.
+    if core.captures.recording(id).is_some() {
+        let (making, capture) = (core.clone(), id.to_string());
+        let recording = tauri::async_runtime::spawn_blocking(move || recording_file(&making, &capture)).await.map_err(|error| error.to_string())?.ok_or_else(|| t!("This capture is no longer on this PC."))??;
+        let extension = recording.extension().and_then(|extension| extension.to_str()).unwrap_or("mp4").to_string();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        core.app.dialog().file().set_file_name(crate::recording::filename(created_at, &extension)).add_filter(extension.to_uppercase(), &[extension.as_str()]).save_file(move |path| {
+            let _ = sender.send(path);
+        });
+        let Some(target) = receiver.await.map_err(|error| error.to_string())? else { return Ok(false) };
+        let target = target.into_path().map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || std::fs::copy(&recording, &target)).await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+        return Ok(true);
+    }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     core.app
         .dialog()
@@ -427,7 +696,19 @@ pub async fn run_action(core: &SharedCore, id: &str, action: &str, origin: Origi
             let id = id.to_string();
             tauri::async_runtime::spawn_blocking(move || copy(&core, &id)).await.map_err(|error| error.to_string())??;
         }
+        // A recording opens the trim editor; it can't be pinned.
+        "pin" if core.captures.recording(id).is_some() => return Err(t!("Not available for recordings")),
+        "edit" if core.captures.recording(id).is_some() => ui::open_video_editor(&core.app, id, None),
         "edit" => ui::open_editor(&core.app, id, None),
+        // Convert to GIF (docs/recording-tools.md, part 1): a new upload.
+        "gif" => {
+            let input = gif_input(core, id).ok_or_else(|| t!("Only videos can be made into GIFs."))?;
+            let seconds = core.captures.info(id, None).and_then(|info| info.duration).unwrap_or(0.0);
+            if !crate::gif_maker::confirm_long(core, seconds).await {
+                return Ok(());
+            }
+            crate::uploads::enqueue_with(core, vec![input], None, origin);
+        }
         "pin" => ui::open_pin(&core.app, id, None),
         "save" => {
             save_as(core, id).await?;
@@ -476,6 +757,32 @@ mod tests {
         newer.version = 2;
         assert!(store.save_edit(&id, &newer, &png(1, 1)).is_err());
         assert_eq!(store.list().len(), 1);
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn keeps_recordings() {
+        let store = store();
+        let (id, path) = store.new_recording("mp4").unwrap();
+        assert!(path.ends_with("recording.mp4"));
+        // Being recorded: no still yet, so not a capture, but not pruned
+        // while kept.
+        assert!(!store.exists(&id));
+        let kept: HashSet<String> = [id.clone()].into();
+        store.prune(30, crate::util::now_millis(), &kept);
+        assert!(path.parent().unwrap().is_dir());
+        std::fs::write(&path, b"movie").unwrap();
+        assert!(store.add_recording("../x", &image::RgbaImage::new(2, 2), 0, 1.0, false).is_err());
+        let started_at = 1_765_000_000_000;
+        store.add_recording(&id, &image::RgbaImage::from_pixel(2000, 1000, image::Rgba([1, 2, 3, 255])), started_at, 12.345, false).unwrap();
+        assert_eq!(store.recording(&id), Some(path.clone()));
+        let info = store.info(&id, None).unwrap();
+        assert_eq!((info.width, info.height, info.duration, info.created_at), (1280, 640, Some(12.3), started_at));
+        assert_eq!(store.list(), vec![(id.clone(), started_at)]);
+        // A screenshot isn't a recording.
+        let shot = store.create(&png(4, 4)).unwrap();
+        assert_eq!(store.recording(&shot), None);
+        assert_eq!(store.info(&shot, None).unwrap().duration, None);
         let _ = std::fs::remove_dir_all(store.root());
     }
 

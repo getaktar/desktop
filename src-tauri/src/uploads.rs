@@ -97,6 +97,14 @@ pub struct UploadInput {
     /// The capture in the captures folder it was made from (Aktar's own
     /// capture or editor), kept on its history record for Edit Again.
     pub capture_id: Option<String>,
+    /// A screen recording's multipart upload (`multipart::Session` ID),
+    /// whose parts were sent while it was recorded (the Mac repo's
+    /// docs/screen-recording.md, part 2): the job continues it, whatever
+    /// the file's size, and changes nothing in the file first.
+    pub live_session: Option<String>,
+    /// A GIF is made from this video and goes up instead (Record as GIF,
+    /// Convert to GIF; the Mac repo's docs/recording-tools.md part 1).
+    pub make_gif: Option<crate::gif_maker::GifSettings>,
 }
 
 /// A typed password, never printed.
@@ -189,6 +197,8 @@ impl UploadInput {
             request: None,
             password: None,
             capture_id: None,
+            live_session: None,
+            make_gif: None,
         }
     }
 
@@ -216,6 +226,10 @@ pub enum JobState {
     Waiting,
     /// `resuming` while it continues an upload left unfinished before.
     Uploading { progress: f64, resuming: bool },
+    /// A video or sound being converted for its destination (the Mac
+    /// repo's docs/screen-recording.md, part 3), or a GIF being made from
+    /// a video (`gif`), 0...1.
+    Converting { progress: f64, gif: bool },
     /// `reused` when an earlier upload of the same file was found, and its
     /// link copied instead. `short_link_error`: its short link couldn't be
     /// made, so the original link was copied.
@@ -543,6 +557,31 @@ pub fn routed_destination_names(core: &SharedCore, inputs: &[UploadInput]) -> Ve
     names
 }
 
+/// Where `enqueue` would send `input` without a destination: where "Use
+/// for" routes it, else the default destination.
+pub fn routed_destination(core: &SharedCore, input: &UploadInput) -> Option<DestinationConfig> {
+    let default = core.destinations.default_destination()?;
+    let destinations = core.destinations.all();
+    if !crate::routing::is_active(&destinations) {
+        return Some(default);
+    }
+    Some(crate::routing::route(&destinations, Some(&default.id), &routing_name(input, &default)).unwrap_or(&default).clone())
+}
+
+/// The key an upload of `input` to `destination` would get from its path
+/// template now (no {md5} or {sha256}), in its "Delete after" folder; with
+/// what the key is made from (`multipart::key_basis`) and the days. A
+/// screen recording's key is made when it starts (the Mac repo's
+/// docs/screen-recording.md, part 2), as the job would make it.
+pub(crate) fn planned_key(core: &SharedCore, destination: &DestinationConfig, input: &UploadInput) -> (String, String, Option<u32>) {
+    let delete_after_days = destination.expiry_days.unwrap_or(core.settings.get().delete_after_days);
+    let durations = crate::expiry::durations(core, &destination.id);
+    let mut input = input.clone();
+    input.expiry = settled_expiry(input.expiry, input.object_key.as_deref(), &durations, delete_after_days);
+    let key = object_key_for(&input, destination, &input.original_filename, None, None);
+    (key, key_basis_for(&input, destination, &input.original_filename), input.expire_after_days())
+}
+
 /// The name a file routes by: its own; a folder going up as a ZIP routes as
 /// one, and a folder keeping its structure isn't split (no extension, so
 /// the default destination).
@@ -648,6 +687,8 @@ pub fn restore_outbox(core: &SharedCore) {
             original_filename: entry.original_filename.clone(),
             short_link: entry.short_link_override,
             capture_id: entry.capture_id.clone(),
+            live_session: entry.live_session.clone(),
+            make_gif: entry.make_gif,
             expiry: entry.expiry_days.map_or(Expiry::Never, Expiry::Days),
             ..UploadInput::from_path(path)
         };
@@ -794,6 +835,12 @@ pub fn replace_upload(core: &SharedCore, record_id: &str, path: PathBuf, filenam
 /// edited capture in the temp folder, deleted once it's done, that goes up
 /// over the record's file under the record's own name.
 pub fn replace_upload_temporary(core: &SharedCore, record_id: &str, path: PathBuf) -> Result<Queued, String> {
+    replace_upload_temporary_with(core, record_id, path, None)
+}
+
+/// The same, with a GIF made from `path` first (the trim editor's Save
+/// and Replace on a GIF upload).
+pub fn replace_upload_temporary_with(core: &SharedCore, record_id: &str, path: PathBuf, make_gif: Option<crate::gif_maker::GifSettings>) -> Result<Queued, String> {
     let record = core.history.get(record_id).ok_or_else(|| t!("This upload is no longer in your history."))?;
     let destination = core
         .destinations
@@ -806,6 +853,7 @@ pub fn replace_upload_temporary(core: &SharedCore, record_id: &str, path: PathBu
         replacing: Some(Replacing { record_id: Some(record.id) }),
         original_filename: record.local_filename,
         temporary: true,
+        make_gif,
         ..UploadInput::from_path(path)
     };
     enqueue_to(core, vec![input], Some(destination), None).into_iter().next().ok_or_else(|| t!("The upload could not be queued."))
@@ -1119,7 +1167,7 @@ pub fn dismiss(core: &SharedCore, job_id: &str) {
 fn drain(core: &SharedCore) {
     {
         let mut jobs = core.uploads.jobs.lock().unwrap();
-        let mut active = jobs.iter().filter(|job| matches!(job.state, JobState::Uploading { .. })).count();
+        let mut active = jobs.iter().filter(|job| matches!(job.state, JobState::Uploading { .. } | JobState::Converting { .. })).count();
         // The user's own uploads first, then watched folders' files: a drop
         // of thousands into a watched folder never holds up a pasted
         // screenshot.
@@ -1204,6 +1252,10 @@ struct Scratch {
     cleaned: Option<PathBuf>,
     /// An encrypted copy (docs/share-pages.md, part 5).
     encrypted: Option<PathBuf>,
+    /// A video or sound converted for the destination; removed with it.
+    converted: Option<crate::media_processing::Converted>,
+    /// A GIF made from the video; removed with it.
+    gif: Option<crate::gif_maker::MadeGif>,
 }
 
 impl Drop for Scratch {
@@ -1402,7 +1454,9 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // "Check for sensitive info before uploading" (crate::sensitive), once
     // per job, before anything else changes the file. Not for a replace
     // (its file is already up) or a collected file request.
-    if checked.is_none() && !input.path.is_dir() && input.replacing.is_none() && input.request.is_none() {
+    // A folder is checked as the ZIP it becomes (docs/checks-and-extras.md,
+    // part 1), read from the folder itself.
+    if checked.is_none() && input.replacing.is_none() && input.request.is_none() {
         let automatic = input.watched.is_some() || input.waited;
         let (path, name) = (input.path.clone(), input.original_filename.clone());
         match crate::sensitive::check(core, &input, &path, &name, automatic).await {
@@ -1422,6 +1476,23 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                     job.sensitive_checked = true;
                 });
             }
+            crate::sensitive::Verdict::LeaveOut(left_out) => {
+                // The folder's ZIP without them, made here: from now on the
+                // job uploads that ZIP (and a retry too).
+                let (folder, policy) = (input.path.clone(), destination.image_metadata());
+                let zipped = tauri::async_runtime::spawn_blocking(move || folder_upload::zip_without(&folder, policy, &left_out))
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map_err(|error| error.to_string())?;
+                input.temporary_folder = zipped.parent().map(Path::to_path_buf);
+                input.path = zipped;
+                input.temporary = true;
+                let decided = input.clone();
+                update_job(core, job_id, |job| {
+                    job.input = decided;
+                    job.sensitive_checked = true;
+                });
+            }
             crate::sensitive::Verdict::Stop => {
                 // Cancel takes the job away and ends this task.
                 cancel(core, job_id);
@@ -1430,6 +1501,18 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         }
     }
     let input = &input;
+    // A screen recording sent while it ran (the Mac repo's
+    // docs/screen-recording.md, part 2): its session is continued as long
+    // as nothing has to change the file first and it's this destination's.
+    // Otherwise it's thrown away and the file goes up the usual way.
+    let live = match input.live_session.as_deref().and_then(|id| core.upload_sessions.get(id)) {
+        Some(session) if crate::recording::live_upload::continues(&session, destination, context.early_link.as_ref().map(|early| early.object_key.as_str())) && parts.is_some() && input.make_gif.is_none() => Some(session),
+        Some(session) => {
+            multipart::abort_in_background(core, session);
+            None
+        }
+        None => None,
+    };
     // A share page or encryption (docs/share-pages.md): a replace keeps
     // what the upload had, and the encryption key with it.
     let replaced_record = input.replacing.as_ref().and_then(|replacing| replaced_target(core, replacing, destination, input.object_key.as_deref()));
@@ -1474,6 +1557,25 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         scratch.zip = Some(zipped.clone());
         path = zipped;
     }
+    // A GIF made from the video (the Mac repo's docs/recording-tools.md,
+    // part 1) goes up instead of it, named after it with .gif.
+    if let Some(settings) = input.make_gif.filter(|_| !zipped) {
+        let flag = aktar_gif_core::CancelFlag::new();
+        let _stop_with_the_job = crate::gif_maker::CancelOnDrop(flag.clone());
+        let (source, name, progress_core, progress_job) = (path.clone(), filename.clone(), core.clone(), job_id.to_string());
+        set_converting(core, job_id, Some(0.0), true);
+        let made = tauri::async_runtime::spawn_blocking(move || {
+            crate::gif_maker::make_temporary(&source, &name, &settings, &|fraction| set_converting(&progress_core, &progress_job, Some(fraction.clamp(0.0, 1.0)), true), &flag)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        set_converting(core, job_id, None, true);
+        let made = made.map_err(Failure::refused)?;
+        filename = made.filename.clone();
+        new_extension = Some("gif");
+        path = made.path.clone();
+        scratch.gif = Some(made);
+    }
     // The destination's Before Upload script works on a copy, first: it may
     // change the file, rename it or stop here. Not for a watched folder's
     // files, a replace or a collected file request.
@@ -1483,7 +1585,12 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         path = hooked.path;
         filename = hooked.filename;
     }
-    if !zipped {
+    // Videos to MP4, AIFF / CAF to WAV (the Mac repo's
+    // docs/screen-recording.md, part 3), after image processing and before
+    // the metadata is removed; not for a replace (it keeps its key, so its
+    // format), an exact key, or a recording partly sent already. When it
+    // can't be converted the original goes up, with a word about it.
+    if !zipped && live.is_none() {
         let mut processed = None;
         // A replacement keeps its key's extension, so its format stays too.
         let mut processing = match &input.replacing {
@@ -1516,6 +1623,36 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                 Ok(result) => processed = result,
                 // Uploaded as it is, as if processing were off.
                 Err(error) => log::warn!("Could not process {}: {error}", input.original_filename),
+            }
+        }
+        let converts = (destination.video_processing.is_some() || destination.audio_processing.is_some())
+            && input.replacing.is_none()
+            && input.object_key.is_none();
+        if processed.is_none() && converts {
+            let (source, name, video, audio) = (path.clone(), filename.clone(), destination.video_processing, destination.audio_processing);
+            let (progress_core, progress_job) = (core.clone(), job_id.to_string());
+            let converted = tauri::async_runtime::spawn_blocking(move || {
+                let reported = std::sync::Mutex::new(-1.0f64);
+                crate::media_processing::convert(&source, &name, video, audio, &|fraction| {
+                    let mut last = reported.lock().unwrap();
+                    if fraction - *last >= 0.01 {
+                        *last = fraction;
+                        set_converting(&progress_core, &progress_job, Some(fraction.clamp(0.0, 1.0)), false);
+                    }
+                })
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            set_converting(core, job_id, None, false);
+            match converted {
+                Ok(Some(converted)) => {
+                    filename = converted.filename.clone();
+                    new_extension = Some(converted.extension());
+                    path = converted.path.clone();
+                    scratch.converted = Some(converted);
+                }
+                Ok(None) => {}
+                Err(message) => show_notification(core, &message, &input.original_filename),
             }
         }
         if let Some(processed) = processed {
@@ -1564,7 +1701,9 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     // for the {md5} and {sha256} tokens and for finding an earlier upload
     // of the same file. A ZIP made on the spot is never quite the same.
     let generated_key = input.object_key.is_none() && input.folder_key.is_none() && encryption.is_none();
-    let reuse_links = core.settings.get().reuse_duplicate_links && !zipped && pinned_key.is_none() && encryption.is_none();
+    // A recording sent while it ran is never hashed (that would read the
+    // whole file before its link goes out) or reused.
+    let reuse_links = core.settings.get().reuse_duplicate_links && !zipped && pinned_key.is_none() && encryption.is_none() && live.is_none();
     // A watched folder's file may be hashed already; it's used as long as
     // the bytes going up are the file's own (and {md5} isn't wanted).
     let original_bytes = !zipped && scratch.cleaned.is_none();
@@ -1640,7 +1779,20 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     let source = (!zipped && encryption.is_none()).then(|| SourceFile::of(&input.path)).flatten();
     let key_basis = generated_key.then(|| key_basis_for(input, destination, &filename));
     let mut resumed = None;
-    if let (true, None, Some(parts)) = (file_size > SINGLE_UPLOAD_LIMIT, &encryption, parts) {
+    // A recording's session: it was made for this key basis and "Delete
+    // after" folder when the recording started.
+    if let (Some(session), Some(parts)) = (live.clone(), parts) {
+        let fits = pinned_key.as_ref().map_or_else(
+            || session.key_basis.is_some() && session.key_basis == key_basis && crate::expiry::days_in_key(&session.object_key) == input.expire_after_days(),
+            |key| *key == session.object_key,
+        );
+        if fits && encryption.is_none() {
+            resumed = Some(session);
+        } else {
+            multipart::abort(parts, &core.upload_sessions, &session).await;
+        }
+    }
+    if let (true, None, Some(parts), None) = (file_size > SINGLE_UPLOAD_LIMIT, &encryption, parts, &resumed) {
         if let Some(source) = &source {
             for outdated in core.upload_sessions.outdated_for(&destination.id, source) {
                 multipart::abort(parts, &core.upload_sessions, &outdated).await;
@@ -1729,6 +1881,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         sha256: hashes.as_ref().map(|hashes| hashes.sha256.clone()),
         key_basis: key_basis.clone(),
         progress: progress.clone(),
+        live: resumed.as_ref().is_some_and(|session| Some(&session.id) == live.as_ref().map(|live| &live.id)),
     };
     // Instant link: the link is copied now, before the bytes go, and the
     // upload is kept until they're there (docs/capture-and-instant-links.md).
@@ -2041,13 +2194,16 @@ struct Sending<'a> {
     sha256: Option<String>,
     key_basis: Option<String>,
     progress: Arc<Progress>,
+    /// It continues a screen recording's parts, whatever its size.
+    live: bool,
 }
 
 impl Sending<'_> {
-    /// Whether the file goes in parts: it's over `SINGLE_UPLOAD_LIMIT` and
-    /// the storage takes multipart uploads. Otherwise it's one request.
+    /// Whether the file goes in parts: it's over `SINGLE_UPLOAD_LIMIT` (or
+    /// a recording's parts are up already) and the storage takes
+    /// multipart uploads. Otherwise it's one request.
     fn in_parts(&self) -> bool {
-        self.file_size > SINGLE_UPLOAD_LIMIT && self.destination.capabilities().multipart
+        (self.file_size > SINGLE_UPLOAD_LIMIT || self.live) && self.destination.capabilities().multipart
     }
 
     /// The provider multipart sessions go to (see `in_parts`).
@@ -2338,6 +2494,28 @@ fn report_progress(core: &SharedCore, job_id: &str, fraction: f64) {
         let Some(job) = jobs.iter_mut().find(|job| job.id == job_id) else { return };
         let JobState::Uploading { resuming, .. } = job.state else { return };
         job.state = JobState::Uploading { progress: fraction, resuming };
+        job.sender.send_replace(job.state.clone());
+    }
+    core.notify(events::JOBS_CHANGED);
+}
+
+/// "Converting..." with a percentage while a video is re-encoded, and back
+/// to uploading (`None`) when it's done. The job keeps running.
+fn set_converting(core: &SharedCore, job_id: &str, progress: Option<f64>, gif: bool) {
+    {
+        let mut jobs = core.uploads.jobs.lock().unwrap();
+        let Some(job) = jobs.iter_mut().find(|job| job.id == job_id) else { return };
+        if let (Some(progress), JobState::Converting { progress: shown, gif: same }) = (progress, &job.state) {
+            // Told at most every whole percent.
+            if *same == gif && progress < 1.0 && progress - shown < 0.01 && progress >= *shown {
+                return;
+            }
+        }
+        job.state = match (progress, &job.state) {
+            (Some(progress), JobState::Uploading { .. } | JobState::Converting { .. }) => JobState::Converting { progress, gif },
+            (None, JobState::Converting { .. }) => JobState::Uploading { progress: 0.0, resuming: false },
+            _ => return,
+        };
         job.sender.send_replace(job.state.clone());
     }
     core.notify(events::JOBS_CHANGED);
@@ -2869,7 +3047,7 @@ pub(crate) fn close_panel_if_wanted(core: &SharedCore) {
 fn finish_group_if_done(core: &SharedCore, group: &UploadGroup, action_id: Option<&str>) {
     let still_going = core.uploads.jobs.lock().unwrap().iter().any(|job| {
         job.input.group.as_ref().is_some_and(|other| other.id == group.id)
-            && matches!(job.state, JobState::Waiting | JobState::Uploading { .. })
+            && matches!(job.state, JobState::Waiting | JobState::Uploading { .. } | JobState::Converting { .. })
     });
     if still_going {
         return;

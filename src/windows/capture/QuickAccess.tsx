@@ -4,12 +4,13 @@
 // the stack; drag the thumbnail out to drop the PNG somewhere.
 
 import { Button, Tooltip } from "@fluentui/react-components";
-import { ArrowUploadRegular, CopyRegular, DismissRegular, EditRegular, LinkRegular, PinRegular, SaveRegular } from "@fluentui/react-icons";
+import { ArrowUploadRegular, CopyRegular, DismissRegular, EditRegular, GifRegular, LinkRegular, PinRegular, SaveRegular } from "@fluentui/react-icons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { captureEvents, capturesApi, imageUrl, type CaptureAction, type CaptureInfo } from "../../lib/captures";
 import { useI18n } from "../../lib/i18n";
+import { videoLength } from "../../lib/recording";
 
 const HIDE_AFTER = 6000;
 
@@ -43,8 +44,12 @@ function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: str
     </Tooltip>
   );
 
+  // A recording: its length on the still; Edit opens the trim editor,
+  // Convert to GIF takes Pin's place.
+  const recording = info.duration !== undefined && info.duration !== null;
   return (
     <div className="quick-card">
+      {recording && <span className="duration-badge">{videoLength(info.duration ?? 0)}</span>}
       {thumbnail ? (
         <img
           src={thumbnail}
@@ -70,7 +75,8 @@ function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: str
           : action(t("Upload"), <ArrowUploadRegular />, run("upload", false))}
         {action(t("Copy"), <CopyRegular />, run("copy", false))}
         {action(t("Edit"), <EditRegular />, run("edit", true))}
-        {action(t("Pin"), <PinRegular />, run("pin", true))}
+        {!recording && action(t("Pin"), <PinRegular />, run("pin", true))}
+        {recording && !info.gif && action(t("Convert to GIF"), <GifRegular />, run("gif", true))}
         {action(t("Save…"), <SaveRegular />, run("save", false))}
         {action(t("Close"), <DismissRegular />, () => onDone(info.id))}
       </div>

@@ -26,6 +26,8 @@ import {
   ChevronDownRegular,
   CopyRegular,
   DismissRegular,
+  ErrorCircleFilled,
+  WarningFilled,
   MoreHorizontalRegular,
   QrCodeRegular,
   StarRegular,
@@ -36,13 +38,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AlertDialog, ConfirmDialog, ContextMenu, MenuEntries, PromptDialog, type ContextMenuState, type MenuEntry } from "../../components/Dialogs";
 import { ExpiryBadge, FileIcon, Thumbnail, useThumbnailURL } from "../../components/FileVisuals";
+import CombineDialog from "../../components/CombineDialog";
 import { EditGalleryDialog } from "../../components/EditGalleryDialog";
 import { JobStatusLine } from "../../components/JobStatus";
 import { FallbackImage, Preview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { TranscribingLine, TranscriptDialogHost, transcriptMenu } from "../../components/TranscriptViews";
 import { useTranscripts } from "../../lib/transcripts";
-import { capturesApi, useCaptureIds } from "../../lib/captures";
+import { linkHealthApi, useLinkHealth, type LinkHealthEntry, type LinkHealthOverview } from "../../lib/linkHealth";
+import { capturesApi, COMBINE_MAX, COMBINE_MIN, useCaptureIds } from "../../lib/captures";
 import { shortLinkMenu } from "../../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../../components/temporaryLinkMenu";
 import {
@@ -83,11 +87,12 @@ import {
 import { ShortLinkSection } from "./ShortLinkSection";
 
 /** What the History list is narrowed to from the Library sidebar. */
-export type LibraryFilter = { kind: "starred" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
+export type LibraryFilter = { kind: "starred" } | { kind: "broken" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
 
-function matchesFilter(record: UploadRecord, filter: LibraryFilter | null) {
+function matchesFilter(record: UploadRecord, filter: LibraryFilter | null, health: LinkHealthOverview) {
   if (!filter) return true;
   if (filter.kind === "starred") return !!record.starredAt;
+  if (filter.kind === "broken") return !!health.entries[record.id]?.broken;
   if (filter.kind === "tag") return (record.tagIds ?? []).includes(filter.id);
   return (record.collectionIds ?? []).includes(filter.id);
 }
@@ -123,10 +128,12 @@ export function HistoryView({
   const [records] = useHistory();
   const captureIds = useCaptureIds();
   const transcripts = useTranscripts();
+  const linkHealth = useLinkHealth();
   const bulk = useBulkActions();
   const [searchResult, setSearchResult] = useState<(SearchResult & { query: string }) | null>(null);
   const [newCollectionFor, setNewCollectionFor] = useState<string[] | null>(null);
   const [taggingIds, setTaggingIds] = useState<string[] | null>(null);
+  const [combiningIds, setCombiningIds] = useState<string[] | null>(null);
   const [completionIndex, setCompletionIndex] = useState(0);
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [jobs] = useJobs();
@@ -195,13 +202,13 @@ export function HistoryView({
     const matched = query && searchResult ? new Set(searchResult.ids) : null;
     return records.filter(
       (record) =>
-        matchesFilter(record, filter) &&
+        matchesFilter(record, filter, linkHealth) &&
         (!destinationFilter ||
           (destinationFilter === WATCHED_FILTER ? record.source?.startsWith("watchedFolder:") : record.destinationId === destinationFilter)) &&
         matchesDevice(record) &&
         (!matched || matched.has(record.id)),
     );
-  }, [records, query, searchResult, destinationFilter, filter, deviceFilter, destinations]);
+  }, [records, query, searchResult, destinationFilter, filter, deviceFilter, destinations, linkHealth]);
 
   const snippets: Record<string, Snippet> = query && searchResult ? searchResult.snippets : {};
   const tags = overview.tags;
@@ -211,6 +218,8 @@ export function HistoryView({
   const filterLabelText =
     filter?.kind === "starred"
       ? t("Starred")
+      : filter?.kind === "broken"
+        ? t("Broken Links")
       : filter?.kind === "tag"
         ? t("Tag: {0}", filterGroup?.name ?? "")
         : filter?.kind === "collection"
@@ -313,6 +322,7 @@ export function HistoryView({
       bulk,
       onAddTag: () => setTaggingIds(targets.map((record) => record.id)),
       onNewCollection: () => setNewCollectionFor(targets.map((record) => record.id)),
+      onCombine: () => setCombiningIds(targets.map((record) => record.id)),
       onError: setLibraryError,
     });
 
@@ -338,7 +348,9 @@ export function HistoryView({
           : []),
       ];
     }
+    const health = linkHealth.entries[record.id];
     return [
+      ...(health?.broken ? brokenLinkMenu(record, health) : []),
       ...libraryMenu([record]),
       "divider",
       ...shortLinkMenu(record, destinations, t, showLinkError),
@@ -356,6 +368,11 @@ export function HistoryView({
         ? [
             ...(hasKeys(destinationOf(record, destinations)) ? [{ label: t("Replace File…"), onClick: () => replace(record) }] : []),
             ...editAgainMenu(record, captureIds, hasKeys(destinationOf(record, destinations)), t),
+            // Convert to GIF (docs/recording-tools.md, part 1): a new
+            // upload, downloaded first when the capture isn't on this PC.
+            ...(record.mimeType.startsWith("video/") && !record.encrypted
+              ? [{ label: t("Convert to GIF"), onClick: () => capturesApi.convertRecordToGif(record.id).catch((error) => showLinkError(errorMessage(error))) }]
+              : []),
             ...transcriptMenu(record, transcripts, t),
             ...pageLinkMenu(record, t, setPendingClose, setEditingGallery),
             ...(canDeleteRemotely(destinationOf(record, destinations), record)
@@ -366,6 +383,24 @@ export function HistoryView({
       { label: t("Remove from History"), destructive: true, onClick: () => removeFromHistory([record]) },
     ];
   };
+
+  /** A broken link's fixes, first in its menu: what happened, Re-upload…
+   * (Replace File at the same key), Copy New Link (a temporary link) and
+   * Remove from History. */
+  const brokenLinkMenu = (record: UploadRecord, health: LinkHealthEntry): MenuEntry[] => [
+    { label: health.label, disabled: true, onClick: () => {} },
+    ...(isHere(record) && hasKeys(destinationOf(record, destinations)) ? [{ label: t("Re-upload…"), onClick: () => replace(record) }] : []),
+    ...temporaryLinkMenu(record, destinations, t, showLinkError, t("Copy New Link")),
+    {
+      label: t("Remove from History"),
+      destructive: true,
+      onClick: () => {
+        void removeFromHistory([record]);
+        void linkHealthApi.forget([record.id]);
+      },
+    },
+    "divider",
+  ];
 
   /** "Replace File…": a new file at the upload's key, so its link keeps
    * working. Progress shows in the panel like any upload. */
@@ -449,6 +484,8 @@ export function HistoryView({
     ? t("No tag named “{0}”.", searchResult.unknownTag)
     : searchResult?.unknownCollection
       ? t("No collection named “{0}”.", searchResult.unknownCollection)
+      : filter?.kind === "broken" && !query
+        ? t("No broken links. Aktar checks the links of the last 90 days once a day; Check Links Now checks them right away.")
       : filter && !query
         ? t("Nothing here yet")
         : t("No matching uploads");
@@ -506,6 +543,23 @@ export function HistoryView({
         ) : (
           <>
             {filterLabelText && <FilterChip label={filterLabelText} onClear={onClearFilter} />}
+            {filter?.kind === "broken" && (
+              <div className="link-health-bar">
+                <Button
+                  size="small"
+                  disabled={linkHealth.running}
+                  icon={linkHealth.running ? <Spinner size="extra-tiny" /> : undefined}
+                  onClick={() => void linkHealthApi.checkNow().catch((error) => setLibraryError(errorMessage(error)))}
+                >
+                  {linkHealth.running ? t("Checking {0} of {1}…", linkHealth.done, linkHealth.total) : t("Check Links Now")}
+                </Button>
+                {linkHealth.lastRun && !linkHealth.running && (
+                  <Text size={200} className="secondary">
+                    {t("Last checked {0}", formatDateTime(linkHealth.lastRun, locale))}
+                  </Text>
+                )}
+              </div>
+            )}
             <div className="search-row search-row-with-help">
               <SearchBox
                 ref={searchBox}
@@ -642,6 +696,7 @@ export function HistoryView({
                           deleting={deleting.has(record.id)}
                           transcribing={<TranscribingLine recordId={record.id} state={transcripts} />}
                           notHere={!isHere(record)}
+                          health={linkHealth.entries[record.id]}
                           subtitle={[
                             record.destinationName,
                             !isHere(record) && t("Not on this device"),
@@ -711,6 +766,7 @@ export function HistoryView({
 
       <ContextMenu state={contextMenu} onClose={() => setContextMenu(null)} />
       <EditGalleryDialog target={editingGallery} onClose={() => setEditingGallery(null)} />
+      <CombineDialog open={combiningIds !== null} sources={(combiningIds ?? []).map((id) => ({ kind: "record" as const, id }))} onClose={() => setCombiningIds(null)} />
       <ConfirmDialog
         open={pendingClose !== null}
         title={t("Close this link?")}
@@ -821,6 +877,9 @@ function RecordRow(props: {
   transcribing?: React.ReactNode;
   /** Its destination isn't on this device (a synced record). */
   notHere?: boolean;
+  /** Link health: a red mark when the link stopped working, an orange
+   * one when its certificate ends soon. */
+  health?: LinkHealthEntry;
   subtitle: string;
   onClick: (event: React.MouseEvent) => void;
   onMouseDown: (event: React.MouseEvent) => void;
@@ -845,6 +904,15 @@ function RecordRow(props: {
             {props.record.localFilename}
           </Text>
           {props.record.starredAt ? <StarGlyph /> : null}
+          {props.health?.broken ? (
+            <span className="link-health-glyph broken" title={props.health.label}>
+              <ErrorCircleFilled fontSize={14} aria-label={props.health.label} />
+            </span>
+          ) : props.health?.state === "expiring" ? (
+            <span className="link-health-glyph expiring" title={props.health.label}>
+              <WarningFilled fontSize={14} aria-label={props.health.label} />
+            </span>
+          ) : null}
           {props.record.note ? <NoteGlyph note={props.record.note} /> : null}
         </span>
         {props.snippet ? (
@@ -879,7 +947,7 @@ function ActiveUploadRow({ job }: { job: Job }) {
             {t("Watched: {0}", job.source)}
           </Text>
         )}
-        {job.state.kind === "uploading" ? (
+        {job.state.kind === "uploading" || job.state.kind === "converting" ? (
           <>
             <ProgressBar value={job.state.progress > 0 ? job.state.progress : undefined} />
             <JobStatusLine job={job} size={200} />
@@ -1321,6 +1389,7 @@ function libraryEntries(
     bulk: BulkActions;
     onAddTag: () => void;
     onNewCollection: () => void;
+    onCombine: () => void;
     onError: (message: string) => void;
   },
 ): MenuEntry[] {
@@ -1374,6 +1443,9 @@ function libraryEntries(
     },
     { label: t("Download as ZIP…"), onClick: () => void bulk.start({ kind: "zip", ids }) },
     { label: t("Share as Gallery…"), disabled: !anyPages, onClick: () => void bulk.start({ kind: "gallery", ids }) },
+    ...(targets.length >= COMBINE_MIN
+      ? [{ label: t("Combine…"), disabled: targets.length > COMBINE_MAX || !targets.every((record) => record.mimeType.startsWith("image/") && record.mimeType !== "image/svg+xml" && !record.encrypted), onClick: context.onCombine }]
+      : []),
     { label: t("Move to Folder…"), disabled: !anyMovable, onClick: () => void bulk.start({ kind: "move", ids }) },
     {
       submenu: t("Delete After"),

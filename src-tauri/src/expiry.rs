@@ -161,7 +161,7 @@ fn aktar_rule_xml(days: u32) -> String {
     )
 }
 
-fn document(rules: impl IntoIterator<Item = String>) -> String {
+pub(crate) fn document(rules: impl IntoIterator<Item = String>) -> String {
     let rules: String = rules.into_iter().map(|rule| format!("<Rule>{rule}</Rule>")).collect();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{rules}</LifecycleConfiguration>"#
@@ -238,7 +238,7 @@ pub fn error_code(xml: &str) -> (Option<String>, Option<String>) {
 /// The inner XML of each `<tag>...</tag>` (or `<tag attr="...">...</tag>`)
 /// in `xml`, at any depth. Lifecycle elements don't nest within themselves,
 /// so the first closing tag always ends a block. `<tag/>` is empty.
-fn blocks<'a>(tag: &str, xml: &'a str) -> Vec<&'a str> {
+pub(crate) fn blocks<'a>(tag: &str, xml: &'a str) -> Vec<&'a str> {
     let open = format!("<{tag}");
     let close = format!("</{tag}>");
     let mut result = Vec::new();
@@ -264,11 +264,11 @@ fn blocks<'a>(tag: &str, xml: &'a str) -> Vec<&'a str> {
     result
 }
 
-fn value(tag: &str, xml: &str) -> Option<String> {
+pub(crate) fn value(tag: &str, xml: &str) -> Option<String> {
     blocks(tag, xml).first().map(|text| unescape(text).trim().to_string())
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")

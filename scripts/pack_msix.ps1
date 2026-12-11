@@ -3,7 +3,9 @@
 Packages Aktar as an MSIX for the Microsoft Store.
 
 .DESCRIPTION
-Puts the release build of aktar.exe, the logos in packaging/msix/Assets, and
+Puts the release build of aktar.exe, the logos in packaging/msix/Assets, the
+widget icon and screenshots in packaging/msix/Widgets, the widgets' names in
+17 languages (from src/locales), and
 packaging/msix/AppxManifest.xml (filled in from packaging/msix/identity.json
 and the version in src-tauri/tauri.conf.json) into
 src-tauri/target/msix/Aktar_<version>_x64.msix.
@@ -79,6 +81,49 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $ExePath (Join-Path $stage 'aktar.exe')
 Copy-Item (Join-Path $packaging 'Assets') (Join-Path $stage 'Assets') -Recurse
+# The Widgets Board's icon and screenshots (the widget extension in the
+# manifest).
+Copy-Item (Join-Path $packaging 'Widgets') (Join-Path $stage 'Widgets') -Recurse
+
+# The widgets' names and descriptions, which the manifest takes from
+# ms-resource:, in each language the package declares: Strings\<language>\
+# Resources.resw, from the app's own translations (src/locales).
+$widgetStrings = [ordered]@{
+    'WidgetRecentUploadsName' = 'Recent Uploads'
+    'WidgetRecentUploadsDescription' = 'Your latest uploads. Click one to copy its link.'
+    'WidgetQuickUploadName' = 'Quick Upload'
+    'WidgetQuickUploadDescription' = 'Upload the clipboard, capture the screen or record it.'
+    'WidgetStorageName' = 'Storage'
+    'WidgetStorageDescription' = 'Files and bytes uploaded this month per destination, with the estimated cost.'
+}
+$localeFiles = [ordered]@{
+    'en-US' = 'en'; 'tr-TR' = 'tr'; 'de-DE' = 'de'; 'fr-FR' = 'fr'; 'es-ES' = 'es'; 'pt-BR' = 'pt-BR'
+    'ja-JP' = 'ja'; 'zh-Hans' = 'zh-Hans'; 'zh-Hant' = 'zh-Hant'; 'ko-KR' = 'ko'; 'it-IT' = 'it'; 'nl-NL' = 'nl'
+    'pl-PL' = 'pl'; 'ru-RU' = 'ru'; 'uk-UA' = 'uk'; 'id-ID' = 'id'; 'vi-VN' = 'vi'
+}
+foreach ($language in $localeFiles.Keys) {
+    # Read key by key: Windows PowerShell's ConvertFrom-Json can't load the
+    # tables, whose keys differ only in case ("API Key", "API key").
+    $table = Get-Content (Join-Path $root "src\locales\$($localeFiles[$language]).json") -Raw -Encoding UTF8
+    $lines = @(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<root>'
+        '  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>'
+        '  <resheader name="version"><value>2.0</value></resheader>'
+        '  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>'
+        '  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>'
+    )
+    foreach ($name in $widgetStrings.Keys) {
+        $key = $widgetStrings[$name]
+        $found = [regex]::Match($table, '"' + [regex]::Escape($key) + '"\s*:\s*("(?:[^"\\]|\\.)*")')
+        $value = if ($found.Success) { $found.Groups[1].Value | ConvertFrom-Json } else { $key }
+        $lines += "  <data name=`"$name`" xml:space=`"preserve`"><value>$(ConvertTo-XmlText $value)</value></data>"
+    }
+    $lines += '</root>'
+    $folder = Join-Path $stage "Strings\$language"
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    [IO.File]::WriteAllText((Join-Path $folder 'Resources.resw'), ($lines -join "`r`n"), (New-Object Text.UTF8Encoding $false))
+}
 $manifest = Get-Content (Join-Path $packaging 'AppxManifest.xml') -Raw -Encoding UTF8
 $values = [ordered]@{
     '{{IDENTITY_NAME}}' = ConvertTo-XmlText $identity.name
@@ -89,10 +134,19 @@ $values = [ordered]@{
 foreach ($placeholder in $values.Keys) { $manifest = $manifest.Replace($placeholder, $values[$placeholder]) }
 [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding $false))
 
-# resources.pri lets Windows pick the logo for each size and display scale.
+# resources.pri lets Windows pick the logo for each size and display scale,
+# and the widgets' names for the display language.
 $makepri = Find-SdkTool 'makepri.exe'
 $priConfig = Join-Path $OutDir 'priconfig.xml'
 Invoke-Tool $makepri @('createconfig', '/cf', $priConfig, '/dq', 'en-US', '/pv', '10.0.0', '/o')
+# One resources.pri with every language and scale in it. The default config
+# splits them into resources.language-*.pri and resources.scale-*.pri for
+# resource packages in a bundle, which a single .msix never loads: the
+# widgets' names would only be there in English.
+$priXml = [xml](Get-Content $priConfig -Raw -Encoding UTF8)
+$priPackaging = $priXml.resources.SelectSingleNode('packaging')
+if ($priPackaging) { [void]$priXml.resources.RemoveChild($priPackaging) }
+$priXml.Save($priConfig)
 Invoke-Tool $makepri @('new', '/pr', $stage, '/cf', $priConfig, '/mn', (Join-Path $stage 'AppxManifest.xml'), '/of', (Join-Path $stage 'resources.pri'), '/o')
 
 $package = Join-Path $OutDir "Aktar_${version}_x64.msix"

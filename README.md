@@ -238,7 +238,8 @@ the light/dark setting, file manager menus) are in `src-tauri/src/linux`.
 ```bash
 sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev \
   libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
-  libdbus-1-dev cmake libclang-dev
+  libdbus-1-dev cmake libclang-dev libgstreamer1.0-dev \
+  libgstreamer-plugins-base1.0-dev
 pnpm install
 scripts/build_linux.sh   # .deb, .rpm and AppImage into src-tauri/target/release/bundle
 ```
@@ -248,6 +249,11 @@ Service (GNOME Keyring or KWallet) for its keys. Upload and paste needs
 xdotool on X11, and wtype or ydotool on Wayland. On GNOME the tray icon
 needs the AppIndicator extension, which Ubuntu ships (on Fedora:
 `sudo dnf install gnome-shell-extension-appindicator`, then log in again).
+Screen recording goes through GStreamer: an H.264 encoder for MP4
+(`gstreamer1.0-plugins-ugly` on Debian and Ubuntu, `gstreamer1-plugin-openh264`
+on Fedora; without one recordings are WebM), an AAC encoder for the sound
+(`gstreamer1.0-libav`), and `gstreamer1.0-pipewire` on Wayland. The .deb and
+.rpm depend on them; AppImage users install them themselves.
 Without it Aktar still runs: opening it from the app grid shows the panel.
 
 - GNOME's Wayland session has no virtual keyboard for wtype, so upload

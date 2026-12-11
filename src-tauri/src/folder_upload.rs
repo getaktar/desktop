@@ -119,19 +119,25 @@ pub fn key_prefix(template: &str, folder_name: &str) -> String {
 /// uploaded on their own; one that can't be cleaned stops the ZIP rather
 /// than share where it was taken.
 pub fn zip(folder: &Path, image_metadata: ImageMetadataPolicy) -> Result<PathBuf, FolderUploadError> {
+    zip_without(folder, image_metadata, &[])
+}
+
+/// `zip`, leaving out the files at these paths inside the folder (the
+/// sensitive info check's Leave Out These Files).
+pub fn zip_without(folder: &Path, image_metadata: ImageMetadataPolicy, left_out: &[String]) -> Result<PathBuf, FolderUploadError> {
     let name = name(folder);
     let directory = std::env::temp_dir().join("Aktar").join(format!("zip-{}", crate::util::new_id()));
     let output = directory.join(format!("{name}.zip"));
-    let result = write_zip(folder, &name, &output, image_metadata);
+    let result = write_zip(folder, &name, &output, image_metadata, left_out);
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&directory);
     }
     result.map(|()| output)
 }
 
-fn write_zip(folder: &Path, name: &str, output: &Path, policy: ImageMetadataPolicy) -> Result<(), FolderUploadError> {
+fn write_zip(folder: &Path, name: &str, output: &Path, policy: ImageMetadataPolicy, left_out: &[String]) -> Result<(), FolderUploadError> {
     let failed = || FolderUploadError::CouldNotZip(name.to_string());
-    let entries = files(folder, None)?;
+    let entries: Vec<Entry> = files(folder, None)?.into_iter().filter(|entry| !left_out.contains(&entry.relative_path)).collect();
     std::fs::create_dir_all(output.parent().ok_or_else(failed)?).map_err(|_| failed())?;
     let mut writer = zip::ZipWriter::new(std::fs::File::create(output).map_err(|_| failed())?);
     for entry in entries {

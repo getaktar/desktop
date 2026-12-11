@@ -209,6 +209,36 @@ fn pickable(types: &[u32], skipped: &[u32]) -> bool {
 /// The managed windows, front to back, without Aktar's own, the desktop
 /// and docks.
 fn x11_windows(connection: &impl Connection, root: Window) -> Option<Vec<WindowFrame>> {
+    Some(x11_window_list(connection, root)?.into_iter().map(|(_, frame)| frame).collect())
+}
+
+/// X11: the windows to pick with their titles (`_NET_WM_NAME`, else
+/// `WM_NAME`), front to back, for the local API's `windowTitle`.
+pub fn x11_titled_windows() -> Result<Vec<(String, WindowFrame)>, String> {
+    let (connection, screen_number) = x11rb::connect(None).map_err(error)?;
+    let root = connection.setup().roots.get(screen_number).ok_or("No X screen")?.root;
+    let name = atom(&connection, "_NET_WM_NAME");
+    let utf8 = atom(&connection, "UTF8_STRING");
+    let title = |window: Window| -> String {
+        let read = |property: u32, kind: u32| {
+            connection
+                .get_property(false, window, property, kind, 0, 1024)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .map(|reply| String::from_utf8_lossy(&reply.value).into_owned())
+                .filter(|text| !text.is_empty())
+        };
+        let wide = match (name, utf8) {
+            (Some(name), Some(utf8)) => read(name, utf8),
+            _ => None,
+        };
+        wide.or_else(|| read(u32::from(AtomEnum::WM_NAME), u32::from(AtomEnum::STRING))).unwrap_or_default()
+    };
+    let list = x11_window_list(&connection, root).unwrap_or_default();
+    Ok(list.into_iter().map(|(window, frame)| (title(window), frame)).collect())
+}
+
+fn x11_window_list(connection: &impl Connection, root: Window) -> Option<Vec<(Window, WindowFrame)>> {
     let stacking = atom(connection, "_NET_CLIENT_LIST_STACKING")?;
     let pid_atom = atom(connection, "_NET_WM_PID")?;
     let extents_atom = atom(connection, "_NET_FRAME_EXTENTS")?;
@@ -244,7 +274,7 @@ fn x11_windows(connection: &impl Connection, root: Window) -> Option<Vec<WindowF
         let shadow = gtk_extents_atom.map(|atom| extents_of(&cardinals(connection, window, atom, 4))).unwrap_or([0; 4]);
         let frame = frame_of(i32::from(origin.dst_x), i32::from(origin.dst_y), i32::from(geometry.width), i32::from(geometry.height), decorations, shadow);
         if frame.width > 1 && frame.height > 1 {
-            frames.push(frame);
+            frames.push((window, frame));
         }
     }
     Some(frames)

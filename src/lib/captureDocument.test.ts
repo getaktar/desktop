@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { canvasOf, deleteItem, drawnItemIds, parseDocument, type CaptureDocument } from "./captureDocument.ts";
+import { canvasOf, deleteItem, drawnItemIds, gridGuides, newDocument, parseDocument, type CaptureDocument } from "./captureDocument.ts";
 
 interface Case {
   name: string;
@@ -91,4 +91,32 @@ test("pixelate and blur leave none of the original pixels", async () => {
   // The box covers every pixel it touches.
   assert.deepEqual(pixelBox({ x: 1.5, y: 2.2, width: 3, height: 3 }, 100, 100), { x: 1, y: 2, width: 4, height: 4 });
   assert.equal(pixelBox({ x: 200, y: 0, width: 3, height: 3 }, 100, 100), null);
+});
+
+// Part 4 (docs/checks-and-extras.md): the same numbers as
+// src-tauri/src/captures/document.rs's tests.
+test("border and shadow canvases match the Rust side", () => {
+  const framed = (extra: Partial<CaptureDocument>, backdrop = false): CaptureDocument => ({
+    ...newDocument(100, 50),
+    backdrop: backdrop ? { kind: "solid", colors: ["#FFFFFF"], angle: 0, padding: 10, cornerRadius: 12, shadow: true, aspect: "auto" } : null,
+    ...extra,
+  });
+  const outside = { width: 8, color: "#000000", position: "outside" as const, cornerRadius: 4 };
+  assert.deepEqual(canvasOf(framed({ border: outside })), { width: 116, height: 66, contentX: 8, contentY: 8 });
+  assert.deepEqual(canvasOf(framed({ border: outside }, true)), { width: 136, height: 86, contentX: 18, contentY: 18 });
+  assert.deepEqual(canvasOf(framed({ border: { ...outside, position: "inside" } })), { width: 100, height: 50, contentX: 0, contentY: 0 });
+  assert.equal(canvasOf(framed({ border: { ...outside, width: 400 } })).width, 180);
+  const shadow = { offsetX: 0, offsetY: 12, blur: 30, opacity: 0.4 };
+  assert.deepEqual(canvasOf(framed({ shadow })), { width: 160, height: 110, contentX: 30, contentY: 18 });
+  assert.deepEqual(canvasOf(framed({ shadow, border: { width: 2, color: "#FFFFFF", position: "outside", cornerRadius: 0 } })), { width: 164, height: 114, contentX: 32, contentY: 20 });
+  assert.deepEqual(canvasOf(framed({ shadow }, true)), { width: 120, height: 70, contentX: 10, contentY: 10 });
+  assert.deepEqual(canvasOf(framed({ shadow: { offsetX: -50, offsetY: 0, blur: 10, opacity: 1 } })), { width: 160, height: 70, contentX: 60, contentY: 10 });
+});
+
+test("image layers are drawn items and split starts as an even grid", () => {
+  const document = { ...newDocument(10, 10), items: [{ id: "i1", type: "image", x: 0, y: 0, width: 5, height: 5, src: "layers/i1.png" }] } as CaptureDocument;
+  assert.deepEqual(drawnItemIds(document), ["i1"]);
+  assert.deepEqual(gridGuides(100, 60, 3, 2), { xs: [50], ys: [20, 40] });
+  assert.deepEqual(gridGuides(100, 60, 1, 1), { xs: [], ys: [] });
+  assert.deepEqual(gridGuides(100, 60, 1, 40).xs.length, 9);
 });

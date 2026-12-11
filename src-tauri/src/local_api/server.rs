@@ -321,13 +321,19 @@ fn early_response(head: &Head, port: u16, tokens: &Tokens) -> Result<Client, (Re
     let Some(client) = client else {
         return Err((Response::error(401, "Missing or invalid API token."), None));
     };
-    if !client.access.allows(&head.method) {
+    if !client.access.allows(&head.method) && !reads_only(&head.method, &head.path) {
         return Err((Response::error(403, "This token can only read."), Some(client)));
     }
     if head.headers.contains_key("transfer-encoding") {
         return Err((Response::error(411, "Send a Content-Length instead of a chunked body."), Some(client)));
     }
     Ok(client)
+}
+
+/// A POST that changes nothing, so a read-only token may send it: reading
+/// the text in an image (`POST /v1/text-recognition`).
+fn reads_only(method: &str, path: &str) -> bool {
+    method == "POST" && path.trim_end_matches('/') == "/v1/text-recognition"
 }
 
 /// `GET /v1/hello?nonce=&client=`, the one request without the token: the
@@ -478,7 +484,9 @@ mod tests {
         let client = early_response(&request("GET", "/v1/uploads"), 47913, &tokens).unwrap();
         assert_eq!(client.name, "Script");
         assert!(early_response(&request("HEAD", "/v1/uploads"), 47913, &tokens).is_ok());
-        for (method, path) in [("POST", "/v1/uploads"), ("DELETE", "/v1/uploads/A"), ("PATCH", "/v1/uploads/A"), ("PUT", "/v1/destinations/D/objects")] {
+        // Reading an image's text changes nothing.
+        assert!(early_response(&request("POST", "/v1/text-recognition"), 47913, &tokens).is_ok());
+        for (method, path) in [("POST", "/v1/uploads"), ("DELETE", "/v1/uploads/A"), ("PATCH", "/v1/uploads/A"), ("PUT", "/v1/destinations/D/objects"), ("POST", "/v1/captures"), ("POST", "/v1/recordings"), ("DELETE", "/v1/text-recognition"), ("POST", "/v1/text-recognition/x")] {
             let (response, client) = early_response(&request(method, path), 47913, &tokens).unwrap_err();
             assert_eq!(response.status, 403, "{method}");
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&response.body).unwrap(), serde_json::json!({ "error": "This token can only read." }));

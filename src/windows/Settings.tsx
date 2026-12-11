@@ -52,6 +52,7 @@ import { Card, CardRow, SettingsPage, SettingsSection, ToggleRow } from "../comp
 import { ShareXImportDialog, type ImportSource } from "../components/ShareXImportDialog";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
+import { RecordingSection } from "./settings/Recording";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
 import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings, type TextFormat } from "../lib/api";
 import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
@@ -216,6 +217,17 @@ function GeneralSettings() {
         </SettingsSection>
       )}
 
+      <SettingsSection title={t("Shared links")}>
+        <Card>
+          <ToggleRow
+            title={t("Check shared links daily")}
+            subtitle={t("Once a day, Aktar asks each link of the last 90 days whether it still works, and tells you when one stopped. Only the links themselves are contacted.")}
+            checked={settings.checkLinksDaily ?? true}
+            onChange={(value) => api.updateSettings({ checkLinksDaily: value })}
+          />
+        </Card>
+      </SettingsSection>
+
       <SettingsSection title={t("Startup")}>
         <Card>
           <ToggleRow
@@ -243,6 +255,8 @@ function GeneralSettings() {
 
       <CaptureToolsSection settings={settings} tools={captureTools} />
 
+      <RecordingSection />
+
       <SettingsSection title={t("Keyboard shortcuts")}>
         <Card>
           {appShortcuts(settings, t, captureTools?.find((tool) => tool.id === settings.captureTool && tool.installed && tool.canStart && tool.id !== "system")?.name).map(({ action, title, subtitle, value }) => (
@@ -268,7 +282,7 @@ function GeneralSettings() {
               "Wayland doesn’t let apps set global shortcuts, so these may only work while an app running under XWayland is in front. For a shortcut that always works, add one in your desktop’s keyboard settings that runs {0}.",
               `${info.launchCommand ?? "aktar"} --capture`,
             )}{" "}
-            {t("The other actions are --upload-and-paste, --upload-clipboard, --rename, --capture-and-paste, --undo and --panel.")}
+            {t("The other actions are --upload-and-paste, --upload-clipboard, --rename, --capture-and-paste, --record, --undo and --panel.")}
           </Text>
         )}
       </SettingsSection>
@@ -404,6 +418,12 @@ function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], ca
       title: t("Start or finish steps"),
       subtitle: t("Starts a step-by-step guide: every capture becomes a numbered step with a caption. Press it again to finish and upload the guide as one page."),
       value: settings.stepsShortcut ?? null,
+    },
+    {
+      action: "record" as const,
+      title: t("Record screen"),
+      subtitle: t("Pick an area, a window or the whole screen and record it as an MP4. Press it again to stop."),
+      value: settings.recordShortcut ?? null,
     },
   ];
 }

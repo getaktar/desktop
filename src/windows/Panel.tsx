@@ -28,9 +28,11 @@ import {
   FolderOpenRegular,
   MoreHorizontalRegular,
   QrCodeRegular,
+  RecordRegular,
   ScanTextRegular,
   ScreenshotRegular,
   SettingsRegular,
+  StopRegular,
   TextNumberListLtrRegular,
   MailInboxArrowDownRegular,
   ChatLockRegular,
@@ -87,7 +89,9 @@ import { sharex, type ShareXStatus } from "../lib/sharex";
 import { useI18n } from "../lib/i18n";
 import { LargeBatchBanners, PauseControl, watchingStatus } from "./settings/WatchedFolders";
 import { isLinux } from "../lib/platform";
+import CombineDialog from "../components/CombineDialog";
 import { capturesApi, imageUrl, stepsApi, useRecentCaptures, useSteps, type CaptureAction, type CaptureInfo } from "../lib/captures";
+import { recordingApi, useRecordingStatus, videoLength } from "../lib/recording";
 
 export default function Panel() {
   const { t } = useI18n();
@@ -398,6 +402,7 @@ export default function Panel() {
                   >
                     {t("Capture")}
                   </Button>
+                  <RecordButton />
                 </div>
               </>
             )}
@@ -472,13 +477,21 @@ export default function Panel() {
 function RecentCaptures() {
   const { t } = useI18n();
   const captures = useRecentCaptures();
+  const [combining, setCombining] = useState(false);
   if (captures.length === 0) return null;
+  const stills = captures.filter((capture) => capture.duration === undefined || capture.duration === null);
   return (
     <div className="recent">
       <div className="recent-header">
         <Text weight="semibold" size={300}>
           {t("Recent Captures")}
         </Text>
+        {stills.length >= 2 && (
+          <Button size="small" appearance="subtle" onClick={() => setCombining(true)}>
+            {t("Combine…")}
+          </Button>
+        )}
+        <CombineDialog open={combining} onClose={() => setCombining(false)} />
       </div>
       <div className="recent-captures">
         {captures.slice(0, 8).map((capture) => (
@@ -486,6 +499,25 @@ function RecentCaptures() {
         ))}
       </div>
     </div>
+  );
+}
+
+/** Record (the Mac repo's docs/screen-recording.md): the overlay in
+ * record mode, or Stop with the time while a recording runs. */
+function RecordButton() {
+  const { t } = useI18n();
+  const status = useRecordingStatus();
+  if (status) {
+    return (
+      <Button size="small" icon={<StopRegular />} title={t("Stop Recording")} onClick={() => void recordingApi.action("stop")}>
+        {status.elapsed}
+      </Button>
+    );
+  }
+  return (
+    <Button size="small" icon={<RecordRegular />} title={t("Record an area, a window or the whole screen")} onClick={() => void recordingApi.toggle()}>
+      {t("Record")}
+    </Button>
   );
 }
 
@@ -506,11 +538,14 @@ function CaptureTile({ capture }: { capture: CaptureInfo }) {
     };
   }, [capture.id, capture.edited]);
   const run = (action: CaptureAction) => () => capturesApi.action(capture.id, action).catch(() => {});
+  // A recording's Edit opens the trim editor; it has no Pin, and gets
+  // Convert to GIF (a new upload) unless it was recorded as a GIF.
+  const recording = capture.duration !== undefined && capture.duration !== null;
   const items: MenuEntry[] = [
     capture.url ? { label: t("Copy Link"), onClick: run("copyLink") } : { label: t("Upload"), onClick: run("upload") },
     { label: t("Copy"), onClick: run("copy") },
     { label: t("Edit"), onClick: run("edit") },
-    { label: t("Pin"), onClick: run("pin") },
+    ...(recording ? (capture.gif ? [] : [{ label: t("Convert to GIF"), onClick: run("gif") }]) : [{ label: t("Pin"), onClick: run("pin") }]),
     { label: t("Save…"), onClick: run("save") },
   ];
   return (
@@ -519,6 +554,7 @@ function CaptureTile({ capture }: { capture: CaptureInfo }) {
         <button type="button" className="recent-capture" title={new Date(capture.createdAt).toLocaleString()}>
           {url && <img src={url} alt="" draggable={false} />}
           {capture.url && <span className="uploaded-dot" aria-label={t("Uploaded")} />}
+          {recording && <span className="duration-badge small">{videoLength(capture.duration ?? 0)}</span>}
         </button>
       </MenuTrigger>
       <MenuPopover>
@@ -934,9 +970,12 @@ function JobRow({ job }: { job: Job }) {
             {t("Watched: {0}", job.source)}
           </Text>
         )}
-        {job.state.kind === "uploading" || job.state.kind === "waiting" ? (
+        {job.state.kind === "uploading" || job.state.kind === "waiting" || job.state.kind === "converting" ? (
           <>
-            <ProgressBar thickness="medium" value={job.state.kind === "uploading" && job.state.progress > 0 ? job.state.progress : undefined} />
+            <ProgressBar
+              thickness="medium"
+              value={(job.state.kind === "uploading" || job.state.kind === "converting") && job.state.progress > 0 ? job.state.progress : undefined}
+            />
             <JobStatusLine job={job} />
           </>
         ) : job.state.kind === "offline" ? (

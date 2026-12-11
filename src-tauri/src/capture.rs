@@ -74,7 +74,7 @@ pub fn start(core: &SharedCore, paste: bool) {
         let tool = tool_to_use(&core);
         match tool.map(|(tool, path)| (tool, tool.kind(), path)) {
             None => system_capture(&core, target).await,
-            Some((_, Kind::Aktar, _)) => aktar_capture(&core, target, false).await,
+            Some((_, Kind::Aktar, _)) => aktar_capture(&core, target, false, false).await,
             Some((tool, Kind::Run, path)) => run_tool(&core, target, tool, &path).await,
             Some((tool, Kind::EditAfter, path)) => edit_after(&core, target, tool, &path).await,
             Some((tool, Kind::Wait | Kind::Send, path)) => wait_for_tool(&core, target, tool, &path).await,
@@ -96,7 +96,7 @@ pub fn start_scrolling(core: &SharedCore) {
     crate::panel::hide(&core.app);
     let core = core.clone();
     tauri::async_runtime::spawn(async move {
-        aktar_capture(&core, None, true).await;
+        aktar_capture(&core, None, true, false).await;
         RUNNING.store(false, Ordering::SeqCst);
     });
 }
@@ -112,7 +112,24 @@ pub fn start_own(core: &SharedCore) {
     crate::panel::hide(&core.app);
     let core = core.clone();
     tauri::async_runtime::spawn(async move {
-        aktar_capture(&core, None, false).await;
+        aktar_capture(&core, None, false, false).await;
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Record Screen (the Mac repo's docs/screen-recording.md): Aktar's
+/// overlay in record mode, whatever "Capture with" says. The capture
+/// delay counts down first, as for a screenshot.
+pub fn start_recording(core: &SharedCore) {
+    if crate::recording::session::is_recording() || RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    AGAIN.store(false, Ordering::SeqCst);
+    STOP.store(false, Ordering::SeqCst);
+    crate::panel::hide(&core.app);
+    let core = core.clone();
+    tauri::async_runtime::spawn(async move {
+        aktar_capture(&core, None, false, true).await;
         RUNNING.store(false, Ordering::SeqCst);
     });
 }
@@ -380,7 +397,7 @@ async fn system_screenshot_file(_core: &SharedCore) -> Option<PathBuf> {
 /// Aktar's own overlay, after the capture delay's countdown. The overlay
 /// takes it from there (upload, editor, quick access...); without stills
 /// of the screens, the system's tool takes this capture.
-async fn aktar_capture(core: &SharedCore, target: Option<isize>, scrolling: bool) {
+async fn aktar_capture(core: &SharedCore, target: Option<isize>, scrolling: bool, record: bool) {
     let snapshot = take_snapshot().await;
     tokio::time::sleep(PANEL_SETTLE).await;
     let delay = core.settings.get().capture_delay;
@@ -388,9 +405,9 @@ async fn aktar_capture(core: &SharedCore, target: Option<isize>, scrolling: bool
         crate::captures::ui::countdown(&core.app, delay).await;
     }
     let origin = Origin { paste: paste_target(target), snapshot: Some(snapshot.clone()) };
-    if let Err(error) = crate::captures::overlay::run(core, origin, scrolling).await {
+    if let Err(error) = crate::captures::overlay::run(core, origin, scrolling, record).await {
         log::warn!("The capture overlay didn't start: {error}");
-        if scrolling {
+        if scrolling || record {
             crate::uploads::show_notification(core, &crate::t!("Capture couldn’t start"), &error);
             return;
         }

@@ -16,9 +16,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Whether the session is Wayland (as opposed to X11).
+/// Whether the session is Wayland (as opposed to X11). An empty
+/// WAYLAND_DISPLAY (left behind by a launcher) doesn't count.
 pub fn is_wayland() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland"))
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland"))
 }
 
 /// The desktop's names, upper-cased ("GNOME", "KDE", "UBUNTU:GNOME").

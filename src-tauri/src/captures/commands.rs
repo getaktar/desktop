@@ -144,7 +144,12 @@ pub async fn capture_action(core: Core<'_>, id: String, action: String) -> Resul
 pub fn capture_edit_record(core: Core, record_id: String) -> Result<(), String> {
     let record = core.history.get(&record_id).ok_or_else(|| t!("This upload is no longer in your history."))?;
     let capture_id = record.capture_id.filter(|id| core.captures.exists(id)).ok_or_else(|| t!("This capture is no longer on this PC."))?;
-    ui::open_editor(&core.app, &capture_id, Some(&record.id));
+    // A recording opens the trim editor (docs/recording-tools.md, part 3).
+    if core.captures.recording(&capture_id).is_some() {
+        ui::open_video_editor(&core.app, &capture_id, Some(&record.id));
+    } else {
+        ui::open_editor(&core.app, &capture_id, Some(&record.id));
+    }
     Ok(())
 }
 
@@ -337,6 +342,75 @@ pub fn steps_discard(core: Core) {
 #[tauri::command]
 pub fn steps_finish(core: Core, title: String, copy_markdown: bool) -> Result<(), String> {
     super::steps::finish(&core, &title, copy_markdown)
+}
+
+// MARK: - Combine and Split (docs/checks-and-extras.md, part 4)
+
+/// Combine: a new capture from 2 to 20 images, opened in the editor.
+#[tauri::command]
+pub async fn captures_combine(core: Core<'_>, sources: Vec<super::combine::Source>, options: super::combine::CombineOptions) -> Result<String, String> {
+    let core = core.inner().clone();
+    let id = super::combine::combine(&core, &sources, &options).await?;
+    ui::open_editor(&core.app, &id, None);
+    Ok(id)
+}
+
+/// A layer's PNG (an `image` item's file).
+#[tauri::command]
+pub async fn editor_layer(core: Core<'_>, id: String, src: String) -> Result<tauri::ipc::Response, String> {
+    let path = core.captures.layer(&id, &src).ok_or_else(|| t!("This capture is no longer on this PC."))?;
+    let data = tokio::fs::read(path).await.map_err(|error| error.to_string())?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
+/// Split: the editor's export (a PNG) with headers `x-capture-id`,
+/// `x-guides` (`{"xs": [...], "ys": [...]}`, the inner lines in export
+/// pixels) and `x-action` (`upload`: the parts as one upload, a gallery
+/// where the destination makes share pages; `save`: into a folder the
+/// user picks). False when the folder dialog was cancelled.
+#[tauri::command]
+pub async fn editor_split(core: Core<'_>, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    #[derive(serde::Deserialize)]
+    struct Guides {
+        xs: Vec<u32>,
+        ys: Vec<u32>,
+    }
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else { return Err("Expected the export's bytes".into()) };
+    let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+    let id = header("x-capture-id").ok_or("No capture")?;
+    let guides: Guides = serde_json::from_str(&header("x-guides").ok_or("No guides")?).map_err(|error| error.to_string())?;
+    let action = header("x-action").unwrap_or_else(|| "upload".into());
+    let core = core.inner().clone();
+    if !core.captures.exists(&id) {
+        return Err(t!("This capture is no longer on this PC."));
+    }
+    let created_at = core.captures.list().into_iter().find(|(capture, _)| *capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    let filename = super::capture_filename(created_at);
+    let stem = filename.strip_suffix(".png").unwrap_or(&filename).to_string();
+    let png = body.to_vec();
+    let pieces = tauri::async_runtime::spawn_blocking(move || super::combine::cut(&png, &stem, &guides.xs, &guides.ys)).await.map_err(|error| error.to_string())??;
+    if action == "save" {
+        use tauri_plugin_dialog::DialogExt;
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        core.app.dialog().file().pick_folder(move |path| {
+            let _ = sender.send(path);
+        });
+        let Some(folder) = receiver.await.map_err(|error| error.to_string())? else { return Ok(false) };
+        let folder = folder.into_path().map_err(|error| error.to_string())?;
+        for (name, data) in pieces {
+            let target = super::combine::free_name(&folder, &name);
+            std::fs::write(&target, data).map_err(|error| error.to_string())?;
+        }
+        return Ok(true);
+    }
+    let mut inputs = Vec::with_capacity(pieces.len());
+    for (name, data) in pieces {
+        let (path, _) = crate::clipboard::new_capture_file("png").ok_or_else(|| t!("The upload could not be queued."))?;
+        std::fs::write(&path, data).map_err(|error| error.to_string())?;
+        inputs.push(crate::clipboard::temporary_input(path, name));
+    }
+    crate::uploads::enqueue(&core, inputs, None);
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 //! as the Mac app's, so the same extension works with both.
 
 mod access_log;
+mod capture_routes;
 mod router;
 mod server;
 mod tokens;

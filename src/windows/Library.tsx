@@ -10,6 +10,7 @@ import {
   FolderListRegular,
   HistoryRegular,
   ImageMultipleRegular,
+  LinkDismissRegular,
   MailInboxArrowDownRegular,
   StarRegular,
   TagRegular,
@@ -19,9 +20,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ConfirmDialog, ContextMenu, PromptDialog, type ContextMenuState, type MenuEntry } from "../components/Dialogs";
 import { ProviderIcon } from "../components/FileVisuals";
-import { api, errorMessage, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
+import { api, errorMessage, events, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
 import { storageLocation } from "../lib/format";
-import { useDestinations, useHistory, useLibraryOverview } from "../lib/hooks";
+import { useDestinations, useHistory, useLibraryOverview, useTauriEvent } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { libraryApi, libraryErrorMessage, tagColors, type CommandError, type Group } from "../lib/library";
 import { BucketView } from "./library/BucketView";
@@ -33,6 +34,7 @@ import { RequestsView } from "./library/RequestsView";
 import { StatisticsView } from "./library/StatisticsView";
 import { TrashView } from "./library/TrashView";
 import { SyncStatusButton } from "./library/SyncStatusButton";
+import { useLinkHealth } from "../lib/linkHealth";
 
 type Source =
   | { kind: "history"; filter: LibraryFilter | null }
@@ -133,13 +135,16 @@ export default function Library() {
 
   // A tag or collection that was deleted (here or elsewhere) goes back to History.
   useEffect(() => {
-    if (source.kind !== "history" || !source.filter || source.filter.kind === "starred") return;
+    if (source.kind !== "history" || !source.filter || source.filter.kind === "starred" || source.filter.kind === "broken") return;
     const { kind, id } = source.filter;
     const groups = kind === "tag" ? overview.tags : overview.collections;
     if (overview.tags.length + overview.collections.length > 0 && !groups.some((group) => group.id === id)) {
       setSource({ kind: "history", filter: null });
     }
   }, [overview, source]);
+
+  const linkHealth = useLinkHealth();
+  const brokenCount = Object.values(linkHealth.entries).filter((entry) => entry.broken).length;
 
   const isFilter = (filter: LibraryFilter | null) =>
     source.kind === "history" && JSON.stringify(source.filter) === JSON.stringify(filter);
@@ -148,6 +153,19 @@ export default function Library() {
     setSource({ kind: "history", filter: null });
     setSelectRequest(ids);
   };
+
+  // A widget's thumbnail (aktar://widget/show): that upload, whether this
+  // window was open already or not.
+  const takeReveal = () => {
+    api
+      .takeLibraryReveal()
+      .then((id) => {
+        if (id) openUploads([id]);
+      })
+      .catch(() => {});
+  };
+  useEffect(takeReveal, []);
+  useTauriEvent(events.libraryReveal, takeReveal);
 
   const membersOf = (group: Group) =>
     records.filter((record) => (group.kind === "tag" ? record.tagIds ?? [] : record.collectionIds ?? []).includes(group.id)).map((record) => record.id);
@@ -231,6 +249,15 @@ export default function Library() {
           <StarRegular fontSize={18} />
           <span className="ellipsis source-name">{t("Starred")}</span>
           <span className="source-count">{overview.starred}</span>
+        </button>
+        <button
+          type="button"
+          className={`source ${isFilter({ kind: "broken" }) ? "source-selected" : ""}`}
+          onClick={() => setSource({ kind: "history", filter: { kind: "broken" } })}
+        >
+          <LinkDismissRegular fontSize={18} />
+          <span className="ellipsis source-name">{t("Broken Links")}</span>
+          {brokenCount > 0 && <span className="source-count">{brokenCount}</span>}
         </button>
         <button
           type="button"

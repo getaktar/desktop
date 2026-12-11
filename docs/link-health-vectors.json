@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "notes": "Shared vectors for docs/checks-and-extras.md part 2 (link health). Pure mapping from what one check saw to the link's state, plus which uploads are checked. States: 'ok', 'not-found', 'forbidden', 'server-error', 'unreachable' (timeout, DNS, connection refused or reset; spec addition, treated like server-error), 'certificate' (with reason 'expired', 'wrong-name', 'untrusted' or 'other'), 'short-link-broken', 'expiring' (ok, but the certificate ends within 14 days), 'unchanged' (this run says nothing: keep the previous state; 429 rate limits and checks cut off by the app quitting). A link counts as broken in the states not-found, forbidden, server-error, unreachable, certificate and short-link-broken; ok and expiring are not broken.",
+  "request": {
+    "rule": "One HEAD, 10 s timeout, no cookies, redirects followed up to 5 (a 6th redirect is 'too-many-redirects'). When HEAD answers 405 or 501, one GET with 'Range: bytes=0-0' replaces it (its 200 or 206 is the answer). 4 links at a time.",
+    "fallbackCases": [
+      { "headStatus": 200, "fallback": false },
+      { "headStatus": 405, "fallback": true },
+      { "headStatus": 501, "fallback": true },
+      { "headStatus": 403, "fallback": false },
+      { "headStatus": 404, "fallback": false }
+    ]
+  },
+  "status": {
+    "rule": "Final status after redirects (and the fallback): 2xx and 304 are ok; 404 and 410 not-found; 401 and 403 forbidden; 429 unchanged; other 4xx not-found; 5xx server-error but only reported when 'consecutive' (this run included) is 3 or more, else unchanged. Errors: 'timeout', 'dns', 'connection' are unreachable with the same 3-run rule; 'too-many-redirects' is server-error with the 3-run rule; TLS errors are certificate right away.",
+    "cases": [
+      { "status": 200, "state": "ok" },
+      { "status": 206, "state": "ok" },
+      { "status": 204, "state": "ok" },
+      { "status": 304, "state": "ok" },
+      { "status": 404, "state": "not-found" },
+      { "status": 410, "state": "not-found" },
+      { "status": 400, "state": "not-found" },
+      { "status": 403, "state": "forbidden" },
+      { "status": 401, "state": "forbidden" },
+      { "status": 429, "state": "unchanged" },
+      { "status": 500, "consecutive": 1, "state": "unchanged" },
+      { "status": 502, "consecutive": 2, "state": "unchanged" },
+      { "status": 503, "consecutive": 3, "state": "server-error" },
+      { "status": 500, "consecutive": 7, "state": "server-error" },
+      { "error": "timeout", "consecutive": 1, "state": "unchanged" },
+      { "error": "dns", "consecutive": 3, "state": "unreachable" },
+      { "error": "connection", "consecutive": 3, "state": "unreachable" },
+      { "error": "too-many-redirects", "consecutive": 3, "state": "server-error" },
+      { "error": "too-many-redirects", "consecutive": 1, "state": "unchanged" },
+      { "error": "tls", "tls": "expired", "consecutive": 1, "state": "certificate", "reason": "expired" },
+      { "error": "tls", "tls": "wrong-name", "consecutive": 1, "state": "certificate", "reason": "wrong-name" },
+      { "error": "tls", "tls": "untrusted", "consecutive": 1, "state": "certificate", "reason": "untrusted" },
+      { "error": "tls", "tls": "other", "consecutive": 1, "state": "certificate", "reason": "other" }
+    ],
+    "tlsKinds": "Map the platform's TLS failure to a kind: certificate expired or not yet valid -> 'expired'; host name mismatch -> 'wrong-name'; unknown root, self-signed, revoked or bad chain -> 'untrusted'; anything else in the TLS handshake -> 'other'. Mac/iOS: NSURLErrorServerCertificateHasBadDate -> expired, NSURLErrorServerCertificateUntrusted / HasUnknownRoot / NotYetValid (not yet valid counts as expired) / ClientCertificateRejected and SecTrust results; a SecTrust evaluation of the failing trust gives errSecCertificateExpired (expired), errSecHostNameMismatch (wrong-name), errSecNotTrusted (untrusted)."
+  },
+  "expiring": {
+    "rule": "When the state is ok and the link's host was reached over TLS: 'expiring' when the leaf certificate's notAfter is within 14 days of now (daysLeft < 14, notAfter still in the future). Where a platform can't read the certificate (Android), this is left out.",
+    "cases": [
+      { "state": "ok", "daysLeft": 90, "result": "ok" },
+      { "state": "ok", "daysLeft": 14, "result": "ok" },
+      { "state": "ok", "daysLeft": 13.5, "result": "expiring" },
+      { "state": "ok", "daysLeft": 0.2, "result": "expiring" },
+      { "state": "ok", "daysLeft": null, "result": "ok" },
+      { "state": "not-found", "daysLeft": 3, "result": "not-found" }
+    ]
+  },
+  "shortLinks": {
+    "rule": "When the copied link is a short link: GET it without following redirects (HEAD isn't used: several shorteners answer HEAD with 405 or 200). A 301, 302, 303, 307 or 308 whose Location (resolved against the short link) is the upload's file URL (or share page URL) is ok as a short link, and the file URL is then checked as usual (its state is the link's). Comparison: scheme and host case-insensitive, the default port dropped, path exact, query and fragment ignored. Any other answer (200, 404, a redirect elsewhere, no Location) is short-link-broken. A 5xx or network error on the short link itself follows the 3-run rule as server-error / unreachable.",
+    "cases": [
+      { "target": "https://files.example.com/a/b.png", "status": 301, "location": "https://files.example.com/a/b.png", "state": "check-target" },
+      { "target": "https://files.example.com/a/b.png", "status": 302, "location": "https://FILES.example.com:443/a/b.png?utm=1", "state": "check-target" },
+      { "target": "https://files.example.com/a/b.png", "status": 307, "location": "/a/b.png", "shortLink": "https://files.example.com/s/x1", "state": "check-target" },
+      { "target": "https://files.example.com/a/b.png", "status": 308, "location": "https://files.example.com/a/B.png", "state": "short-link-broken" },
+      { "target": "https://files.example.com/a/b.png", "status": 302, "location": "https://sho.rt/not-found", "state": "short-link-broken" },
+      { "target": "https://files.example.com/a/b.png", "status": 200, "location": null, "state": "short-link-broken" },
+      { "target": "https://files.example.com/a/b.png", "status": 404, "location": null, "state": "short-link-broken" },
+      { "target": "https://files.example.com/a/b.png", "status": 301, "location": null, "state": "short-link-broken" },
+      { "target": "https://files.example.com/a/b.png", "status": 503, "location": null, "consecutive": 1, "state": "unchanged" },
+      { "target": "https://files.example.com/a/b.png", "status": 503, "location": null, "consecutive": 3, "state": "server-error" }
+    ]
+  },
+  "selection": {
+    "rule": "Checked: uploads in history, not deleted (and not in the bucket's trash), uploaded within the last 90 days (inclusive), newest first, at most 300 per run, whose copied link is http(s). Left out: temporary (presigned) links whose expiry has passed (they're expected to stop) and uploads to destinations without a public URL (local folder, SFTP/FTP/SCP without a public base URL). A temporary link not yet expired is checked. 'now' is 2026-12-10T12:00:00Z.",
+    "cases": [
+      { "uploadedAt": "2026-12-09T12:00:00Z", "deleted": false, "link": "https://files.example.com/a.png", "checked": true },
+      { "uploadedAt": "2026-09-11T12:00:00Z", "deleted": false, "link": "https://files.example.com/a.png", "checked": true },
+      { "uploadedAt": "2026-09-10T11:59:59Z", "deleted": false, "link": "https://files.example.com/a.png", "checked": false },
+      { "uploadedAt": "2026-12-09T12:00:00Z", "deleted": true, "link": "https://files.example.com/a.png", "checked": false },
+      { "uploadedAt": "2026-12-09T12:00:00Z", "deleted": false, "link": "https://b.s3.amazonaws.com/a.png?X-Amz-Expires=3600", "linkExpiresAt": "2026-12-09T13:00:00Z", "checked": false },
+      { "uploadedAt": "2026-12-10T11:30:00Z", "deleted": false, "link": "https://b.s3.amazonaws.com/a.png?X-Amz-Expires=3600", "linkExpiresAt": "2026-12-10T12:30:00Z", "checked": true },
+      { "uploadedAt": "2026-12-09T12:00:00Z", "deleted": false, "link": "file:///Users/me/Uploads/a.png", "checked": false },
+      { "uploadedAt": "2026-12-09T12:00:00Z", "deleted": false, "link": null, "checked": false }
+    ]
+  },
+  "notification": {
+    "rule": "One notification per run, only for links that became broken in this run (previous state not broken, or never checked, and new state broken). Count 1: '<file name> stopped working' style wording per platform; more: '<N> shared links stopped working'. Links that stay broken don't notify again; a link that recovers clears its mark.",
+    "cases": [
+      { "previous": ["ok", "ok", null], "current": ["not-found", "ok", "forbidden"], "newlyBroken": 2 },
+      { "previous": ["not-found", "ok"], "current": ["not-found", "ok"], "newlyBroken": 0 },
+      { "previous": ["server-error"], "current": ["unchanged"], "newlyBroken": 0 },
+      { "previous": ["ok"], "current": ["expiring"], "newlyBroken": 0 },
+      { "previous": ["certificate"], "current": ["ok"], "newlyBroken": 0 }
+    ]
+  }
+}

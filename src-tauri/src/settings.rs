@@ -54,6 +54,9 @@ pub struct Settings {
     /// "Check for sensitive info before uploading" (docs/capture-editor.md,
     /// "Sensitive info"): on unless turned off.
     pub check_sensitive_info: bool,
+    /// "Check shared links daily" (link health, docs/checks-and-extras.md
+    /// part 2): on unless turned off.
+    pub check_links_daily: bool,
     /// The folder a tool Aktar waits for saves to (Spectacle), when it's
     /// not the tool's default.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +72,13 @@ pub struct Settings {
     /// "Start or finish steps" (`captures::steps`). None when it isn't set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steps_shortcut: Option<String>,
+    /// "Record screen" (`recording`): starts a recording, and stops it
+    /// when one runs. None (the default) when it isn't set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_shortcut: Option<String>,
+    /// Settings > Recording (the Mac repo's docs/screen-recording.md).
+    #[serde(deserialize_with = "lenient_recording")]
+    pub recording: crate::recording::RecordingSettings,
     /// Step capture's Finish: "Copy as Markdown", as it was last left.
     pub steps_copy_markdown: bool,
     /// "Transcribe videos on this device" (the Mac repo's
@@ -164,11 +174,14 @@ impl Default for Settings {
             capture_delay: 0,
             keep_captures_days: crate::captures::DEFAULT_KEEP_DAYS,
             check_sensitive_info: true,
+            check_links_daily: true,
             capture_folder: None,
             undo_shortcut: None,
             read_qr_shortcut: None,
             copy_text_shortcut: None,
             steps_shortcut: None,
+            record_shortcut: None,
+            recording: crate::recording::RecordingSettings::default(),
             steps_copy_markdown: false,
             transcribe_videos: false,
             transcript_language: None,
@@ -222,8 +235,16 @@ pub struct SettingsPatch {
     pub capture_delay: Option<u32>,
     pub keep_captures_days: Option<u32>,
     pub check_sensitive_info: Option<bool>,
+    pub check_links_daily: Option<bool>,
     /// An empty string is Automatic.
     pub transcript_language: Option<String>,
+    pub recording: Option<crate::recording::RecordingSettings>,
+}
+
+/// Settings > Recording; one this version can't read is the defaults.
+fn lenient_recording<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<crate::recording::RecordingSettings, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<crate::recording::RecordingSettings>(value).unwrap_or_default().sanitized())
 }
 
 /// "Capture with" in settings from before Aktar's own capture: the system's
@@ -320,8 +341,14 @@ impl SettingsStore {
             if let Some(value) = patch.keep_captures_days.filter(|days| crate::captures::KEEP_DAYS.contains(days)) {
                 settings.keep_captures_days = value;
             }
+            if let Some(value) = patch.recording {
+                settings.recording = value.sanitized();
+            }
             if let Some(value) = patch.check_sensitive_info {
                 settings.check_sensitive_info = value;
+            }
+            if let Some(value) = patch.check_links_daily {
+                settings.check_links_daily = value;
             }
             if let Some(value) = patch.transcript_language {
                 settings.transcript_language = Some(value).filter(|code| crate::transcripts::languages::is_supported(code));
@@ -368,7 +395,13 @@ mod tests {
         assert_eq!(settings.after_capture, crate::captures::AfterCapture::Upload);
         assert_eq!(settings.keep_captures_days, 30);
         assert!(settings.check_sensitive_info);
+        assert!(settings.check_links_daily);
         assert_eq!(settings.capture_delay, 0);
+        // Settings from before screen recording record as on the Mac.
+        assert_eq!(settings.recording, crate::recording::RecordingSettings::default());
+        assert_eq!(settings.record_shortcut, None);
+        let odd: Settings = serde_json::from_str(r#"{"recording":"loud"}"#).unwrap();
+        assert_eq!(odd.recording, crate::recording::RecordingSettings::default());
     }
 
     #[test]

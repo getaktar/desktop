@@ -48,6 +48,8 @@ pub mod events {
     pub const UNDO_CHANGED: &str = "undo-changed";
     /// The tray asked for Share Text Once (see `share_once::take_request`).
     pub const SHARE_ONCE_REQUESTED: &str = "share-once-requested";
+    /// The Library should select an upload (`deeplink::take_library_reveal`).
+    pub const LIBRARY_REVEAL: &str = "library-reveal";
 }
 
 #[derive(Clone, Serialize)]
@@ -89,6 +91,8 @@ pub struct Core {
     pub captures: crate::captures::CaptureStore,
     /// Local transcripts (`transcripts`): the model, the queue.
     pub transcripts: crate::transcripts::Transcripts,
+    /// Link health (`link_health`): the shared links' last known states.
+    pub link_health: crate::link_health::LinkHealth,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -108,6 +112,7 @@ impl Core {
         // cache, where versions before 0.6 put them; elsewhere they move.
         let thumbnails = LocalStore::open(history_dir.join("thumbnails"), Some(&cache_dir.join("thumbnails")));
         let history = History::open(&history_dir, thumbnails)?;
+        let link_health = crate::link_health::LinkHealth::load(&history_dir);
         let bucket_thumbnails = cache_dir.join("bucket-thumbnails");
         let pruned = bucket_thumbnails.clone();
         std::thread::spawn(move || crate::thumbnails::remote::prune(&pruned));
@@ -132,6 +137,7 @@ impl Core {
             sync: Default::default(),
             captures: crate::captures::CaptureStore::new(local_data_dir.join("Captures")),
             transcripts: crate::transcripts::Transcripts::new(local_data_dir.join("Transcripts")),
+            link_health,
         }))
     }
 
@@ -147,6 +153,12 @@ impl Core {
         }
         if event == events::DESTINATIONS_CHANGED {
             crate::sync::destinations_changed(self);
+        }
+        // What the widgets show (the Store package only).
+        if [events::HISTORY_CHANGED, crate::library::events::LIBRARY_CHANGED, events::DESTINATIONS_CHANGED, events::SETTINGS_CHANGED, events::THUMBNAILS_CLEARED]
+            .contains(&event)
+        {
+            crate::widgets::changed();
         }
     }
 }

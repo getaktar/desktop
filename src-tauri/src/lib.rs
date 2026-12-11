@@ -3,6 +3,7 @@
 
 mod before_upload;
 mod bucket;
+mod bucket_check;
 mod cleanup;
 mod capture;
 mod capture_tools;
@@ -24,16 +25,19 @@ mod file_requests;
 #[cfg(windows)]
 mod explorer_command;
 mod folder_upload;
+mod gif_maker;
 mod history;
 mod hotkey;
 mod http;
 mod i18n;
 mod image_metadata;
 mod library;
+mod link_health;
 mod image_processing;
 #[cfg(target_os = "linux")]
 mod linux;
 mod local_api;
+mod media_processing;
 mod mirrors;
 mod multipart;
 mod outbox;
@@ -44,6 +48,7 @@ mod qr;
 mod qr_reader;
 mod quick_share;
 mod received_check;
+mod recording;
 mod remote_download;
 mod request_webhook;
 mod routing;
@@ -68,10 +73,12 @@ mod text_format;
 mod text_reader;
 mod tray;
 mod updater;
+mod video_edit;
 mod uploads;
 mod util;
 mod watched;
 mod watermark;
+mod widgets;
 mod win32;
 mod windows;
 
@@ -93,6 +100,18 @@ pub fn serve_explorer_command() -> bool {
     #[cfg(windows)]
     if std::env::args().any(|arg| arg == explorer_command::SERVER_FLAG) {
         explorer_command::serve();
+        return true;
+    }
+    false
+}
+
+/// The Widgets Board started this copy as the Microsoft Store package's
+/// widget provider (see `widgets::provider`): it serves that, and exits,
+/// instead of running the app. Returns whether it did.
+pub fn serve_widget_provider() -> bool {
+    #[cfg(windows)]
+    if std::env::args().any(|arg| arg == widgets::provider::SERVER_FLAG) {
+        widgets::provider::serve();
         return true;
     }
     false
@@ -346,10 +365,26 @@ pub fn run() {
             captures::commands::capture_thumbnail,
             captures::commands::capture_action,
             captures::commands::capture_edit_record,
+            video_edit::commands::video_editor_load,
+            video_edit::commands::video_editor_frames,
+            video_edit::commands::video_editor_waveform,
+            video_edit::commands::video_editor_save,
+            video_edit::commands::video_editor_cancel,
+            video_edit::commands::record_convert_to_gif,
+            recording::tools::commands::recording_webcam_moved,
+            recording::tools::commands::recording_cameras,
             captures::commands::editor_load,
             captures::commands::editor_original,
             captures::commands::capture_image,
             captures::commands::editor_save,
+            captures::commands::captures_combine,
+            bucket_check::check_bucket,
+            bucket_check::bucket_add_abort_rule,
+            link_health::link_health_overview,
+            link_health::check_links_now,
+            link_health::link_health_forget,
+            captures::commands::editor_layer,
+            captures::commands::editor_split,
             captures::commands::pin_menu,
             captures::commands::quick_access_list,
             captures::commands::quick_access_dismiss,
@@ -371,6 +406,11 @@ pub fn run() {
             captures::commands::steps_capture,
             captures::commands::steps_discard,
             captures::commands::steps_finish,
+            recording::commands::recording_options,
+            recording::commands::recording_set,
+            recording::commands::recording_status,
+            recording::commands::recording_action,
+            recording::commands::recording_toggle,
             transcripts::commands::transcripts_state,
             transcripts::commands::transcripts_set_enabled,
             transcripts::commands::transcripts_cancel_download,
@@ -433,6 +473,7 @@ pub fn run() {
             commands::check_webhook_url,
             commands::show_folder,
             commands::take_settings_request,
+            commands::take_library_reveal,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -508,6 +549,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     file_requests::schedule(&core);
     // "Keep captures for" (docs/capture-editor.md in the Mac repo).
     captures::schedule_cleanup(&core);
+    // Link health (docs/checks-and-extras.md, part 2): once a day.
+    link_health::schedule(&core);
+    // Widgets (docs/checks-and-extras.md, part 6): the Store package only.
+    widgets::start(&core);
 
     // The installer registers aktar:// for installed builds; a dev build
     // registers itself so links can be tested.

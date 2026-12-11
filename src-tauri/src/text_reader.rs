@@ -96,6 +96,17 @@ fn read_as(path: &Path, format: crate::text_format::TextFormat) -> Reading {
     }
 }
 
+/// The local API's text recognition (`POST /v1/text-recognition`): the
+/// rows of what the engine read, each one's cells left to right, boxes in
+/// fractions of the image. Nothing read is no rows.
+pub(crate) fn read_rows(path: &Path) -> Result<Vec<Vec<crate::text_format::Piece>>, Reading> {
+    match read_pieces(path) {
+        Ok(pieces) => Ok(crate::text_format::rows(&pieces)),
+        Err(Reading::Nothing) => Ok(Vec::new()),
+        Err(reading) => Err(reading),
+    }
+}
+
 /// Lines with their spaces trimmed and empty ones dropped.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn tidy(text: &str) -> String {

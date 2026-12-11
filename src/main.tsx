@@ -14,8 +14,12 @@ import Editor from "./windows/capture/Editor";
 import Overlay from "./windows/capture/Overlay";
 import Pin from "./windows/capture/Pin";
 import QuickAccess from "./windows/capture/QuickAccess";
+import RecordingBar, { RecordingBorder } from "./windows/capture/RecordingBar";
+import RecordingEffects from "./windows/capture/RecordingEffects";
+import RecordingWebcam from "./windows/capture/RecordingWebcam";
 import Scrolling from "./windows/capture/Scrolling";
 import Steps from "./windows/capture/Steps";
+import VideoEditor from "./windows/capture/VideoEditor";
 import SensitivePrompt from "./windows/SensitivePrompt";
 import "./styles.css";
 
@@ -23,7 +27,7 @@ import "./styles.css";
 // its own query after "?": #/editor?capture=...).
 const route = window.location.hash.replace(/^#\/?/, "").split("?")[0] || "panel";
 // Pins, the quick access card and the countdown are see-through windows.
-if (route === "pin" || route === "quick-access" || route === "countdown") document.documentElement.classList.add("see-through");
+if (route === "pin" || route === "quick-access" || route === "countdown" || route === "recording-border" || route === "recording-webcam" || route === "recording-effects") document.documentElement.classList.add("see-through");
 if (route === "overlay") document.documentElement.classList.add("overlay");
 
 // `pnpm dev:mock` runs the UI in a browser against a fake backend.
@@ -59,6 +63,8 @@ function Root() {
         return <Overlay />;
       case "editor":
         return <Editor />;
+      case "video-editor":
+        return <VideoEditor />;
       case "pin":
         return <Pin />;
       case "quick-access":
@@ -69,6 +75,14 @@ function Root() {
         return <Scrolling />;
       case "steps":
         return <Steps />;
+      case "recording-bar":
+        return <RecordingBar />;
+      case "recording-border":
+        return <RecordingBorder />;
+      case "recording-webcam":
+        return <RecordingWebcam />;
+      case "recording-effects":
+        return <RecordingEffects />;
       case "sensitive":
         return <SensitivePrompt />;
       default:

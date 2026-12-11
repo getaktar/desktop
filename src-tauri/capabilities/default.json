@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What Aktar's own windows may call. Everything that touches storage, credentials, or the clipboard goes through Aktar's commands instead of general-purpose plugin APIs.",
-  "windows": ["panel", "library", "settings", "onboarding", "update", "capture-overlay-*", "capture-countdown", "editor-*", "pin-*", "quick-access", "sensitive-*", "capture-scrolling", "steps"],
+  "windows": ["panel", "library", "settings", "onboarding", "update", "capture-overlay-*", "capture-countdown", "editor-*", "pin-*", "quick-access", "sensitive-*", "capture-scrolling", "steps", "recording-bar", "recording-border", "video-editor-*", "recording-webcam", "recording-effects"],
   "permissions": [
     "core:default",
     "core:window:allow-set-size",

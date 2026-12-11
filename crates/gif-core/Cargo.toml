@@ -1,0 +1,23 @@
+[package]
+name = "aktar-gif-core"
+version = "0.1.0"
+description = "Animated GIFs for Aktar: RGBA frames with timestamps in, a small GIF file out, shared by the desktop, Mac and mobile apps"
+authors = ["Mert Topuz"]
+license = "MIT"
+edition = "2021"
+# quantette 0.6 needs Rust 1.90.
+rust-version = "1.90"
+publish = false
+
+# The source of truth is getaktar/desktop (crates/gif-core). The Mac app
+# and the mobile app keep exact copies: change it here, then sync.
+
+[lib]
+name = "aktar_gif_core"
+
+[dependencies]
+# Both MIT OR Apache-2.0. Never imagequant or gifski (GPL).
+gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"] }
+# Wu and k-means palettes in Oklab, Floyd-Steinberg dithering. No `image`
+# integration: frames come in as plain pixel buffers.
+quantette = { version = "0.6", default-features = false, features = ["kmeans", "threads"] }

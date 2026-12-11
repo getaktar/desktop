@@ -399,6 +399,9 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         image_metadata: known(object.get("imageMetadata")),
         folder_upload: known(object.get("folderUpload")),
         image_processing: image_processing(object.get("imageProcessing")),
+        // An unknown format reads as off (the Mac repo's docs/screen-recording.md, part 3).
+        video_processing: object.get("videoProcessing").cloned().and_then(|value| serde_json::from_value::<crate::media_processing::VideoProcessing>(value).ok()).filter(|video| !video.is_off()),
+        audio_processing: object.get("audioProcessing").cloned().and_then(|value| serde_json::from_value::<crate::media_processing::AudioProcessing>(value).ok()).filter(|audio| !audio.is_off()),
         thumbnails: known(object.get("thumbnails")),
         // Normalized, and dropped when it can't be a folder, by `sanitize`.
         thumbnail_prefix: string(object.get("thumbnailPrefix")),
@@ -944,6 +947,43 @@ mod tests {
             let decoded = decode_payload(&serde_json::to_vec(&other).unwrap(), 1_000).unwrap().destination;
             assert_eq!(decoded.trash, None);
         }
+    }
+
+    #[test]
+    fn conversion_travels_and_reads_leniently() {
+        use crate::media_processing::{AudioFormat, AudioProcessing, VideoFormat, VideoProcessing};
+        let mut destination = open(FULL, CODE).unwrap().destination;
+        destination.video_processing = Some(VideoProcessing { format: VideoFormat::Mp4 });
+        destination.audio_processing = Some(AudioProcessing { format: AudioFormat::Wav });
+        let payload = TransferPayload {
+            sync: None,
+            destination,
+            credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
+            custom_template: None,
+        };
+        let data = encode_payload(&payload, 1_000);
+        let json: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(json["destination"]["videoProcessing"], json!({ "format": "mp4" }));
+        assert_eq!(json["destination"]["audioProcessing"], json!({ "format": "wav" }));
+        let decoded = decode_payload(&data, 1_000).unwrap().destination;
+        assert_eq!(decoded.video_processing, Some(VideoProcessing { format: VideoFormat::Mp4 }));
+        assert_eq!(decoded.audio_processing, Some(AudioProcessing { format: AudioFormat::Wav }));
+        // An unknown format, "original" or a wrong type reads as off.
+        for value in [json!({ "format": "hevc" }), json!({ "format": "original" }), json!("mp4"), json!(3)] {
+            let mut other = json.clone();
+            other["destination"]["videoProcessing"] = value.clone();
+            other["destination"]["audioProcessing"] = value;
+            let decoded = decode_payload(&serde_json::to_vec(&other).unwrap(), 1_000).unwrap().destination;
+            assert_eq!(decoded.video_processing, None);
+            assert_eq!(decoded.audio_processing, None);
+        }
+        // Off isn't sent.
+        let mut off = payload.destination.clone();
+        off.video_processing = None;
+        off.audio_processing = None;
+        let json: Value = serde_json::from_slice(&encode_payload(&TransferPayload { destination: off, ..payload }, 1_000)).unwrap();
+        assert!(json["destination"].get("videoProcessing").is_none());
+        assert!(json["destination"].get("audioProcessing").is_none());
     }
 
     #[test]

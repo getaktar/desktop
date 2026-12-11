@@ -19,7 +19,7 @@
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' asset: http://asset.localhost https: http: data: blob:",
         "frame-src": "'self' blob:",
-        "media-src": "https: http:",
+        "media-src": "https: http: asset: http://asset.localhost blob: mediastream:",
         "object-src": "blob:",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "font-src": "'self' data:"
@@ -27,7 +27,7 @@
       "dangerousDisableAssetCspModification": ["style-src"],
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPLOCALDATA/thumbnails/*", "$APPDATA/thumbnails/*"]
+        "scope": ["$APPLOCALDATA/thumbnails/*", "$APPDATA/thumbnails/*", "$APPLOCALDATA/Captures/*/recording.mp4", "$APPLOCALDATA/Captures/*/recording.webm"]
       }
     }
   },
@@ -50,13 +50,13 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "depends": ["xdg-desktop-portal", "libdbus-1-3"],
-        "recommends": ["xdotool", "wtype", "gnome-keyring | kwalletmanager"],
+        "depends": ["xdg-desktop-portal", "libdbus-1-3", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-ugly", "gstreamer1.0-pipewire"],
+        "recommends": ["xdotool", "wtype", "gnome-keyring | kwalletmanager", "gstreamer1.0-libav", "gstreamer1.0-plugins-bad"],
         "desktopTemplate": "linux/aktar.desktop"
       },
       "rpm": {
-        "depends": ["xdg-desktop-portal", "dbus-libs"],
-        "recommends": ["xdotool", "wtype", "ydotool"],
+        "depends": ["xdg-desktop-portal", "dbus-libs", "gstreamer1-plugins-good", "gstreamer1-plugins-bad-free", "gstreamer1-plugin-openh264", "pipewire-gstreamer"],
+        "recommends": ["xdotool", "wtype", "ydotool", "gstreamer1-plugin-libav"],
         "desktopTemplate": "linux/aktar.desktop"
       },
       "appimage": {

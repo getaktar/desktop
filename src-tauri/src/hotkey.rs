@@ -41,10 +41,12 @@ pub enum AppShortcut {
     CopyText,
     /// "Start or finish steps" (`captures::steps`).
     Steps,
+    /// "Record screen" (`recording`): starts, or stops the one running.
+    Record,
 }
 
 impl AppShortcut {
-    pub const ALL: [AppShortcut; 9] = [
+    pub const ALL: [AppShortcut; 10] = [
         AppShortcut::Upload,
         AppShortcut::UploadAndPaste,
         AppShortcut::Rename,
@@ -54,6 +56,7 @@ impl AppShortcut {
         AppShortcut::ReadQrCode,
         AppShortcut::CopyText,
         AppShortcut::Steps,
+        AppShortcut::Record,
     ];
 
     pub fn get(self, settings: &Settings) -> Option<&str> {
@@ -67,6 +70,7 @@ impl AppShortcut {
             AppShortcut::ReadQrCode => settings.read_qr_shortcut.as_deref(),
             AppShortcut::CopyText => settings.copy_text_shortcut.as_deref(),
             AppShortcut::Steps => settings.steps_shortcut.as_deref(),
+            AppShortcut::Record => settings.record_shortcut.as_deref(),
         }
     }
 
@@ -82,6 +86,7 @@ impl AppShortcut {
             AppShortcut::ReadQrCode => t!("Read QR code"),
             AppShortcut::CopyText => t!("Copy text from screen"),
             AppShortcut::Steps => t!("Start or finish steps"),
+            AppShortcut::Record => t!("Record screen"),
         }
     }
 
@@ -96,6 +101,7 @@ impl AppShortcut {
             AppShortcut::ReadQrCode => &mut settings.read_qr_shortcut,
             AppShortcut::CopyText => &mut settings.copy_text_shortcut,
             AppShortcut::Steps => &mut settings.steps_shortcut,
+            AppShortcut::Record => &mut settings.record_shortcut,
         };
         *slot = accelerator;
     }
@@ -148,6 +154,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 Some(AppShortcut::ReadQrCode) => crate::qr_reader::start(&core),
                 Some(AppShortcut::CopyText) => crate::text_reader::start(&core),
                 Some(AppShortcut::Steps) => crate::captures::steps::toggle(&core),
+                Some(AppShortcut::Record) => crate::recording::session::toggle(&core),
             }
         })
         .build()

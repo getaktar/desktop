@@ -15,6 +15,12 @@
 //! aktar://connect?callback=obsidian://aktar-connect
 //! aktar://import#<data>      open "Import from Another Device" with this
 //!                            transfer link (see `transfer`)
+//! aktar://widget/show?id=<upload>
+//!                            open the Library on this upload (a widget's
+//!                            thumbnail)
+//! aktar://widget/<paste|capture|record>?token=<token>
+//!                            a Quick Upload widget's button; only with the
+//!                            token in the widgets' snapshot (see `widgets`)
 //! ```
 //!
 //! `connect` is how the Raycast extension and the Obsidian plugin pair:
@@ -100,7 +106,46 @@ pub fn handle(core: &SharedCore, link: &str, launched_app: bool) {
             let core = core.clone();
             tauri::async_runtime::spawn(async move { connect(&core, &url).await });
         }
+        "widget" => widget(core, &url),
         _ => {}
+    }
+}
+
+/// The upload a widget asked the Library to show, until the Library takes it.
+static LIBRARY_REVEAL: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn take_library_reveal() -> Option<String> {
+    LIBRARY_REVEAL.lock().unwrap().take()
+}
+
+/// aktar://widget/...: also when the link is what started Aktar, as the
+/// widget's button may be what starts it. Showing an upload is harmless
+/// whoever asks; uploading, capturing or recording needs the token from
+/// the widgets' snapshot, which a web page can't read.
+fn widget(core: &SharedCore, url: &Url) {
+    match crate::widgets::parse_link(url) {
+        Some(crate::widgets::LinkRequest::Show(id)) => {
+            if core.history.all().iter().any(|record| record.id == id) {
+                *LIBRARY_REVEAL.lock().unwrap() = Some(id);
+            }
+            crate::windows::open(&core.app, AppWindow::Library);
+            // An open Library takes it now; a new one when it has loaded.
+            core.notify(crate::core::events::LIBRARY_REVEAL);
+        }
+        Some(crate::widgets::LinkRequest::Run(action, token)) => {
+            let Some(expected) = crate::widgets::token() else { return };
+            if !crate::widgets::token_matches(&token, &expected) {
+                log::warn!("Ignored a widget link with the wrong token");
+                return;
+            }
+            let action = match action {
+                crate::widgets::Action::Paste => crate::shell::Action::UploadClipboard,
+                crate::widgets::Action::Capture => crate::shell::Action::Capture,
+                crate::widgets::Action::Record => crate::shell::Action::Record,
+            };
+            crate::shell::run_action(core, action);
+        }
+        None => {}
     }
 }
 

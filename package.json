@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "locales": "python3 scripts/extract_locales.py",
     "icons": "python3 scripts/make_icons.py && tauri icon src-tauri/icons/app-icon.png",
-    "test": "node --test src/lib/captureDocument.test.ts"
+    "test": "node --test src/lib/captureDocument.test.ts src/lib/videoEdits.test.ts"
   },
   "dependencies": {
     "@fluentui/react-components": "^9.75.3",

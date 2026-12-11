@@ -16,7 +16,13 @@ pub const VERSION: u64 = 1;
 
 /// The item types this version draws. Any other type is kept on save and
 /// skipped when drawing.
-pub const KNOWN_TYPES: [&str; 11] = ["arrow", "line", "rect", "ellipse", "pen", "highlight", "text", "step", "blur", "pixelate", "stamp"];
+/// `image` (a layer: one of the images Combine put together, its file in
+/// the capture's `layers` folder) came with Combine (the Mac repo's
+/// docs/checks-and-extras.md, part 4).
+pub const KNOWN_TYPES: [&str; 12] = ["arrow", "line", "rect", "ellipse", "pen", "highlight", "text", "step", "blur", "pixelate", "stamp", "image"];
+
+/// The border's widest width, in pixels.
+pub const MAX_BORDER: f64 = 40.0;
 
 /// The backdrop's aspect ratios.
 pub const ASPECTS: [&str; 6] = ["auto", "16:9", "4:3", "1:1", "4:5", "9:16"];
@@ -33,6 +39,14 @@ pub struct Document {
     pub created_at: String,
     #[serde(rename = "updatedAt")]
     pub updated_at: String,
+    /// A border around the content (docs/checks-and-extras.md, part 4).
+    /// Absent in documents written before it, and written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Border>,
+    /// A drop shadow without a backdrop (a backdrop has its own `shadow`
+    /// switch, and this one is then not drawn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
     /// Keys a newer version added, kept as they were.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -78,6 +92,74 @@ pub struct Backdrop {
     pub aspect: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// `{ "width": 8, "color": "#000000", "position": "inside"|"outside",
+/// "cornerRadius": 0 }`. With a backdrop, the backdrop's corner radius is
+/// used (they share it); `cornerRadius` is for a border without one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Border {
+    #[serde(default = "default_border_width", serialize_with = "number")]
+    pub width: f64,
+    #[serde(default = "default_border_color")]
+    pub color: String,
+    /// Anything but "outside" is inside, as on the Mac.
+    #[serde(default)]
+    pub position: String,
+    #[serde(rename = "cornerRadius", default, serialize_with = "number")]
+    pub corner_radius: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Border {
+    /// The width in whole pixels, 1 to 40.
+    pub fn pixels(&self) -> i64 {
+        round(self.width.clamp(1.0, MAX_BORDER))
+    }
+
+    /// Outside grows the canvas; inside draws over the image's edge.
+    pub fn is_outside(&self) -> bool {
+        self.position == "outside"
+    }
+}
+
+fn default_border_width() -> f64 {
+    8.0
+}
+
+fn default_border_color() -> String {
+    "#000000".into()
+}
+
+fn default_shadow_opacity() -> f64 {
+    0.4
+}
+
+/// `{ "offsetX": 0, "offsetY": 12, "blur": 30, "opacity": 0.4 }`: the
+/// canvas grows by the blur (minus the offset) on each side. Missing
+/// fields read as the Mac reads them: 0, and 0.4 for the opacity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shadow {
+    #[serde(rename = "offsetX", default, serialize_with = "number")]
+    pub offset_x: f64,
+    #[serde(rename = "offsetY", default, serialize_with = "number")]
+    pub offset_y: f64,
+    #[serde(default, serialize_with = "number")]
+    pub blur: f64,
+    #[serde(default = "default_shadow_opacity", serialize_with = "number")]
+    pub opacity: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Shadow {
+    /// The room it needs on the left, top, right and bottom.
+    pub fn margins(&self) -> (i64, i64, i64, i64) {
+        let blur = round(self.blur.max(0.0));
+        let (x, y) = (round(self.offset_x), round(self.offset_y));
+        ((blur - x).max(0), (blur - y).max(0), (blur + x).max(0), (blur + y).max(0))
+    }
 }
 
 /// One item: its id and type, the rest as written, so an item of a type
@@ -166,10 +248,18 @@ impl Document {
     /// without a backdrop the content itself; with one, the content plus
     /// padding on every side, then widened or heightened to the aspect
     /// ratio, with the content centered.
+    ///
+    /// An outside border makes the content (the "frame") 2 x its width
+    /// bigger, the image inside it; without a backdrop, a shadow adds its
+    /// margins around the frame. `content_x`, `content_y` is where the
+    /// image itself sits.
     pub fn canvas(&self) -> Canvas {
-        let (content_width, content_height) = self.content_size();
+        let (image_width, image_height) = self.content_size();
+        let border = self.border.as_ref().filter(|border| border.is_outside()).map_or(0, Border::pixels);
+        let (content_width, content_height) = (image_width + 2 * border, image_height + 2 * border);
         let Some(backdrop) = &self.backdrop else {
-            return Canvas { width: content_width, height: content_height, content_x: 0, content_y: 0 };
+            let (left, top, right, bottom) = self.shadow.as_ref().map_or((0, 0, 0, 0), Shadow::margins);
+            return Canvas { width: content_width + left + right, height: content_height + top + bottom, content_x: left + border, content_y: top + border };
         };
         let padding = round(backdrop.padding.max(0.0));
         let mut width = content_width + 2 * padding;
@@ -187,8 +277,8 @@ impl Document {
         Canvas {
             width,
             height,
-            content_x: (width - content_width).div_euclid(2),
-            content_y: (height - content_height).div_euclid(2),
+            content_x: (width - content_width).div_euclid(2) + border,
+            content_y: (height - content_height).div_euclid(2) + border,
         }
     }
 
@@ -243,9 +333,24 @@ impl Document {
             items: Vec::new(),
             created_at: now.into(),
             updated_at: now.into(),
+            border: None,
+            shadow: None,
             extra: Map::new(),
         }
     }
+
+    /// The layer files the image items name (`layers/<file>.png`).
+    #[cfg(test)]
+    pub fn layer_sources(&self) -> Vec<&str> {
+        self.items.iter().filter(|item| item.kind == "image").filter_map(|item| item.fields.get("src").and_then(Value::as_str)).collect()
+    }
+}
+
+/// A layer's `src` as Combine writes it: `layers/` and a plain file name,
+/// so it never points out of the capture's folder.
+pub fn is_layer_source(src: &str) -> bool {
+    let Some(name) = src.strip_prefix("layers/") else { return false };
+    !name.is_empty() && name.len() <= 64 && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 impl Item {
@@ -375,6 +480,68 @@ mod tests {
     fn redacted_rects_are_the_blur_and_pixelate_items() {
         let document = Document::parse(cases()[0]["document"].clone()).unwrap();
         assert_eq!(document.redacted_rects(), vec![(900.0, 40.0, 300.0, 60.0), (900.0, 140.0, 300.0, 60.0)]);
+    }
+
+    fn framed(border: Option<Value>, shadow: Option<Value>, backdrop: bool) -> Document {
+        let mut value = cases()[0]["document"].clone();
+        value["crop"] = Value::Null;
+        value["image"]["width"] = Value::from(100);
+        value["image"]["height"] = Value::from(50);
+        value["backdrop"] = if backdrop { serde_json::json!({ "kind": "solid", "colors": ["#FFFFFF"], "angle": 0, "padding": 10, "cornerRadius": 12, "shadow": true, "aspect": "auto" }) } else { Value::Null };
+        if let Some(border) = border {
+            value["border"] = border;
+        }
+        if let Some(shadow) = shadow {
+            value["shadow"] = shadow;
+        }
+        Document::parse(value).unwrap()
+    }
+
+    #[test]
+    fn an_outside_border_grows_the_canvas_and_an_inside_one_does_not() {
+        let outside = serde_json::json!({ "width": 8, "color": "#000000", "position": "outside", "cornerRadius": 4 });
+        assert_eq!(framed(Some(outside.clone()), None, false).canvas(), Canvas { width: 116, height: 66, content_x: 8, content_y: 8 });
+        assert_eq!(framed(Some(outside), None, true).canvas(), Canvas { width: 136, height: 86, content_x: 18, content_y: 18 });
+        let inside = serde_json::json!({ "width": 8, "color": "#000000", "position": "inside" });
+        assert_eq!(framed(Some(inside), None, false).canvas(), Canvas { width: 100, height: 50, content_x: 0, content_y: 0 });
+        let wide = serde_json::json!({ "width": 400, "color": "#000000", "position": "outside" });
+        assert_eq!(framed(Some(wide), None, false).canvas().width, 180, "40 px at most");
+    }
+
+    #[test]
+    fn a_shadow_without_a_backdrop_adds_its_margins() {
+        let shadow = serde_json::json!({ "offsetX": 0, "offsetY": 12, "blur": 30, "opacity": 0.4 });
+        assert_eq!(framed(None, Some(shadow.clone()), false).canvas(), Canvas { width: 160, height: 110, content_x: 30, content_y: 18 });
+        let border = serde_json::json!({ "width": 2, "color": "#FFFFFF", "position": "outside" });
+        assert_eq!(framed(Some(border), Some(shadow.clone()), false).canvas(), Canvas { width: 164, height: 114, content_x: 32, content_y: 20 });
+        // A backdrop has its own shadow; this one isn't drawn then.
+        assert_eq!(framed(None, Some(shadow), true).canvas(), Canvas { width: 120, height: 70, content_x: 10, content_y: 10 });
+        let far = serde_json::json!({ "offsetX": -50, "offsetY": 0, "blur": 10, "opacity": 1 });
+        assert_eq!(framed(None, Some(far), false).canvas(), Canvas { width: 160, height: 70, content_x: 60, content_y: 10 });
+    }
+
+    #[test]
+    fn border_shadow_and_image_items_round_trip() {
+        let mut value = cases()[0]["document"].clone();
+        value["border"] = serde_json::json!({ "width": 8, "color": "#000000", "position": "inside", "cornerRadius": 4, "dash": true });
+        value["shadow"] = serde_json::json!({ "offsetX": 0, "offsetY": 12, "blur": 30, "opacity": 0.5 });
+        value["items"].as_array_mut().unwrap().insert(0, serde_json::json!({ "id": "i1", "type": "image", "x": 0, "y": 0, "width": 10, "height": 10, "src": "layers/i1.png" }));
+        let document = Document::parse(value.clone()).unwrap();
+        assert!(same(&document.to_value(), &value));
+        assert_eq!(document.drawn_item_ids()[0], "i1");
+        assert_eq!(document.layer_sources(), vec!["layers/i1.png"]);
+        // Absent stays absent.
+        let plain = Document::parse(cases()[0]["document"].clone()).unwrap().to_value();
+        assert!(plain.get("border").is_none() && plain.get("shadow").is_none());
+    }
+
+    #[test]
+    fn layer_sources_stay_in_the_folder() {
+        assert!(is_layer_source("layers/i1.png"));
+        assert!(is_layer_source("layers/3-B.png"));
+        for bad in ["layers/", "layers/../x.png", "layers/a/b.png", "x.png", "/layers/a.png", "layers/.hidden", "layers/a\\b.png"] {
+            assert!(!is_layer_source(bad), "{bad}");
+        }
     }
 
     #[test]

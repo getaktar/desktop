@@ -17,7 +17,9 @@
 //! GET    /v1/uploads/{id}/short-link                          (the active short link with its stats, or null)
 //! POST   /v1/uploads/{id}/short-link                          (makes one, or returns the active one: 201 / 200)
 //! POST   /v1/uploads/{id}/replace?filename=                    (raw file bytes; same key and link)
+//! POST   /v1/uploads/{id}/gif                                  (a video made into a GIF, uploaded as a new upload)
 //! GET    /v1/uploads/{id}/thumbnail?px=&generate=             (PNG; 204 when there's none)
+//! GET    /v1/destinations/{id}/check                       (Check Bucket: {destinationId, destinationName, checkedAt, results}; 400 "not-s3")
 //! GET    /v1/destinations/{id}/objects?prefix=&continuationToken=
 //! DELETE /v1/destinations/{id}/objects?key=
 //! PUT    /v1/destinations/{id}/objects?key=&filename=          (raw file bytes; replaces the file at key)
@@ -29,7 +31,19 @@
 //! POST   /v1/watched-folders/pause                         {"minutes"} (none: until resumed)
 //! POST   /v1/watched-folders/resume
 //! POST   /v1/watched-folders/{id}                          {"enabled"}
+//! POST   /v1/captures                                      {"display", "windowTitle", "upload"} (PNG, or the upload)
+//! POST   /v1/recordings                                    {"display", "windowTitle", "audio", "maxSeconds", "format", "webcam", "clicks", "keys"}
+//! POST   /v1/recordings/current/stop                       (stops it and answers with its upload)
+//! GET    /v1/recordings/current                            ({"recording": {state, elapsedSeconds, maxSeconds, requestedBy} or null})
+//! POST   /v1/text-recognition                              (raw image bytes; read-only tokens too; {text, lines})
+//! POST   /v1/galleries                                     {"uploadIds", "title"}
+//! POST   /v1/uploads/{id}/share-page                       (201 made, 200 it had one)
+//! POST   /v1/file-requests                                 {"destinationId", "title", "expiresIn", "maxFiles", "maxBytes", "note"}
+//! GET    /v1/stats?days=30
 //! ```
+//!
+//! The last nine are `capture_routes`'s (the Mac repo's
+//! docs/screen-recording.md, part 4).
 //!
 //! Uploads have `fallbackFrom` (the destination's name) when the
 //! destination's fallback took them, and `mirrors` (`[{destination,
@@ -93,6 +107,11 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
         return Response::error(404, "Not found.");
     }
     let route = &parts[1..];
+    // Screenshots, recordings, text recognition, pages, file requests and
+    // stats (the Mac repo's docs/screen-recording.md, part 4).
+    if let Some(response) = super::capture_routes::handle(core, &request, route).await {
+        return response;
+    }
 
     match (request.method.as_str(), route) {
         ("GET", ["status"]) => status(core),
@@ -111,6 +130,7 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
         ("GET", ["uploads", id, "short-link"]) => short_link(core, id).await,
         ("POST", ["uploads", id, "short-link"]) => create_short_link(core, id).await,
         ("POST", ["uploads", id, "replace"]) => replace_upload(core, &request, id).await,
+        ("POST", ["uploads", id, "gif"]) => upload_gif(core, id).await,
         ("GET", ["uploads", id, "thumbnail"]) => upload_thumbnail(core, &request, id).await,
         ("GET", ["watched-folders"]) => Response::json(200, watched_dto(core)),
         ("POST", ["watched-folders", "pause"]) => {
@@ -146,6 +166,17 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
             match watched_dto(core).folders.into_iter().find(|folder| folder.id.eq_ignore_ascii_case(id)) {
                 Some(folder) => Response::json(200, folder),
                 None => Response::error(404, "No watched folder with that ID."),
+            }
+        }
+        // Check Bucket (docs/checks-and-extras.md, part 3).
+        ("GET", ["destinations", id, "check"]) => {
+            let Some(destination) = core.destinations.find(Some(id)).filter(|destination| destination.id.eq_ignore_ascii_case(id)) else {
+                return Response::error(404, "No destination with that ID.");
+            };
+            match crate::bucket_check::run(core, &destination).await {
+                Ok(report) => Response::json(200, report),
+                Err(error) if error == "not-s3" => Response::error(400, "not-s3"),
+                Err(error) => Response::error(409, error),
             }
         }
         (_, ["destinations", id, rest @ ..]) if !rest.is_empty() => {
@@ -659,7 +690,7 @@ async fn upload_clipboard(core: &SharedCore, request: &Request) -> Response {
 
 /// Where a file called `filename` goes when the request names no
 /// destination: as "Use for" says, else the default destination.
-fn routed(core: &SharedCore, filename: &str) -> Option<DestinationConfig> {
+pub(super) fn routed(core: &SharedCore, filename: &str) -> Option<DestinationConfig> {
     let default = core.destinations.default_destination()?;
     let destinations = core.destinations.all();
     Some(crate::routing::route(&destinations, Some(&default.id), filename).cloned().unwrap_or(default))
@@ -716,6 +747,26 @@ async fn replace_upload(core: &SharedCore, request: &Request, id: &str) -> Respo
     response
 }
 
+/// POST /v1/uploads/{id}/gif: the video made into a GIF (Settings >
+/// Screen Recording > GIF), uploaded where a GIF goes, as a new upload.
+async fn upload_gif(core: &SharedCore, id: &str) -> Response {
+    let Some(record) = core.history.get_listed(id) else {
+        return Response::error(404, "No upload with that ID.");
+    };
+    if !record.mime_type.starts_with("video/") {
+        return Response::error(400, "Only videos can be made into GIFs.");
+    }
+    let input = match crate::gif_maker::record_input(core, &record).await {
+        Ok(input) => input,
+        Err(message) => return Response::error(502, message),
+    };
+    let gif_name = crate::gif_maker::gif_name(&input.original_filename);
+    let Some(destination) = routed(core, &gif_name) else {
+        return Response::error(404, super::capture_routes::NO_DESTINATION);
+    };
+    run(core, input, destination).await
+}
+
 /// Waits for a replace to settle and answers like an upload. A replaced
 /// file always has a history entry (one is made for a file never uploaded
 /// with Aktar); should it be gone already, the reply has just the link.
@@ -737,7 +788,7 @@ async fn wait_for_replace(core: &SharedCore, mut queued: uploads::Queued) -> Res
                 uploads::dismiss(core, &queued.job_id);
                 return Response::error(409, "The upload was cancelled in Aktar.");
             }
-            JobState::Waiting | JobState::Uploading { .. } => {
+            JobState::Waiting | JobState::Uploading { .. } | JobState::Converting { .. } => {
                 if queued.receiver.changed().await.is_err() {
                     return Response::error(409, "The upload was cancelled in Aktar.");
                 }
@@ -771,7 +822,7 @@ fn expiry_from(request: &Request, destination: &DestinationConfig, durations: &[
 
 /// Queues the upload and waits for it to settle, so the caller gets the
 /// finished history entry (and its links) back in the response.
-async fn run(core: &SharedCore, mut input: UploadInput, destination: DestinationConfig) -> Response {
+pub(super) async fn run(core: &SharedCore, mut input: UploadInput, destination: DestinationConfig) -> Response {
     // Waited for: no early link, and a failure is answered, not waited out.
     input.waited = true;
     let Some(mut queued) = uploads::enqueue(core, vec![input], Some(destination)).into_iter().next() else {
@@ -811,7 +862,7 @@ async fn run(core: &SharedCore, mut input: UploadInput, destination: Destination
                 uploads::dismiss(core, &queued.job_id);
                 return Response::error(409, "The upload was cancelled in Aktar.");
             }
-            JobState::Waiting | JobState::Uploading { .. } => {
+            JobState::Waiting | JobState::Uploading { .. } | JobState::Converting { .. } => {
                 if queued.receiver.changed().await.is_err() {
                     return Response::error(409, "The upload was cancelled in Aktar.");
                 }
@@ -1069,12 +1120,12 @@ async fn replace_target(storage: &crate::storage::Backend, key: &str, thumbnail_
     }
 }
 
-fn decode<T: for<'de> Deserialize<'de>>(request: &Request) -> Result<T, Response> {
+pub(super) fn decode<T: for<'de> Deserialize<'de>>(request: &Request) -> Result<T, Response> {
     serde_json::from_slice(&request.body).map_err(|error| Response::error(400, format!("Invalid request body: {error}")))
 }
 
 /// Like `decode`, with an empty body counting as `{}`.
-fn decode_optional<T: for<'de> Deserialize<'de> + Default>(request: &Request) -> Result<T, Response> {
+pub(super) fn decode_optional<T: for<'de> Deserialize<'de> + Default>(request: &Request) -> Result<T, Response> {
     if request.body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }

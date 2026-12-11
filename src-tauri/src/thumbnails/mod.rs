@@ -177,6 +177,8 @@ mod tests {
             image_metadata: None,
             folder_upload: None,
             image_processing: None,
+            video_processing: None,
+            audio_processing: None,
             thumbnails: None,
             thumbnail_prefix: None,
             use_for: None,

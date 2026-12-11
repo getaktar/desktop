@@ -73,6 +73,15 @@ impl SourceFile {
     }
 }
 
+/// Every part of `session`: its number, offset and length.
+#[cfg(test)]
+pub fn part_ranges(session: &Session) -> Vec<(i32, u64, u64)> {
+    (1..=session.part_count()).map(|number| {
+        let (offset, length) = session.part_range(number);
+        (number, offset, length)
+    }).collect()
+}
+
 impl Session {
     fn part_count(&self) -> i32 {
         self.file_size.div_ceil(self.part_size).max(1) as i32
@@ -133,7 +142,7 @@ impl SessionStore {
         });
     }
 
-    fn add_part(&self, id: &str, part: UploadedPart) {
+    pub fn add_part(&self, id: &str, part: UploadedPart) {
         self.change(|sessions| {
             if let Some(session) = sessions.iter_mut().find(|session| session.id == id) {
                 session.parts.retain(|existing| existing.number != part.number);

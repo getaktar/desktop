@@ -214,7 +214,9 @@ export function ContextMenu({ state, onClose }: { state: ContextMenuState | null
     <Menu
       open={state !== null}
       onOpenChange={(_, data) => !data.open && onClose()}
-      positioning={{ target, position: "below", align: "start" }}
+      // autoSize: a menu taller than the window (a broken link's menu in a
+      // small Library) scrolls instead of running off the top.
+      positioning={{ target, position: "below", align: "start", autoSize: true }}
     >
       <MenuPopover>
         <MenuList>{state && <MenuEntries items={state.items} />}</MenuList>

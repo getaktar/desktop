@@ -2,7 +2,9 @@
 // docs/capture-editor.md, "Sensitive info"; src-tauri/src/sensitive): the
 // upload waits here until a button is picked. Closing the window cancels.
 // Images: Blur and Upload, Review in Editor, Upload As Is, Cancel. Text:
-// Mask and Upload, Upload As Is, Cancel.
+// Mask and Upload, Upload As Is, Cancel. PDFs, ZIPs and folders
+// (docs/checks-and-extras.md, part 1): Upload As Is, Cancel, and for a
+// folder Leave Out These Files.
 
 import { Button, Text } from "@fluentui/react-components";
 import { ShieldErrorRegular } from "@fluentui/react-icons";
@@ -21,12 +23,16 @@ interface SensitiveRequest {
   filename: string;
   message: string;
   image: boolean;
+  /** A PDF, ZIP or folder: nothing to blur or mask. */
+  file: boolean;
+  /** A folder Aktar zips: Leave Out These Files. */
+  leaveOut: boolean;
   items: FoundItem[];
   /** Fractions of the image: x, y, width, height. */
   boxes: [number, number, number, number][];
 }
 
-type Choice = "blur" | "review" | "mask" | "asIs" | "cancel";
+type Choice = "blur" | "review" | "mask" | "asIs" | "cancel" | "leaveOut";
 
 export const sensitiveApi = {
   request: (id: string) => invoke<SensitiveRequest | null>("sensitive_request", { id }),
@@ -115,7 +121,11 @@ export default function SensitivePrompt() {
       <Text size={200} className="secondary" block>
         {request.image
           ? t("Blur and Upload pixelates what was found and keeps the blur as layers you can change in the editor.")
-          : t("Mask and Upload keeps the first 4 characters of each and replaces the rest with dots.")}
+          : request.leaveOut
+            ? t("Leave Out These Files makes the ZIP without them.")
+            : request.file
+              ? t("Check the file before you share it: Aktar can’t hide what’s inside a PDF or a ZIP.")
+              : t("Mask and Upload keeps the first 4 characters of each and replaces the rest with dots.")}
       </Text>
       <div className="sensitive-buttons">
         {request.image ? (
@@ -127,7 +137,11 @@ export default function SensitivePrompt() {
               {t("Review in Editor")}
             </Button>
           </>
-        ) : (
+        ) : request.leaveOut ? (
+          <Button appearance="primary" disabled={busy} onClick={() => choose("leaveOut")}>
+            {t("Leave Out These Files")}
+          </Button>
+        ) : request.file ? null : (
           <Button appearance="primary" disabled={busy} onClick={() => choose("mask")}>
             {t("Mask and Upload")}
           </Button>

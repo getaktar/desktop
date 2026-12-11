@@ -61,20 +61,67 @@ fn is_second_click() -> bool {
     second
 }
 
+/// While a recording runs (the Mac repo's docs/screen-recording.md): its
+/// time, Stop, Pause or Resume, Restart and Cancel at the top of the menu.
+/// The time item is kept to be updated every half second.
+static RECORDING_TIME: Mutex<Option<MenuItem<Wry>>> = Mutex::new(None);
+
+fn recording_items(app: &AppHandle, menu: &Menu<Wry>, status: &crate::recording::session::Status) -> tauri::Result<()> {
+    use crate::recording::session::State;
+    let time = MenuItem::with_id(app, "recording-time", recording_title(status), false, None::<&str>)?;
+    menu.append(&time)?;
+    *RECORDING_TIME.lock().unwrap() = Some(time);
+    let running = matches!(status.state, State::Recording | State::Paused);
+    menu.append(&MenuItem::with_id(app, "recording:stop", t!("Stop Recording"), running, None::<&str>)?)?;
+    let pause = if status.state == State::Paused { t!("Resume") } else { t!("Pause") };
+    menu.append(&MenuItem::with_id(app, "recording:pause", pause, running, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "recording:restart", t!("Restart"), running, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "recording:cancel", t!("Cancel Recording"), running, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    Ok(())
+}
+
+fn recording_title(status: &crate::recording::session::Status) -> String {
+    let state = if status.state == crate::recording::session::State::Paused { t!("Paused") } else { t!("Recording") };
+    format!("\u{1F534} {state} {}", status.elapsed)
+}
+
+/// A recording started, changed or ended (`None`): the menu (with `menu`,
+/// on a state change), the time and the icon's red dot follow. UI thread.
+pub fn show_recording(app: &AppHandle, status: Option<&crate::recording::session::Status>, menu: bool) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    if menu || status.is_none() {
+        *RECORDING_TIME.lock().unwrap() = None;
+        refresh_menu(app);
+        refresh_icon(app);
+    } else if let (Some(status), Some(item)) = (status, RECORDING_TIME.lock().unwrap().as_ref()) {
+        let _ = item.set_text(recording_title(status));
+    }
+    let tooltip = status.map_or_else(|| "Aktar".to_string(), |status| format!("Aktar - {}", recording_title(status)));
+    let _ = tray.set_tooltip(Some(tooltip));
+}
+
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let menu = Menu::with_items(
-        app,
-        &[
+    let menu = Menu::new(app)?;
+    if let Some(session) = crate::recording::session::current() {
+        recording_items(app, &menu, &session.status())?;
+    }
+    let record = if crate::recording::session::is_recording() {
+        MenuItem::with_id(app, "record", t!("Record Screen…"), false, None::<&str>)?
+    } else {
+        MenuItem::with_id(app, "record", t!("Record Screen…"), crate::recording::capabilities().available, None::<&str>)?
+    };
+    menu.append_items(&[
             &MenuItem::with_id(app, "open-panel", t!("Upload"), true, None::<&str>)?,
             &MenuItem::with_id(app, "upload-clipboard", t!("Upload Clipboard"), true, None::<&str>)?,
             &MenuItem::with_id(app, "capture", t!("Capture and Upload"), true, None::<&str>)?,
+            &record,
             &scrolling_capture_item(app)?,
             &steps_item(app)?,
             &MenuItem::with_id(app, "copy-text", t!("Copy Text from Screen…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "read-qr", t!("Read QR Code…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "share-once", t!("Share Text Once…"), true, None::<&str>)?,
-        ],
-    )?;
+    ])?;
     // Recent Captures (docs/capture-editor.md in the Mac repo): the last 20
     // of Aktar's own captures, each with its actions.
     let core = crate::core::core(app);
@@ -172,6 +219,13 @@ fn recent_captures(app: &AppHandle, recent: &[crate::captures::CaptureInfo]) -> 
 }
 
 fn handle_menu(app: &AppHandle, id: &str) {
+    if let Some(action) = id.strip_prefix("recording:") {
+        let (core, action) = (crate::core::core(app), action.to_string());
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::recording::session::run_action(&core, &action).await;
+        });
+        return;
+    }
     if let Some((action, capture_id)) = id.strip_prefix("capture:").and_then(|rest| rest.split_once(':')) {
         let core = crate::core::core(app);
         let (action, capture_id) = (action.to_string(), capture_id.to_string());
@@ -188,6 +242,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
         "open-panel" => panel::show(app),
         "upload-clipboard" => crate::uploads::upload_clipboard_in_background(&crate::core::core(app), false),
         "capture" => crate::capture::start(&crate::core::core(app), false),
+        "record" => crate::capture::start_recording(&crate::core::core(app)),
         "capture-scrolling" => crate::capture::start_scrolling(&crate::core::core(app)),
         "steps-start" => crate::captures::steps::start(&crate::core::core(app)),
         "steps-finish" => crate::captures::steps::request_finish(&crate::core::core(app)),
@@ -240,5 +295,25 @@ pub fn follow_taskbar_theme(app: &AppHandle) {
 
 fn current_icon() -> tauri::Result<Image<'static>> {
     let bytes = if system::taskbar_uses_light_theme() { ICON_FOR_LIGHT_TASKBAR } else { ICON_FOR_DARK_TASKBAR };
+    if crate::recording::session::is_recording() {
+        if let Some(image) = with_red_dot(bytes) {
+            return Ok(image);
+        }
+    }
     Image::from_bytes(bytes)
+}
+
+/// The icon with a red dot in its bottom-right corner, while recording.
+fn with_red_dot(bytes: &[u8]) -> Option<Image<'static>> {
+    let mut icon = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = icon.dimensions();
+    let radius = f64::from(width.min(height)) * 0.22;
+    let (center_x, center_y) = (f64::from(width) - radius - 0.5, f64::from(height) - radius - 0.5);
+    for (x, y, pixel) in icon.enumerate_pixels_mut() {
+        let distance = ((f64::from(x) - center_x).powi(2) + (f64::from(y) - center_y).powi(2)).sqrt();
+        if distance <= radius {
+            *pixel = image::Rgba([232, 17, 35, 255]);
+        }
+    }
+    Some(Image::new_owned(icon.into_raw(), width, height))
 }

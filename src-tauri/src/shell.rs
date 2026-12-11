@@ -26,10 +26,12 @@ pub enum Action {
     Capture,
     CaptureAndPaste,
     Undo,
+    /// Record screen: starts a recording, or stops the one running.
+    Record,
 }
 
 /// The same actions as the keyboard shortcuts in Settings.
-const ACTIONS: [(&str, Action); 7] = [
+const ACTIONS: [(&str, Action); 8] = [
     ("--panel", Action::Panel),
     ("--upload-clipboard", Action::UploadClipboard),
     ("--upload-and-paste", Action::UploadAndPaste),
@@ -37,6 +39,7 @@ const ACTIONS: [(&str, Action); 7] = [
     ("--capture", Action::Capture),
     ("--capture-and-paste", Action::CaptureAndPaste),
     ("--undo", Action::Undo),
+    ("--record", Action::Record),
 ];
 
 pub fn action(argv: &[String]) -> Option<Action> {
@@ -57,6 +60,7 @@ pub fn run_action(core: &SharedCore, action: Action) {
         Action::Rename => uploads::upload_clipboard_in_background(core, true),
         Action::Capture => crate::capture::start(core, false),
         Action::CaptureAndPaste => crate::capture::start(core, true),
+        Action::Record => crate::recording::session::toggle(core),
         Action::Undo => {
             if !crate::quick_share::undo_latest(core) {
                 crate::win32::beep();

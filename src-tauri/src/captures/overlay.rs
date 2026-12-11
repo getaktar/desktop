@@ -71,9 +71,13 @@ struct Session {
     stills: Vec<Arc<Still>>,
     /// Windows to pick, front to back, on the virtual screen.
     windows: Vec<Area>,
+    /// Their handles where a window can be recorded (an HWND), else 0.
+    handles: Vec<u64>,
     window_mode: bool,
     /// Started as a scrolling capture (the tray's Scrolling Capture).
     scrolling: bool,
+    /// Started for a recording.
+    record: bool,
     origin: Option<Origin>,
     finished: Arc<tokio::sync::Notify>,
     ready: usize,
@@ -107,12 +111,17 @@ pub struct OverlayInfo {
     pub scrolling_available: bool,
     /// A step capture runs: the default is Add to Steps.
     pub steps: bool,
+    /// Opened for recording (the Record screen shortcut, the tray): the
+    /// toolbar starts in record mode.
+    pub record: bool,
+    /// Screen recording can run here.
+    pub record_available: bool,
 }
 
 /// Freezes the screens and shows the overlay; returns once it's gone.
 /// Err when the screens couldn't be read: the caller falls back to the
 /// system's tool for this capture.
-pub async fn run(core: &SharedCore, origin: Origin, scrolling: bool) -> Result<(), String> {
+pub async fn run(core: &SharedCore, origin: Origin, scrolling: bool, record: bool) -> Result<(), String> {
     // The step list isn't part of the capture.
     #[cfg(target_os = "linux")]
     let hid_steps = {
@@ -134,6 +143,7 @@ pub async fn run(core: &SharedCore, origin: Origin, scrolling: bool) -> Result<(
         let _ = core.app.run_on_main_thread(move || super::steps::show_after_capture(&app));
     }
     let (stills, windows, window_mode) = grabbed?;
+    let (windows, handles): (Vec<Area>, Vec<u64>) = windows.into_iter().unzip();
     if stills.is_empty() {
         return Err("No monitors".into());
     }
@@ -142,8 +152,10 @@ pub async fn run(core: &SharedCore, origin: Origin, scrolling: bool) -> Result<(
     *SESSION.lock().unwrap() = Some(Session {
         stills: stills.into_iter().map(Arc::new).collect(),
         windows,
+        handles,
         window_mode,
         scrolling,
+        record,
         origin: Some(origin),
         finished: finished.clone(),
         ready: 0,
@@ -259,6 +271,8 @@ pub fn info(core: &SharedCore, index: usize) -> Option<OverlayInfo> {
         scrolling: session.scrolling,
         scrolling_available: super::scrolling::available(),
         steps: super::steps::active(),
+        record: session.record,
+        record_available: crate::recording::capabilities().available,
     })
 }
 
@@ -312,6 +326,9 @@ pub fn crop(still: &Still, area: Area) -> Option<image::RgbaImage> {
 pub async fn finish(core: &SharedCore, index: usize, area: Area, action: &str) -> Result<(), String> {
     let still = still_pixels(index).ok_or("The capture is over")?;
     let area = area.clamped(still.width, still.height).ok_or("Empty area")?;
+    if action == "record" {
+        return record(core, index, area).await;
+    }
     *LAST_AREA.lock().unwrap() = Some((still.key(), area));
     let place = (still.x + area.x, still.y + area.y, area.width as u32, area.height as u32);
     let origin = end(&core.app).unwrap_or_default();
@@ -322,6 +339,55 @@ pub async fn finish(core: &SharedCore, index: usize, area: Area, action: &str) -
     drop(still);
     let id = core.captures.create(&png).map_err(|error| error.to_string())?;
     deliver(core, &id, action, origin, Some(place)).await
+}
+
+/// Record mode: the area (or the window it's exactly the frame of, or the
+/// whole monitor) of monitor `index` is recorded.
+async fn record(core: &SharedCore, index: usize, area: Area) -> Result<(), String> {
+    let (target, first) = {
+        let guard = SESSION.lock().unwrap();
+        let session = guard.as_ref().ok_or("The capture is over")?;
+        let still = session.stills.get(index).ok_or("The capture is over")?;
+        let monitor = crate::recording::Monitor {
+            frame: Area { x: still.x, y: still.y, width: still.width as i32, height: still.height as i32 },
+            scale: still.scale,
+            logical: Some(logical_frame(still)),
+        };
+        let on_screen = Area { x: still.x + area.x, y: still.y + area.y, ..area };
+        let window = session
+            .windows
+            .iter()
+            .zip(&session.handles)
+            .find(|(frame, handle)| **handle != 0 && frame.on_monitor(still.x, still.y, still.width, still.height) == Some(area))
+            .map(|(frame, handle)| (*frame, *handle));
+        let target = if let Some((frame, handle)) = window {
+            crate::recording::Target::Window { handle, frame, monitor }
+        } else if area == (Area { x: 0, y: 0, width: still.width as i32, height: still.height as i32 }) {
+            crate::recording::Target::Display { monitor }
+        } else {
+            crate::recording::Target::Area { monitor, area: on_screen }
+        };
+        // The overlay's still of the area is the recording's first frame
+        // (and the capture's still) until the recorder has one.
+        (target, crop(still, area))
+    };
+    *LAST_AREA.lock().unwrap() = still_pixels(index).map(|still| (still.key(), area));
+    let origin = end(&core.app).unwrap_or_default();
+    // Let the overlay leave the screen before the first frame.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let request = crate::recording::session::StartRequest { target, origin, requested_by: None, max_seconds: None, audio: None, still: first, format: None, tools: Default::default() };
+    // The overlay is gone, so the user hears of a failure here.
+    if let Err(error) = crate::recording::session::start(core, request).await {
+        crate::uploads::show_notification(core, &crate::t!("Recording couldn’t start"), &error);
+    }
+    Ok(())
+}
+
+/// A still's monitor in logical pixels (the ScreenCast portal's).
+pub(crate) fn logical_frame(still: &Still) -> Area {
+    let scale = still.scale.max(1.0);
+    let logical = |value: i32| (f64::from(value) / scale).round() as i32;
+    Area { x: logical(still.x), y: logical(still.y), width: logical(still.width as i32), height: logical(still.height as i32) }
 }
 
 /// A new capture's action: `default` (what "After a capture" says),
@@ -392,13 +458,15 @@ pub async fn repeat(core: &SharedCore) -> Result<bool, String> {
     finish(core, index, area, "default").await.map(|()| true)
 }
 
-type Grabbed = (Vec<Still>, Vec<Area>, bool);
+/// The stills, the windows to pick (with their handles) and whether
+/// windows can be picked.
+pub(crate) type Grabbed = (Vec<Still>, Vec<(Area, u64)>, bool);
 
 #[cfg(windows)]
-async fn grab(_app: &AppHandle) -> Result<Grabbed, String> {
+pub(crate) async fn grab(_app: &AppHandle) -> Result<Grabbed, String> {
     use super::grab_windows;
     tauri::async_runtime::spawn_blocking(|| {
-        let windows = grab_windows::windows().into_iter().map(|frame| Area { x: frame.x, y: frame.y, width: frame.width, height: frame.height }).collect();
+        let windows = grab_windows::windows().into_iter().map(|frame| (Area { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, frame.handle as u64)).collect();
         let stills = grab_windows::monitors()
             .into_iter()
             .filter_map(|monitor| {
@@ -416,7 +484,7 @@ async fn grab(_app: &AppHandle) -> Result<Grabbed, String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn grab(app: &AppHandle) -> Result<Grabbed, String> {
+pub(crate) async fn grab(app: &AppHandle) -> Result<Grabbed, String> {
     use super::grab_linux;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
@@ -469,7 +537,8 @@ async fn grab(app: &AppHandle) -> Result<Grabbed, String> {
                 gdk_index: monitor.index,
             })
             .collect();
-        let windows = frames.into_iter().map(|frame| Area { x: frame.x, y: frame.y, width: frame.width, height: frame.height }).collect();
+        // X11 records a window's frame as an area (no handle).
+        let windows = frames.into_iter().map(|frame| (Area { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, 0)).collect();
         Ok((stills, windows, true))
     })
     .await
@@ -479,7 +548,7 @@ async fn grab(app: &AppHandle) -> Result<Grabbed, String> {
 /// Only Windows and Linux have the overlay (a Mac build is for
 /// development).
 #[cfg(not(any(windows, target_os = "linux")))]
-async fn grab(_app: &AppHandle) -> Result<Grabbed, String> {
+pub(crate) async fn grab(_app: &AppHandle) -> Result<Grabbed, String> {
     Err("The capture overlay isn't available on this platform".into())
 }
 

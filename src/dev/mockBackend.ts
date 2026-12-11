@@ -143,6 +143,26 @@ let jobs: Job[] = storeScene
     ];
 
 let settings: Settings = {
+  recording: {
+    codec: "h264",
+    frameRate: 60,
+    quality: "standard",
+    systemAudio: true,
+    microphone: null,
+    showsCursor: true,
+    uploadWhileRecording: true,
+    format: "video",
+    gif: { frameRate: 15, width: 960, quality: "standard", loops: true },
+    webcam: null,
+    webcamSize: "medium",
+    webcamShape: "round",
+    webcamCorner: "bottomLeft",
+    showClicks: false,
+    highlightCursor: false,
+    showKeystrokes: false,
+    keystrokes: "shortcuts",
+    keystrokesExplained: false,
+  },
   outputMode: "url",
   customTemplate: "![{filename}]({url})",
   showNotification: true,
@@ -159,6 +179,7 @@ let settings: Settings = {
   captureDelay: 0,
   keepCapturesDays: 30,
   checkSensitiveInfo: true,
+  checkLinksDaily: true,
   reuseDuplicateLinks: true,
   copyLinkRightAway: true,
   localApiEnabled: true,
@@ -1141,6 +1162,8 @@ export function installMockBackend(route: string) {
             pauseOnBattery: (args.onBattery as boolean | null) ?? watched.pauseOnBattery,
             pauseOnMetered: (args.onMetered as boolean | null) ?? watched.pauseOnMetered,
           });
+        case "take_library_reveal":
+          return null;
         case "take_settings_request":
           return { tab: new URLSearchParams(window.location.search).get("tab"), watchPath: null };
         case "test_watch_hook":

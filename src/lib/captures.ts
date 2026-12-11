@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 
 import type { AfterCapture } from "./api";
+import type { Edits } from "./videoEdits";
 
 export const captureEvents = {
   /** Captures were added, edited, uploaded or removed. */
@@ -17,6 +18,28 @@ export const captureEvents = {
   /** A step capture started, ended, or its steps changed. */
   steps: "steps-changed",
 } as const;
+
+/** What the trim editor opens with. */
+export interface VideoEditorLoad {
+  /** The recording's file, played through the asset protocol. */
+  path: string;
+  width: number;
+  height: number;
+  duration: number;
+  frameRate: number;
+  hasAudio: boolean;
+  edits: Edits | null;
+  recordId: string | null;
+  recordName: string | null;
+  recordIsGif: boolean;
+  /** Recorded with Record as GIF. */
+  gif: boolean;
+}
+
+export type VideoEditorAction = "save" | "upload" | "replace" | "saveAs" | "copy" | "gif";
+
+/** Emitted to the trim editor's window with the render's progress, 0...1. */
+export const videoEditorProgressEvent = "video-editor-progress";
 
 /** A rectangle in a still's (physical) pixels. */
 export interface Area {
@@ -44,6 +67,10 @@ export interface OverlayInfo {
   scrollingAvailable: boolean;
   /** A step capture runs: the default action is Add to Steps. */
   steps: boolean;
+  /** Opened to record (Record Screen): the toolbar starts in record mode. */
+  record: boolean;
+  /** Screen recording can run here. */
+  recordAvailable: boolean;
 }
 
 export type ScrollDirection = "vertical" | "horizontal";
@@ -62,7 +89,7 @@ export interface ScrollInfo {
   note: string | null;
 }
 
-export type OverlayAction = "default" | "upload" | "quickAccess" | "edit" | "copy" | "save" | "pin" | "addStep" | "steps";
+export type OverlayAction = "default" | "upload" | "quickAccess" | "edit" | "copy" | "save" | "pin" | "addStep" | "steps" | "record";
 
 /** A step of a step capture (src-tauri/src/captures/steps.rs). */
 export interface Step {
@@ -124,9 +151,15 @@ export interface CaptureInfo {
   recordId: string | null;
   width: number;
   height: number;
+  /** A screen recording: its length in seconds. Edit opens the trim
+   * editor; Pin doesn't apply. */
+  duration?: number;
+  /** Recorded with Record as GIF: uploads, copies and saves a GIF. */
+  gif?: boolean;
 }
 
-export type CaptureAction = "upload" | "copyLink" | "copy" | "edit" | "pin" | "save";
+/** `gif`: Convert to GIF, a recording made into a GIF as a new upload. */
+export type CaptureAction = "upload" | "copyLink" | "copy" | "edit" | "pin" | "save" | "gif";
 
 export interface EditorLoad {
   document: unknown | null;
@@ -140,6 +173,16 @@ export interface EditorLoad {
 
 /** What the editor's export does once it's saved. */
 export type EditorAction = "save" | "upload" | "replace" | "copy" | "saveAs" | "pin";
+
+export type CombineSource = { kind: "capture"; id: string } | { kind: "record"; id: string } | { kind: "file"; path: string };
+export interface CombineOptions {
+  layout: "horizontal" | "vertical" | "grid";
+  gap: number;
+  background: string;
+  align: "start" | "center" | "end";
+}
+export const COMBINE_MIN = 2;
+export const COMBINE_MAX = 20;
 
 export const capturesApi = {
   overlayInfo: () => invoke<OverlayInfo | null>("capture_overlay_info"),
@@ -169,6 +212,9 @@ export const capturesApi = {
   thumbnail: (id: string) => invoke<ArrayBuffer>("capture_thumbnail", { id }),
   action: (id: string, action: CaptureAction) => invoke<void>("capture_action", { id, action }),
   editRecord: (recordId: string) => invoke<void>("capture_edit_record", { recordId }),
+  /** Convert to GIF for an upload that's a video: a new upload. False when
+   * the long GIF question was declined. */
+  convertRecordToGif: (recordId: string) => invoke<boolean>("record_convert_to_gif", { recordId }),
 
   editorLoad: (id: string, recordId: string | null) => invoke<EditorLoad>("editor_load", { id, recordId }),
   editorOriginal: (id: string) => invoke<ArrayBuffer>("editor_original", { id }),
@@ -180,6 +226,25 @@ export const capturesApi = {
     invoke<boolean>("editor_save", body, {
       headers: { "x-capture-id": id, "x-action": action, ...(recordId ? { "x-record-id": recordId } : {}) },
     }),
+
+  /** Combine's layer images (docs/checks-and-extras.md, part 4). */
+  editorLayer: (id: string, src: string) => invoke<ArrayBuffer>("editor_layer", { id, src }),
+  /** Split: the export cut along the guides, uploaded together or saved
+   * into a folder. False when the folder dialog was cancelled. */
+  editorSplit: (id: string, png: Uint8Array, guides: { xs: number[]; ys: number[] }, action: "upload" | "save") =>
+    invoke<boolean>("editor_split", png, { headers: { "x-capture-id": id, "x-guides": JSON.stringify(guides), "x-action": action } }),
+  /** Combine: a new capture from 2 to 20 images, opened in the editor. */
+  combine: (sources: CombineSource[], options: CombineOptions) => invoke<string>("captures_combine", { sources, options }),
+
+  /** The trim editor (src-tauri/src/video_edit). */
+  videoEditorLoad: (captureId: string, recordId: string | null) => invoke<VideoEditorLoad>("video_editor_load", { captureId, recordId }),
+  videoEditorFrames: (captureId: string, times: number[], height: number) => invoke<string[]>("video_editor_frames", { captureId, times, height }),
+  videoEditorWaveform: (captureId: string, buckets: number) => invoke<number[]>("video_editor_waveform", { captureId, buckets }),
+  /** Keeps the edits, renders them, then runs `action`. False when the
+   * user backed out (Save As, the long GIF question). */
+  videoEditorSave: (captureId: string, edits: Edits, action: VideoEditorAction, recordId?: string | null) =>
+    invoke<boolean>("video_editor_save", { captureId, edits, action, recordId: recordId ?? null }),
+  videoEditorCancel: (captureId: string) => invoke<void>("video_editor_cancel", { captureId }),
 
   pinMenu: () => invoke<void>("pin_menu"),
   quickAccessList: () => invoke<CaptureInfo[]>("quick_access_list"),

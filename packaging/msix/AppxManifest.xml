@@ -28,9 +28,13 @@
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
-  <!-- Windows 10 1809 and later, the same as the NSIS installer. -->
+  <!-- Windows 10 1809 and later, the same as the NSIS installer. The
+       Windows App Runtime (Windows App SDK 2.x) serves the Widgets Board's
+       provider API (src-tauri/src/widgets/provider.rs); the Store installs
+       it with Aktar when it isn't there yet. -->
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <PackageDependency Name="Microsoft.WindowsAppRuntime.2" MinVersion="2.5.1.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
   </Dependencies>
 
   <Resources>
@@ -105,6 +109,12 @@
               <com:Class Id="6c2f6a5e-5b1d-4f0e-9a57-3d1c2b7a8e41" DisplayName="Upload with Aktar" />
               <com:Class Id="0b8e4d73-92a6-4c55-8f1e-7a4d6c2e9b13" DisplayName="Watch with Aktar" />
             </com:ExeServer>
+            <!-- The Widgets Board's provider (src/widgets/provider.rs);
+                 the class ID must match PROVIDER_CLSID there and the
+                 CreateInstance below. -->
+            <com:ExeServer Executable="aktar.exe" Arguments="--widget-provider" DisplayName="Aktar Widgets">
+              <com:Class Id="7d110bb7-3bf5-4ec1-bfe0-087af960087a" DisplayName="Aktar Widgets" />
+            </com:ExeServer>
           </com:ComServer>
         </com:Extension>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
@@ -118,6 +128,85 @@
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
+
+        <!-- Widgets on the Windows 11 Widgets Board (the Mac repo's
+             docs/checks-and-extras.md, part 6). Names and descriptions
+             come from Strings\<language>\Resources.resw, which
+             scripts/pack_msix.ps1 writes from src/locales. Screenshots:
+             300 x 304 with transparent rounded corners, as the widget
+             picker wants: <name>.png is the dark board (also the default),
+             <name>Light.png the light one; the picker shows the one for
+             the current theme. -->
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.widgets" Id="AktarWidgets" DisplayName="Aktar" PublicFolder="Widgets">
+            <uap3:Properties>
+              <WidgetProvider>
+                <ProviderIcons>
+                  <Icon Path="Widgets\Icon.png" />
+                </ProviderIcons>
+                <Activation>
+                  <CreateInstance ClassId="7d110bb7-3bf5-4ec1-bfe0-087af960087a" />
+                </Activation>
+                <Definitions>
+                  <Definition Id="RecentUploads" DisplayName="ms-resource:WidgetRecentUploadsName" Description="ms-resource:WidgetRecentUploadsDescription" AllowMultiple="false">
+                    <Capabilities>
+                      <Capability><Size Name="small" /></Capability>
+                      <Capability><Size Name="medium" /></Capability>
+                      <Capability><Size Name="large" /></Capability>
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                      <Screenshots><Screenshot Path="Widgets\RecentUploads.png" DisplayAltText="ms-resource:WidgetRecentUploadsName" /></Screenshots>
+                      <DarkMode>
+                        <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                        <Screenshots><Screenshot Path="Widgets\RecentUploads.png" DisplayAltText="ms-resource:WidgetRecentUploadsName" /></Screenshots>
+                      </DarkMode>
+                      <LightMode>
+                        <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                        <Screenshots><Screenshot Path="Widgets\RecentUploadsLight.png" DisplayAltText="ms-resource:WidgetRecentUploadsName" /></Screenshots>
+                      </LightMode>
+                    </ThemeResources>
+                  </Definition>
+                  <Definition Id="QuickUpload" DisplayName="ms-resource:WidgetQuickUploadName" Description="ms-resource:WidgetQuickUploadDescription" AllowMultiple="false">
+                    <Capabilities>
+                      <Capability><Size Name="small" /></Capability>
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                      <Screenshots><Screenshot Path="Widgets\QuickUpload.png" DisplayAltText="ms-resource:WidgetQuickUploadName" /></Screenshots>
+                      <DarkMode>
+                        <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                        <Screenshots><Screenshot Path="Widgets\QuickUpload.png" DisplayAltText="ms-resource:WidgetQuickUploadName" /></Screenshots>
+                      </DarkMode>
+                      <LightMode>
+                        <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                        <Screenshots><Screenshot Path="Widgets\QuickUploadLight.png" DisplayAltText="ms-resource:WidgetQuickUploadName" /></Screenshots>
+                      </LightMode>
+                    </ThemeResources>
+                  </Definition>
+                  <Definition Id="Storage" DisplayName="ms-resource:WidgetStorageName" Description="ms-resource:WidgetStorageDescription" AllowMultiple="false">
+                    <Capabilities>
+                      <Capability><Size Name="small" /></Capability>
+                      <Capability><Size Name="medium" /></Capability>
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                      <Screenshots><Screenshot Path="Widgets\Storage.png" DisplayAltText="ms-resource:WidgetStorageName" /></Screenshots>
+                      <DarkMode>
+                        <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                        <Screenshots><Screenshot Path="Widgets\Storage.png" DisplayAltText="ms-resource:WidgetStorageName" /></Screenshots>
+                      </DarkMode>
+                      <LightMode>
+                        <Icons><Icon Path="Widgets\Icon.png" /></Icons>
+                        <Screenshots><Screenshot Path="Widgets\StorageLight.png" DisplayAltText="ms-resource:WidgetStorageName" /></Screenshots>
+                      </LightMode>
+                    </ThemeResources>
+                  </Definition>
+                </Definitions>
+              </WidgetProvider>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

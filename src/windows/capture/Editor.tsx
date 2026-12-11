@@ -47,6 +47,7 @@ import {
   PinRegular,
   RectangleLandscapeRegular,
   SaveRegular,
+  SplitVerticalRegular,
   TextTRegular,
   ZoomFitRegular,
   ZoomInRegular,
@@ -58,6 +59,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ASPECTS,
   canvasOf,
+  DEFAULT_BORDER,
+  DEFAULT_SHADOW,
+  gridGuides,
+  layerSources,
+  MAX_BORDER,
   clampToImage,
   COLORS,
   contentRect,
@@ -95,8 +101,10 @@ import {
   type Point,
   type StampSymbol,
 } from "../../lib/captureDocument";
-import { composeExport, exportBody, exportPng, FONT_FAMILY, measureLine, renderLayers } from "../../lib/captureRender";
-import { capturesApi, imageUrl, routeParams, type EditorAction, type EditorLoad } from "../../lib/captures";
+import CombineDialog from "../../components/CombineDialog";
+import { composeExport, exportBody, exportPng, FONT_FAMILY, measureLine, renderLayers, type Layers } from "../../lib/captureRender";
+import { capturesApi, imageUrl, routeParams, type CombineSource, type EditorAction, type EditorLoad } from "../../lib/captures";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useI18n } from "../../lib/i18n";
 
 type Tool = "select" | "arrow" | "line" | "rect" | "ellipse" | "pen" | "text" | "highlight" | "step" | "blur" | "pixelate" | "crop" | "stamp";
@@ -125,7 +133,14 @@ type Gesture =
   | { kind: "draw"; start: Point; item: Item }
   | { kind: "move"; start: Point; before: Item; moved: boolean }
   | { kind: "resize"; corner: Corner | "from" | "to"; before: Item }
-  | { kind: "crop"; start: Point; before: Box | null; mode: "new" | "move" | Corner };
+  | { kind: "crop"; start: Point; before: Box | null; mode: "new" | "move" | Corner }
+  | { kind: "guide"; axis: "x" | "y"; index: number };
+
+/** Split's guides, in export pixels: the inner lines. */
+interface Guides {
+  xs: number[];
+  ys: number[];
+}
 
 interface History {
   past: CaptureDocument[];
@@ -189,6 +204,11 @@ export default function Editor() {
   const [zoom, setZoom] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [layers, setLayers] = useState<Layers>(() => new Map());
+  const [guides, setGuides] = useState<Guides | null>(null);
+  const [grid, setGrid] = useState({ rows: 1, columns: 2 });
+  const [dropped, setDropped] = useState<CombineSource[] | null>(null);
+  const [dropping, setDropping] = useState(false);
   const gesture = useRef<Gesture>({ kind: "none" });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -216,6 +236,27 @@ export default function Editor() {
       if (isReadOnly(document)) setTool("select");
     })().catch((reason) => setError(String(reason)));
   }, [captureId, params]);
+
+  // Combine's layers: each image item's file, loaded once.
+  const sources = useMemo(() => (history ? layerSources(history.present).join("\n") : ""), [history]);
+  useEffect(() => {
+    const missing = sources.split("\n").filter((src) => src && !layers.has(src));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      missing.map(async (src) => {
+        const element = new Image();
+        element.src = imageUrl(await capturesApi.editorLayer(captureId, src));
+        await element.decode();
+        return [src, element] as const;
+      }),
+    )
+      .then((loaded) => !cancelled && setLayers((current) => new Map([...current, ...loaded])))
+      .catch((reason) => !cancelled && setError(String(reason)));
+    return () => {
+      cancelled = true;
+    };
+  }, [sources, layers, captureId]);
 
   const commit = useCallback((change: (document: CaptureDocument) => CaptureDocument, key?: string) => {
     setHistory((current) => {
@@ -288,13 +329,38 @@ export default function Editor() {
     canvas.style.height = `${cssHeight}px`;
     const frame = requestAnimationFrame(() => {
       const ctx = canvas.getContext("2d")!;
-      const layers = renderLayers(view.shown, image, textEdit?.id);
-      const picture = composeExport(view.shown, layers);
+      const picture = composeExport(view.shown, renderLayers(view.shown, image, textEdit?.id, layers));
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
       const k = scale * ratio;
+      if (guides) {
+        // Split's guides over the export.
+        ctx.setTransform(k, 0, 0, k, 0, 0);
+        ctx.lineWidth = 2 / k;
+        ctx.setLineDash([6 / k, 4 / k]);
+        for (const [axis, lines] of [["x", guides.xs], ["y", guides.ys]] as const) {
+          for (const at of lines) {
+            ctx.beginPath();
+            if (axis === "x") {
+              ctx.moveTo(at, 0);
+              ctx.lineTo(at, view.canvas.height);
+            } else {
+              ctx.moveTo(0, at);
+              ctx.lineTo(view.canvas.width, at);
+            }
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineDashOffset = 0;
+            ctx.stroke();
+            ctx.strokeStyle = "#0078d4";
+            ctx.lineDashOffset = 5 / k;
+            ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+        return;
+      }
       ctx.setTransform(k, 0, 0, k, view.offsetX * k, view.offsetY * k);
       const line = 1 / k;
       if (cropping) {
@@ -326,7 +392,7 @@ export default function Editor() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, image, doc, scale, cropping, draftCrop, selected, textEdit]);
+  }, [view, image, doc, scale, cropping, draftCrop, selected, textEdit, layers, guides]);
 
   // Pointer in image pixels.
   const toImage = (event: { clientX: number; clientY: number }): Point => {
@@ -337,7 +403,7 @@ export default function Editor() {
 
   function handlePoints(item: Item): Point[] {
     if (item.type === "arrow" || item.type === "line") return [item.from, item.to];
-    if (item.type === "rect" || item.type === "ellipse" || item.type === "blur" || item.type === "pixelate") return corners(normalized(item)).map(([, x, y]) => [x, y]);
+    if (item.type === "rect" || item.type === "ellipse" || item.type === "blur" || item.type === "pixelate" || item.type === "image") return corners(normalized(item)).map(([, x, y]) => [x, y]);
     if (item.type === "step" || item.type === "stamp") return [[item.x + item.size / 2, item.y + item.size / 2]];
     return [];
   }
@@ -349,7 +415,7 @@ export default function Editor() {
       if (near(...item.to)) return "to";
       return null;
     }
-    if (item.type === "rect" || item.type === "ellipse" || item.type === "blur" || item.type === "pixelate") {
+    if (item.type === "rect" || item.type === "ellipse" || item.type === "blur" || item.type === "pixelate" || item.type === "image") {
       return corners(normalized(item)).find(([, x, y]) => near(x, y))?.[0] ?? null;
     }
     if ((item.type === "step" || item.type === "stamp") && near(item.x + item.size / 2, item.y + item.size / 2)) return "se";
@@ -421,6 +487,17 @@ export default function Editor() {
       return;
     }
     (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    if (guides) {
+      const rect = canvasRef.current!.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / scale;
+      const y = (event.clientY - rect.top) / scale;
+      const near = (lines: number[], at: number) => lines.findIndex((line) => Math.abs(line - at) <= slop * 1.5);
+      const column = near(guides.xs, x);
+      const row = near(guides.ys, y);
+      if (column >= 0) gesture.current = { kind: "guide", axis: "x", index: column };
+      else if (row >= 0) gesture.current = { kind: "guide", axis: "y", index: row };
+      return;
+    }
     const point = toImage(event);
     if (cropping) {
       const crop = doc.crop;
@@ -466,6 +543,15 @@ export default function Editor() {
   const onPointerMove = (event: React.PointerEvent) => {
     const current = gesture.current;
     if (current.kind === "none" || !doc) return;
+    if (current.kind === "guide") {
+      if (!guides || !view) return;
+      const rect = canvasRef.current!.getBoundingClientRect();
+      const size = current.axis === "x" ? view.canvas.width : view.canvas.height;
+      const at = Math.round(Math.max(1, Math.min(size - 1, ((current.axis === "x" ? event.clientX - rect.left : event.clientY - rect.top) / scale))));
+      const key = current.axis === "x" ? "xs" : "ys";
+      setGuides({ ...guides, [key]: guides[key].map((line, index) => (index === current.index ? at : line)) });
+      return;
+    }
     const point = toImage(event);
     const shift = event.shiftKey;
     switch (current.kind) {
@@ -504,6 +590,13 @@ export default function Editor() {
         } else if (before.type === "step" || before.type === "stamp") {
           const size = Math.max(12, 2 * Math.max(Math.abs(point[0] - before.x), Math.abs(point[1] - before.y)));
           next = { ...before, size };
+        } else if (before.type === "image" && !shift) {
+          // A layer keeps its shape (Shift frees it).
+          const box = resizeBox(normalized(before), current.corner as Corner, point);
+          const ratio = before.height > 0 ? before.width / before.height : 1;
+          const height = Math.max(4, box.width / ratio);
+          const top = current.corner === "nw" || current.corner === "ne" ? before.y + before.height - height : before.y;
+          next = { ...before, x: box.x, width: Math.max(4, box.width), y: top, height };
         } else if ("width" in before && "x" in before) {
           const box = resizeBox(normalized(before as Box), current.corner as Corner, point);
           next = { ...before, ...(before.type === "blur" || before.type === "pixelate" ? clampToImage(box, doc.image.width, doc.image.height) : box) } as Item;
@@ -533,6 +626,7 @@ export default function Editor() {
   const onPointerUp = () => {
     const current = gesture.current;
     gesture.current = { kind: "none" };
+    if (current.kind === "guide") return;
     if (current.kind === "crop") {
       const crop = draftCrop;
       setDraftCrop(null);
@@ -643,7 +737,7 @@ export default function Editor() {
       setBusy(true);
       try {
         const document = { ...doc, updatedAt: isoDate(new Date()) };
-        const png = await exportPng(document, image);
+        const png = await exportPng(document, image, layers);
         const done = await capturesApi.editorSave(captureId, action, exportBody(document, png), load?.recordId);
         setSaved(doc);
         if (done && (action === "upload" || action === "replace")) {
@@ -658,8 +752,55 @@ export default function Editor() {
         setBusy(false);
       }
     },
-    [doc, image, busy, captureId, load],
+    [doc, image, busy, captureId, load, layers],
   );
+
+  // Split: the export cut along the guides.
+  const startSplit = useCallback(() => {
+    if (!view) return;
+    if (textEdit) finishText();
+    setSelectedId(null);
+    setTool("select");
+    setGrid({ rows: 1, columns: 2 });
+    setGuides(gridGuides(canvasOf(doc!).width, canvasOf(doc!).height, 1, 2));
+  }, [view, textEdit, finishText, doc]);
+
+  const runSplit = useCallback(
+    async (action: "upload" | "save") => {
+      if (!doc || !image || !guides || busy) return;
+      setBusy(true);
+      try {
+        const document = { ...doc, updatedAt: isoDate(new Date()) };
+        const png = await exportPng(document, image, layers);
+        // Keep the edit with the capture too, as the other actions do.
+        await capturesApi.editorSave(captureId, "save", exportBody(document, png), load?.recordId);
+        setSaved(doc);
+        if (await capturesApi.editorSplit(captureId, png, guides, action)) setGuides(null);
+      } catch (reason) {
+        setError(String(reason));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [doc, image, guides, busy, layers, captureId, load],
+  );
+
+  // Files dropped on the editor: Combine, with this capture first.
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent((event) => {
+      const payload = event.payload;
+      if (payload.type === "enter" || payload.type === "over") setDropping(true);
+      else if (payload.type === "leave") setDropping(false);
+      else if (payload.type === "drop") {
+        setDropping(false);
+        const files = payload.paths.filter((path) => /\.(png|jpe?g|gif|webp|bmp|tiff?|avif)$/i.test(path));
+        if (files.length > 0) setDropped([{ kind: "capture", id: captureId }, ...files.map((path) => ({ kind: "file" as const, path }))]);
+      }
+    });
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [captureId]);
 
   // Closing with changes asks.
   useEffect(() => {
@@ -711,6 +852,8 @@ export default function Editor() {
       } else if ((key === "delete" || key === "backspace") && selectedId) {
         event.preventDefault();
         removeSelected();
+      } else if (key === "escape" && guides) {
+        setGuides(null);
       } else if (key === "escape") {
         if (selectedId) setSelectedId(null);
         else if (tool === "crop") setTool("select");
@@ -727,7 +870,7 @@ export default function Editor() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [textEdit, asking, redo, undo, duplicateSelected, stepZoom, readOnly, runExport, selectedId, removeSelected, tool, reorder]);
+  }, [textEdit, asking, redo, undo, duplicateSelected, stepZoom, readOnly, runExport, selectedId, removeSelected, tool, reorder, guides]);
 
   const onWheel = (event: React.WheelEvent) => {
     if (!event.ctrlKey) return;
@@ -750,6 +893,11 @@ export default function Editor() {
   const setBackdrop = (change: Partial<NonNullable<CaptureDocument["backdrop"]>> | null, key?: string) =>
     commit((document) => ({ ...document, backdrop: change === null ? null : { ...(document.backdrop ?? defaultBackdrop("gradient")), ...change } }), key);
 
+  const setBorder = (change: Partial<NonNullable<CaptureDocument["border"]>>, key?: string) =>
+    commit((document) => ({ ...document, border: { ...(document.border ?? DEFAULT_BORDER), ...change } }), key);
+  const setShadow = (change: Partial<NonNullable<CaptureDocument["shadow"]>>, key?: string) =>
+    commit((document) => ({ ...document, shadow: { ...(document.shadow ?? DEFAULT_SHADOW), ...change } }), key);
+
   const toolButton = (value: Tool, label: string, key: string, icon: React.ReactElement) => (
     <Tooltip content={`${label} (${key})`} relationship="label" key={value}>
       <ToggleButton
@@ -760,6 +908,7 @@ export default function Editor() {
         aria-label={label}
         onClick={() => {
           if (textEdit) finishText();
+          setGuides(null);
           setTool(value);
           if (value !== "select") setSelectedId(null);
         }}
@@ -798,6 +947,9 @@ export default function Editor() {
         {toolButton("pixelate", t("Pixelate"), "X", <GridRegular />)}
         {toolButton("crop", t("Crop"), "C", <CropRegular />)}
         {toolButton("stamp", t("Stamp"), "S", <EmojiRegular />)}
+        <Tooltip content={t("Split…")} relationship="label">
+          <ToggleButton appearance="subtle" checked={!!guides} icon={<SplitVerticalRegular />} aria-label={t("Split…")} disabled={readOnly || busy} onClick={() => (guides ? setGuides(null) : startSplit())} />
+        </Tooltip>
         <span className="divider" />
         {iconButton(t("Undo"), <ArrowUndoRegular />, undo, !history || history.past.length === 0)}
         {iconButton(t("Redo"), <ArrowRedoRegular />, redo, !history || history.future.length === 0)}
@@ -830,11 +982,11 @@ export default function Editor() {
         </MessageBar>
       )}
       <div className="editor-body">
-        <div className="editor-stage" ref={stageRef} onWheel={onWheel}>
+        <div className={`editor-stage${dropping ? " dropping" : ""}`} ref={stageRef} onWheel={onWheel}>
           <div className="editor-stage-inner" style={{ width: view.canvas.width * scale, height: view.canvas.height * scale }}>
             <canvas
               ref={canvasRef}
-              style={{ cursor: tool === "select" ? "default" : tool === "text" ? "text" : "crosshair" }}
+              style={{ cursor: guides ? "move" : tool === "select" ? "default" : tool === "text" ? "text" : "crosshair" }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
@@ -868,6 +1020,57 @@ export default function Editor() {
           </div>
         </div>
         <div className="editor-side">
+          {guides && (
+            <>
+              <Label weight="semibold">{t("Split")}</Label>
+              <Text size={200}>{t("Drag the lines to where the image should be cut.")}</Text>
+              <div className="editor-swatches">
+                <Select
+                  aria-label={t("Rows")}
+                  value={String(grid.rows)}
+                  onChange={(_, data) => {
+                    const next = { ...grid, rows: Number(data.value) };
+                    setGrid(next);
+                    setGuides(gridGuides(view.canvas.width, view.canvas.height, next.rows, next.columns));
+                  }}
+                >
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <option key={index} value={index + 1}>
+                      {t("{0} rows", index + 1)}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  aria-label={t("Columns")}
+                  value={String(grid.columns)}
+                  onChange={(_, data) => {
+                    const next = { ...grid, columns: Number(data.value) };
+                    setGrid(next);
+                    setGuides(gridGuides(view.canvas.width, view.canvas.height, next.rows, next.columns));
+                  }}
+                >
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <option key={index} value={index + 1}>
+                      {t("{0} columns", index + 1)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <Text size={200} className="secondary">
+                {t("{0} parts", (guides.xs.length + 1) * (guides.ys.length + 1))}
+              </Text>
+              <Button appearance="primary" icon={<ArrowUploadRegular />} disabled={busy || guides.xs.length + guides.ys.length === 0} onClick={() => void runSplit("upload")}>
+                {t("Upload Parts")}
+              </Button>
+              <Button icon={<SaveRegular />} disabled={busy || guides.xs.length + guides.ys.length === 0} onClick={() => void runSplit("save")}>
+                {t("Save Parts…")}
+              </Button>
+              <Button appearance="subtle" onClick={() => setGuides(null)}>
+                {t("Done")}
+              </Button>
+              <span className="divider-horizontal" />
+            </>
+          )}
           <Label weight="semibold">{t("Color")}</Label>
           <div className="editor-swatches">
             {COLORS.map((value) => (
@@ -992,12 +1195,76 @@ export default function Editor() {
               </Select>
             </>
           )}
+          <Label weight="semibold" style={{ marginTop: 8 }}>
+            {t("Border")}
+          </Label>
+          <Switch label={t("Border")} checked={!!doc.border} disabled={readOnly} onChange={(_, data) => commit((document) => ({ ...document, border: data.checked ? { ...DEFAULT_BORDER } : null }))} />
+          {doc.border && (
+            <>
+              <div className="editor-swatches">
+                <input type="color" value={doc.border.color} onChange={(event) => setBorder({ color: event.target.value.toUpperCase() }, "border-color")} aria-label={t("Border color")} />
+                <Select value={doc.border.position} onChange={(_, data) => setBorder({ position: data.value as "inside" | "outside" })} aria-label={t("Position")}>
+                  <option value="outside">{t("Outside")}</option>
+                  <option value="inside">{t("Inside")}</option>
+                </Select>
+              </div>
+              <Label size="small">
+                {t("Width")}: {doc.border.width} px
+              </Label>
+              <Slider min={1} max={MAX_BORDER} value={doc.border.width} onChange={(_, data) => setBorder({ width: data.value }, "border-width")} />
+              {backdrop ? (
+                <Text size={200} className="secondary">
+                  {t("Uses the backdrop’s corner radius.")}
+                </Text>
+              ) : (
+                <>
+                  <Label size="small">
+                    {t("Corner radius")}: {doc.border.cornerRadius} px
+                  </Label>
+                  <Slider min={0} max={40} value={doc.border.cornerRadius} onChange={(_, data) => setBorder({ cornerRadius: data.value }, "border-radius")} />
+                </>
+              )}
+            </>
+          )}
+          {!backdrop && (
+            <>
+              <Switch label={t("Shadow")} checked={!!doc.shadow} disabled={readOnly} onChange={(_, data) => commit((document) => ({ ...document, shadow: data.checked ? { ...DEFAULT_SHADOW } : null }))} />
+              {doc.shadow && (
+                <>
+                  <Label size="small">
+                    {t("Blur")}: {doc.shadow.blur} px
+                  </Label>
+                  <Slider min={0} max={100} value={doc.shadow.blur} onChange={(_, data) => setShadow({ blur: data.value }, "shadow-blur")} />
+                  <Label size="small">
+                    {t("Horizontal offset")}: {doc.shadow.offsetX} px
+                  </Label>
+                  <Slider min={-50} max={50} value={doc.shadow.offsetX} onChange={(_, data) => setShadow({ offsetX: data.value }, "shadow-x")} />
+                  <Label size="small">
+                    {t("Vertical offset")}: {doc.shadow.offsetY} px
+                  </Label>
+                  <Slider min={-50} max={50} value={doc.shadow.offsetY} onChange={(_, data) => setShadow({ offsetY: data.value }, "shadow-y")} />
+                  <Label size="small">
+                    {t("Opacity")}: {Math.round(doc.shadow.opacity * 100)}%
+                  </Label>
+                  <Slider min={5} max={100} step={5} value={Math.round(doc.shadow.opacity * 100)} onChange={(_, data) => setShadow({ opacity: data.value / 100 }, "shadow-opacity")} />
+                </>
+              )}
+            </>
+          )}
           <Text size={200} className="secondary" style={{ marginTop: "auto" }}>
             {view.canvas.width} × {view.canvas.height}
             {load?.recordName ? ` · ${load.recordName}` : ""}
           </Text>
         </div>
       </div>
+      <CombineDialog
+        open={dropped !== null}
+        sources={dropped ?? []}
+        beforeCombine={async () => {
+          if (dirty) await runExport("save");
+        }}
+        onClose={() => setDropped(null)}
+      />
       <Dialog open={asking} onOpenChange={(_, data) => !data.open && setAsking(false)}>
         <DialogSurface>
           <DialogBody>

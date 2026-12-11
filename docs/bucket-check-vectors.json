@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "notes": "Shared vectors for docs/checks-and-extras.md part 3 (Check Bucket). Every rule is a pure function of what the bucket returned, so each platform tests it without a network. Levels: 'ok', 'info' (a note, nothing wrong), 'warning', 'problem', 'unknown' (couldn't check: the key isn't allowed, or the service doesn't support the call). Check ids, in the order the list shows them: public-listing, public-write, cors, lifecycle-multipart, lifecycle-expiry, versioning, r2-dev, egress, encryption, object-lock. 'action' names the one-click fix where there is one: 'add-abort-rule' (Add Rule) and 'set-up-expiry-rules' (Set Up Rules, the existing Delete after flow). XML is matched without namespaces; element names are case-sensitive as S3 sends them; values are trimmed.",
+  "responses": {
+    "rule": "How the reply of a keyed GET (?policy, ?cors, ?lifecycle, ?versioning, ?encryption, ?object-lock) maps before the check's own rule: 200 is read; 404 with Code NoSuchBucketPolicy, NoSuchCORSConfiguration, NoSuchLifecycleConfiguration, ServerSideEncryptionConfigurationNotFoundError or ObjectLockConfigurationNotFoundError means 'none'; 403 (any code) is unknown with reason 'forbidden' ('Couldn't check: the key can't read <thing>'); 501, or 400/405 with Code NotImplemented, MethodNotAllowed or InvalidRequest (R2, B2 and others answer these for calls they lack), is unknown with reason 'unsupported'; anything else (5xx, network) is unknown with reason 'failed'.",
+    "cases": [
+      { "status": 200, "code": null, "result": "read" },
+      { "status": 404, "code": "NoSuchBucketPolicy", "result": "none" },
+      { "status": 404, "code": "NoSuchCORSConfiguration", "result": "none" },
+      { "status": 404, "code": "NoSuchLifecycleConfiguration", "result": "none" },
+      { "status": 404, "code": "ServerSideEncryptionConfigurationNotFoundError", "result": "none" },
+      { "status": 404, "code": "ObjectLockConfigurationNotFoundError", "result": "none" },
+      { "status": 404, "code": "NoSuchBucket", "result": "unknown", "reason": "failed" },
+      { "status": 403, "code": "AccessDenied", "result": "unknown", "reason": "forbidden" },
+      { "status": 403, "code": null, "result": "unknown", "reason": "forbidden" },
+      { "status": 501, "code": "NotImplemented", "result": "unknown", "reason": "unsupported" },
+      { "status": 400, "code": "NotImplemented", "result": "unknown", "reason": "unsupported" },
+      { "status": 405, "code": "MethodNotAllowed", "result": "unknown", "reason": "unsupported" },
+      { "status": 400, "code": "InvalidRequest", "result": "unknown", "reason": "unsupported" },
+      { "status": 500, "code": "InternalError", "result": "unknown", "reason": "failed" }
+    ]
+  },
+  "publicListing": {
+    "rule": "An anonymous (unsigned) GET of the bucket with list-type=2 and max-keys=1, path style or virtual host as the destination is set up. 200 with a body containing '<ListBucketResult' is a problem. 401, 403 or 404 is ok. 200 without a listing (a website or proxy answering), 3xx or anything else is ok too: the bucket didn't list. A network error is unknown ('failed').",
+    "cases": [
+      { "status": 200, "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>b</Name><KeyCount>1</KeyCount></ListBucketResult>", "level": "problem" },
+      { "status": 200, "body": "<ListBucketResult><Name>b</Name><KeyCount>0</KeyCount></ListBucketResult>", "level": "problem" },
+      { "status": 403, "body": "<Error><Code>AccessDenied</Code></Error>", "level": "ok" },
+      { "status": 401, "body": "", "level": "ok" },
+      { "status": 404, "body": "<Error><Code>NoSuchBucket</Code></Error>", "level": "ok" },
+      { "status": 200, "body": "<!doctype html><html><body>Welcome</body></html>", "level": "ok" },
+      { "status": 301, "body": "", "level": "ok" },
+      { "status": null, "error": "timeout", "level": "unknown", "reason": "failed" }
+    ]
+  },
+  "publicWrite": {
+    "rule": "From GetBucketPolicy (JSON). A statement counts when Effect is 'Allow', Principal is '*' or {'AWS': '*'} or {'AWS': [... '*' ...]} (NotPrincipal statements are ignored), and Action (a string or a list) has an action that matches 's3:PutObject' as a case-insensitive pattern where '*' is any run of characters and '?' one character ('*', 's3:*', 's3:Put*', 's3:PutObject'). Resource doesn't matter (any part of the bucket counts). Without a Condition: problem. With a Condition only: warning (writes may still be possible for some callers). Deny statements aren't evaluated. No policy ('none'): ok. Unreadable JSON: unknown ('failed').",
+    "cases": [
+      { "policy": null, "level": "ok" },
+      { "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "ok" },
+      { "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "problem" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"*\"},\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::b\",\"arn:aws:s3:::b/*\"]}]}", "level": "problem" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":[\"arn:aws:iam::111122223333:root\",\"*\"]},\"Action\":\"S3:put*\",\"Resource\":\"arn:aws:s3:::b/uploads/*\"}]}", "level": "problem" },
+      { "policy": "{\"Statement\":{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"*\",\"Resource\":\"*\"}}", "level": "problem" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:user/uploader\"},\"Action\":\"s3:PutObject\",\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "ok" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:PutObject\",\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "ok" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:PutObject\",\"Resource\":\"arn:aws:s3:::b/*\",\"Condition\":{\"IpAddress\":{\"aws:SourceIp\":\"203.0.113.0/24\"}}}]}", "level": "warning" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"NotPrincipal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"s3:PutObject\",\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "ok" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:PutObjectAcl\",\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "ok" },
+      { "policy": "{\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:Put?bject\",\"Resource\":\"arn:aws:s3:::b/*\"}]}", "level": "problem" },
+      { "policy": "not json", "level": "unknown", "reason": "failed" }
+    ]
+  },
+  "cors": {
+    "rule": "From GetBucketCors (XML). Warning when any CORSRule has an AllowedOrigin of exactly '*' together with an AllowedMethod PUT or DELETE (methods compared case-insensitively). Origins like 'https://*.example.com' or a single origin are fine. No configuration ('none'): ok.",
+    "cases": [
+      { "xml": null, "level": "ok" },
+      { "xml": "<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod></CORSRule></CORSConfiguration>", "level": "ok" },
+      { "xml": "<CORSConfiguration><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod></CORSRule></CORSConfiguration>", "level": "warning" },
+      { "xml": "<CORSConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><CORSRule><ID>x</ID><AllowedOrigin>https://a.example.com</AllowedOrigin><AllowedMethod>PUT</AllowedMethod></CORSRule><CORSRule><AllowedOrigin>*</AllowedOrigin><AllowedMethod>delete</AllowedMethod></CORSRule></CORSConfiguration>", "level": "warning" },
+      { "xml": "<CORSConfiguration><CORSRule><ID>aktar-file-requests</ID><AllowedOrigin>https://files.example.com</AllowedOrigin><AllowedMethod>PUT</AllowedMethod><AllowedMethod>DELETE</AllowedMethod></CORSRule></CORSConfiguration>", "level": "ok" },
+      { "xml": "<CORSConfiguration><CORSRule><AllowedOrigin>https://*.example.com</AllowedOrigin><AllowedMethod>PUT</AllowedMethod></CORSRule></CORSConfiguration>", "level": "ok" },
+      { "xml": "<CORSConfiguration><CORSRule><AllowedOrigin> * </AllowedOrigin><AllowedMethod>POST</AllowedMethod></CORSRule></CORSConfiguration>", "level": "ok" }
+    ]
+  },
+  "lifecycleMultipart": {
+    "rule": "From GetBucketLifecycleConfiguration (XML; 'none' is no rules). Ok when some rule with Status Enabled has AbortIncompleteMultipartUpload/DaysAfterInitiation and its prefix (Filter/Prefix, Filter/And/Prefix or the legacy top-level Prefix; no Filter or an empty one is '') is '' or a prefix of 'destinationPrefix' (the destination's folder, '' for the bucket root; when it's '' only a '' prefix covers it). Otherwise warning with action add-abort-rule. The rule Add Rule writes has ID 'aktar-abort-multipart', an empty prefix (<Filter><Prefix></Prefix></Filter>), Status Enabled and DaysAfterInitiation 7, and every other rule stays as it came (the same merge as Aktar's expiry rules); 'merged' lists the rule IDs after adding it.",
+    "cases": [
+      { "xml": null, "destinationPrefix": "", "level": "warning", "action": "add-abort-rule", "merged": ["aktar-abort-multipart"] },
+      { "xml": "<LifecycleConfiguration><Rule><ID>abort</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>3</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", "destinationPrefix": "", "level": "ok" },
+      { "xml": "<LifecycleConfiguration><Rule><ID>Default Multipart Abort Rule</ID><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>7</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", "destinationPrefix": "", "level": "ok" },
+      { "xml": "<LifecycleConfiguration><Rule><ID>abort</ID><Filter><Prefix></Prefix></Filter><Status>Disabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>3</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", "destinationPrefix": "", "level": "warning", "action": "add-abort-rule", "merged": ["abort", "aktar-abort-multipart"] },
+      { "xml": "<LifecycleConfiguration><Rule><ID>abort-logs</ID><Filter><Prefix>logs/</Prefix></Filter><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", "destinationPrefix": "screenshots/", "level": "warning", "action": "add-abort-rule", "merged": ["abort-logs", "aktar-abort-multipart"] },
+      { "xml": "<LifecycleConfiguration><Rule><ID>abort-shots</ID><Filter><Prefix>screenshots/</Prefix></Filter><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", "destinationPrefix": "screenshots/2026/", "level": "ok" },
+      { "xml": "<LifecycleConfiguration><Rule><ID>aktar-expire-7d</ID><Filter><Prefix>tmp/7d/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>7</Days></Expiration></Rule></LifecycleConfiguration>", "destinationPrefix": "", "level": "warning", "action": "add-abort-rule", "merged": ["aktar-expire-7d", "aktar-abort-multipart"] },
+      { "xml": "<LifecycleConfiguration><Rule><ID>both</ID><Filter><And><Prefix></Prefix><Tag><Key>a</Key><Value>b</Value></Tag></And></Filter><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>2</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", "destinationPrefix": "", "level": "ok" }
+    ]
+  },
+  "lifecycleExpiry": {
+    "rule": "Only when the destination uses Delete after (any upload default or per-upload choice other than off; 'usesDeleteAfter'). Problem with action set-up-expiry-rules when any of Aktar's rules (ID aktar-expire-<N>d, prefix tmp/<N>d/, Expiration Days N, Enabled, for N in 1, 3, 7, 14, 30, 60, 90, 180, 365) is missing, the same test as the Delete after setup. Ok when all are there. When Delete after isn't used the check is left out of the list ('absent').",
+    "cases": [
+      { "usesDeleteAfter": false, "xml": null, "level": "absent" },
+      { "usesDeleteAfter": true, "xml": null, "level": "problem", "action": "set-up-expiry-rules" },
+      { "usesDeleteAfter": true, "xml": "<LifecycleConfiguration><Rule><ID>aktar-expire-7d</ID><Filter><Prefix>tmp/7d/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>7</Days></Expiration></Rule></LifecycleConfiguration>", "level": "problem", "action": "set-up-expiry-rules" },
+      { "usesDeleteAfter": true, "xml": "ALL_AKTAR_RULES", "level": "ok" }
+    ],
+    "allAktarRulesNote": "ALL_AKTAR_RULES stands for a configuration holding the nine rules exactly as Delete after writes them (see LifecycleXML.merged on the Mac)."
+  },
+  "versioning": {
+    "rule": "From GetBucketVersioning (XML). Status Enabled and no Enabled lifecycle rule with NoncurrentVersionExpiration: warning. Enabled with such a rule: ok. Suspended, missing Status or an empty VersioningConfiguration: ok. Lifecycle unknown (forbidden) while versioning is Enabled: warning (the fix text says the rule couldn't be read).",
+    "cases": [
+      { "versioning": "<VersioningConfiguration/>", "lifecycle": null, "level": "ok" },
+      { "versioning": "<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Suspended</Status></VersioningConfiguration>", "lifecycle": null, "level": "ok" },
+      { "versioning": "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>", "lifecycle": null, "level": "warning" },
+      { "versioning": "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>", "lifecycle": "<LifecycleConfiguration><Rule><ID>nc</ID><Filter/><Status>Enabled</Status><NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration></Rule></LifecycleConfiguration>", "level": "ok" },
+      { "versioning": "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>", "lifecycle": "<LifecycleConfiguration><Rule><ID>nc</ID><Filter/><Status>Disabled</Status><NoncurrentVersionExpiration><NoncurrentDays>30</NoncurrentDays></NoncurrentVersionExpiration></Rule></LifecycleConfiguration>", "level": "warning" }
+    ]
+  },
+  "r2dev": {
+    "rule": "The host of the destination's public URL (custom public URL, else the one the provider gives). Warning when it is 'r2.dev' or ends in '.r2.dev' (case-insensitive); otherwise the check is left out ('absent').",
+    "cases": [
+      { "publicURL": "https://pub-0123456789abcdef0123456789abcdef.r2.dev", "level": "warning" },
+      { "publicURL": "https://PUB-abc.R2.DEV/folder/", "level": "warning" },
+      { "publicURL": "https://files.example.com", "level": "absent" },
+      { "publicURL": "https://example.r2.dev.evil.com", "level": "absent" },
+      { "publicURL": "https://myr2.dev", "level": "absent" },
+      { "publicURL": null, "level": "absent" }
+    ]
+  },
+  "egress": {
+    "rule": "Info, with the 'egress' text of presetPrices.amazonS3 in s3-providers.json, when the destination is Amazon S3 (preset amazonS3, or an endpoint host ending in '.amazonaws.com' or empty with a region) and the public URL host is an S3 host (ends in '.amazonaws.com') or there's no custom public URL. A custom public URL on another host is taken as a CDN in front: absent. Every other service: absent.",
+    "cases": [
+      { "preset": "amazonS3", "endpointHost": "s3.eu-central-1.amazonaws.com", "publicURL": null, "level": "info" },
+      { "preset": "amazonS3", "endpointHost": "s3.eu-central-1.amazonaws.com", "publicURL": "https://b.s3.eu-central-1.amazonaws.com", "level": "info" },
+      { "preset": "amazonS3", "endpointHost": "s3.eu-central-1.amazonaws.com", "publicURL": "https://d111111abcdef8.cloudfront.net", "level": "absent" },
+      { "preset": "custom", "endpointHost": "s3.us-east-1.amazonaws.com", "publicURL": null, "level": "info" },
+      { "preset": "cloudflareR2", "endpointHost": "0123.r2.cloudflarestorage.com", "publicURL": "https://files.example.com", "level": "absent" },
+      { "preset": "custom", "endpointHost": "localhost:9000", "publicURL": null, "level": "absent" }
+    ]
+  },
+  "encryption": {
+    "rule": "From GetBucketEncryption. Info either way: 'SSE-S3 (AES256)', 'SSE-KMS' (aws:kms or aws:kms:dsse) or 'none set' ('none'). Unknown when forbidden or unsupported.",
+    "cases": [
+      { "xml": "<ServerSideEncryptionConfiguration><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault></Rule></ServerSideEncryptionConfiguration>", "level": "info", "value": "AES256" },
+      { "xml": "<ServerSideEncryptionConfiguration><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>aws:kms</SSEAlgorithm><KMSMasterKeyID>k</KMSMasterKeyID></ApplyServerSideEncryptionByDefault></Rule></ServerSideEncryptionConfiguration>", "level": "info", "value": "aws:kms" },
+      { "xml": null, "level": "info", "value": "none" }
+    ]
+  },
+  "objectLock": {
+    "rule": "From GetObjectLockConfiguration. Info: ObjectLockEnabled Enabled (with the default retention mode and days or years when there is one) or 'off' ('none' or not Enabled).",
+    "cases": [
+      { "xml": "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>GOVERNANCE</Mode><Days>30</Days></DefaultRetention></Rule></ObjectLockConfiguration>", "level": "info", "value": "Enabled GOVERNANCE 30 days" },
+      { "xml": "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>", "level": "info", "value": "Enabled" },
+      { "xml": null, "level": "info", "value": "off" }
+    ]
+  },
+  "apiShape": {
+    "rule": "Local API GET /v1/destinations/{id}/check (and the CLI's 'aktar check', MCP check_bucket) answer {destinationId, destinationName, checkedAt (ISO 8601), results: [{id, level, title, detail, fix, action}]} in the check order above, absent checks left out; 'detail', 'fix' and 'action' may be null. A destination that isn't S3-compatible answers 400 with error 'not-s3'.",
+    "example": {
+      "destinationId": "0F8D1C2E-0000-0000-0000-000000000000",
+      "destinationName": "Screenshots",
+      "checkedAt": "2026-12-10T12:00:00Z",
+      "results": [
+        { "id": "public-listing", "level": "ok", "title": "Public listing", "detail": "Anonymous listing is refused.", "fix": null, "action": null },
+        { "id": "lifecycle-multipart", "level": "warning", "title": "Unfinished uploads", "detail": "No rule removes unfinished multipart uploads, so their parts are kept and billed.", "fix": "Add a rule that aborts them after 7 days.", "action": "add-abort-rule" }
+      ]
+    }
+  }
+}

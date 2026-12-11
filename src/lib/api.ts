@@ -28,6 +28,8 @@ export const events = {
   shareOnceRequested: "share-once-requested",
   /** pCloud's sign-in came back (`PcloudSignIn`). */
   pcloudSignedIn: "pcloud-signed-in",
+  /** The Library should select an upload (`takeLibraryReveal`). */
+  libraryReveal: "library-reveal",
 } as const;
 
 /** The payload of `events.pcloudSignedIn`. */
@@ -272,6 +274,10 @@ export interface DestinationConfig {
   /** Converting, recompressing and resizing photos before they're
    * uploaded; null leaves them as they are. */
   imageProcessing?: ImageProcessing | null;
+  /** "Video and Audio": videos become MP4 (H.264); null leaves them. */
+  videoProcessing?: { format: "original" | "mp4" } | null;
+  /** "Video and Audio": AIFF and CAF become WAV; null leaves them. */
+  audioProcessing?: { format: "original" | "wav" } | null;
   /** Where thumbnails of uploads here are kept; null keeps them on this PC. */
   thumbnails?: ThumbnailMode | null;
   /** The bucket folder for "bucket" thumbnails; null is `.aktar/thumbnails/`. */
@@ -657,6 +663,8 @@ export type JobState =
   | { kind: "waiting" }
   /** `resuming` while it continues an upload left unfinished before. */
   | { kind: "uploading"; progress: number; resuming: boolean }
+  /** A destination's Video and Audio conversion runs first. */
+  | { kind: "converting"; progress: number; /** A GIF being made from a video (Making GIF… 40%). */ gif?: boolean }
   /** `reused` when an earlier upload of the same file was found, and its
    * link copied instead. */
   | { kind: "succeeded"; publicUrl: string; recordId: string; reused: boolean; shortLinkError?: string | null }
@@ -681,7 +689,7 @@ export interface Job {
 }
 
 /** The app's own shortcuts, for `setActionShortcut`. */
-export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode" | "copyText" | "steps";
+export type AppShortcut = "upload" | "uploadAndPaste" | "rename" | "capture" | "captureAndPaste" | "undo" | "readQrCode" | "copyText" | "steps" | "record";
 
 export interface UploadRecord {
   id: string;
@@ -880,6 +888,43 @@ export interface BucketListing {
 
 export type OutputMode = "url" | "markdown" | "html" | "custom";
 
+/** Settings > Recording (src-tauri/src/recording/mod.rs). */
+export interface RecordingSettings {
+  codec: "h264" | "hevc";
+  /** 30, 60 or 120. */
+  frameRate: number;
+  quality: "standard" | "high";
+  systemAudio: boolean;
+  /** The microphone's ID; null is off. */
+  microphone: string | null;
+  showsCursor: boolean;
+  uploadWhileRecording: boolean;
+  /** Record as GIF (the Mac repo's docs/recording-tools.md, part 1). */
+  format: "video" | "gif";
+  gif: GifSettings;
+  /** Part 2: the webcam bubble's camera (its name); null is off. */
+  webcam: string | null;
+  webcamSize: "small" | "medium" | "large";
+  webcamShape: "round" | "roundedSquare";
+  webcamCorner: "bottomLeft" | "bottomRight" | "topLeft" | "topRight";
+  showClicks: boolean;
+  highlightCursor: boolean;
+  showKeystrokes: boolean;
+  keystrokes: "shortcuts" | "all";
+  /** Windows: Aktar's one-time explanation of keystrokes was accepted. */
+  keystrokesExplained: boolean;
+}
+
+/** Settings > Screen Recording > GIF. */
+export interface GifSettings {
+  /** 10, 15, 20 or 25. */
+  frameRate: number;
+  /** The widest a GIF may be; 0 is the video's own width. */
+  width: number;
+  quality: "standard" | "high";
+  loops: boolean;
+}
+
 export interface Settings {
   outputMode: OutputMode;
   customTemplate: string;
@@ -904,6 +949,10 @@ export interface Settings {
   copyTextShortcut?: string | null;
   /** "Start or finish steps"; missing when it isn't set. */
   stepsShortcut?: string | null;
+  /** "Record screen"; missing when it isn't set. */
+  recordShortcut?: string | null;
+  /** Settings > Recording (src/lib/recording.ts). */
+  recording: RecordingSettings;
   /** Step capture's Finish: "Copy as Markdown", as last left. */
   stepsCopyMarkdown?: boolean;
   /** "Transcribe videos on this device" (turned on through
@@ -921,6 +970,8 @@ export interface Settings {
   keepCapturesDays: number;
   /** "Check for sensitive info before uploading". */
   checkSensitiveInfo: boolean;
+  /** "Check shared links daily" (link health). */
+  checkLinksDaily: boolean;
   /** The folder a tool Aktar waits for saves to, when it isn't the
    * tool's own default; left out then. */
   captureFolder?: string;
@@ -1017,6 +1068,7 @@ export type SettingsPatch = Partial<
     | "captureDelay"
     | "keepCapturesDays"
     | "checkSensitiveInfo"
+    | "checkLinksDaily"
   >
 > & {
   /** An empty string goes back to the tool's own folder. */
@@ -1063,6 +1115,24 @@ export const copiedLinkLabels: Record<CopiedLink, string> = {
   page: "Page Link",
   file: "Direct File Link",
 };
+
+export type BucketCheckLevel = "ok" | "info" | "warning" | "problem" | "unknown";
+
+export interface BucketCheckResult {
+  id: string;
+  level: BucketCheckLevel;
+  title: string;
+  detail: string | null;
+  fix: string | null;
+  action: "add-abort-rule" | "set-up-expiry-rules" | null;
+}
+
+export interface BucketCheckReport {
+  destinationId: string;
+  destinationName: string;
+  checkedAt: string;
+  results: BucketCheckResult[];
+}
 
 /** The only "Delete after" choices, in days (src-tauri/src/expiry.rs). */
 export const expiryDurations = [1, 3, 7, 14, 30, 60, 90, 180, 365] as const;
@@ -1471,6 +1541,15 @@ export const api = {
   customUploaderProblem: (endpoint: string, uploader: HttpUploader) => invoke<string | null>("custom_uploader_problem", { endpoint, uploader }),
   testConnection: (config: DestinationConfig, credentials: StorageCredentials | null) =>
     invoke<ConnectionResult>("test_connection", { config, credentials }),
+  /** Check Bucket (docs/checks-and-extras.md, part 3): read-only checks
+   * of an S3 bucket's settings, with the keys being entered or the saved
+   * ones. */
+  checkBucket: (config: DestinationConfig, credentials: StorageCredentials | null) =>
+    invoke<BucketCheckReport>("check_bucket", { config, credentials }),
+  /** Check Bucket's Add Rule: removes unfinished multipart uploads after 7
+   * days, other rules kept. */
+  bucketAddAbortRule: (config: DestinationConfig, credentials: StorageCredentials | null) =>
+    invoke<void>("bucket_add_abort_rule", { config, credentials }),
   expiryRulesStatus: (destinationId: string) => invoke<ExpiryRulesCheck | null>("expiry_rules_status", { destinationId }),
   setUpExpiryRules: (config: DestinationConfig, credentials: StorageCredentials | null) =>
     invoke<ExpiryRulesCheck>("set_up_expiry_rules", { config, credentials }),
@@ -1673,6 +1752,8 @@ export const api = {
   checkWebhookUrl: (url: string) => invoke<void>("check_webhook_url", { url }),
   showFolder: (path: string) => invoke<void>("show_folder", { path }),
   takeSettingsRequest: () => invoke<SettingsRequest>("take_settings_request"),
+  /** The upload a widget's thumbnail asked the Library to show, once. */
+  takeLibraryReveal: () => invoke<string | null>("take_library_reveal"),
 
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkForUpdates: () => invoke<void>("check_for_updates"),

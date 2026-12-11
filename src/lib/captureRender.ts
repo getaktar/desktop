@@ -8,9 +8,11 @@
 // with a CSS filter. The crop and the backdrop come last (canvasOf).
 
 import {
+  borderPixels,
   canvasOf,
   contentRect,
   contrastingText,
+  frameRadius,
   isDrawn,
   lineHeight,
   STAMP_GLYPHS,
@@ -208,7 +210,10 @@ function redact(ctx: Context, item: { type: "blur" | "pixelate"; x: number; y: n
   ctx.putImageData(data, outer.x, outer.y, box.x - outer.x, box.y - outer.y, box.width, box.height);
 }
 
-export function drawItem(ctx: Context, item: Item) {
+/** Combine's layer images by their `src`. */
+export type Layers = Map<string, CanvasImageSource>;
+
+export function drawItem(ctx: Context, item: Item, layers?: Layers) {
   ctx.save();
   switch (item.type) {
     case "arrow":
@@ -297,6 +302,14 @@ export function drawItem(ctx: Context, item: Item) {
       ctx.textBaseline = "middle";
       ctx.fillText(STAMP_GLYPHS[item.symbol] ?? "", item.x, item.y);
       break;
+    case "image": {
+      const layer = layers?.get(item.src);
+      if (layer) {
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(layer, item.x, item.y, item.width, item.height);
+      }
+      break;
+    }
     default:
       break;
   }
@@ -304,12 +317,12 @@ export function drawItem(ctx: Context, item: Item) {
 }
 
 /** The image with every drawn item, full size, before crop and backdrop. */
-export function renderLayers(document: CaptureDocument, image: CanvasImageSource, skip?: string) {
+export function renderLayers(document: CaptureDocument, image: CanvasImageSource, skip?: string, layers?: Layers) {
   const canvas = makeCanvas(document.image.width, document.image.height);
   const ctx = context(canvas);
   ctx.drawImage(image, 0, 0, document.image.width, document.image.height);
   for (const item of document.items) {
-    if (isDrawn(item) && item.id !== skip) drawItem(ctx, item);
+    if (isDrawn(item) && item.id !== skip) drawItem(ctx, item, layers);
   }
   return canvas;
 }
@@ -326,31 +339,33 @@ function gradientLine(width: number, height: number, degrees: number) {
   return [cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half] as const;
 }
 
-/** The export: the content (the crop of the layers) on its backdrop. */
+/** The export: the content (the crop of the layers) on its backdrop,
+ * with its border and shadow (docs/checks-and-extras.md, part 4). */
 export function composeExport(document: CaptureDocument, layers: HTMLCanvasElement) {
   const canvas = canvasOf(document);
   const content = contentRect(document);
   const output = makeCanvas(canvas.width, canvas.height);
   const ctx = context(output);
   const backdrop = document.backdrop;
+  const border = document.border ?? null;
   const contentWidth = Math.round(content.width);
   const contentHeight = Math.round(content.height);
-  if (!backdrop) {
+  if (!backdrop && !border && !document.shadow) {
     ctx.drawImage(layers, content.x, content.y, content.width, content.height, 0, 0, canvas.width, canvas.height);
     return output;
   }
   // The background.
-  if (backdrop.kind === "solid") {
+  if (backdrop?.kind === "solid") {
     ctx.fillStyle = backdrop.colors[0] ?? "#F2F2F7";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-  } else if (backdrop.kind === "gradient") {
+  } else if (backdrop?.kind === "gradient") {
     const [x0, y0, x1, y1] = gradientLine(canvas.width, canvas.height, backdrop.angle);
     const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
     gradient.addColorStop(0, backdrop.colors[0] ?? "#FF2D55");
     gradient.addColorStop(1, backdrop.colors[1] ?? backdrop.colors[0] ?? "#5856D6");
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-  } else {
+  } else if (backdrop) {
     // The image's own edges: the content scaled to fill, blurred.
     const scale = 1 / 8;
     const small = makeCanvas(canvas.width * scale, canvas.height * scale);
@@ -365,29 +380,74 @@ export function composeExport(document: CaptureDocument, layers: HTMLCanvasEleme
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
   }
-  const width = contentWidth;
-  const radius = Math.max(0, backdrop.cornerRadius);
-  if (backdrop.shadow) {
+  // The frame: the image, and around it an outside border.
+  const outside = border && border.position === "outside" ? borderPixels(border) : 0;
+  const frameX = canvas.contentX - outside;
+  const frameY = canvas.contentY - outside;
+  const frameWidth = contentWidth + 2 * outside;
+  const frameHeight = contentHeight + 2 * outside;
+  const radius = frameRadius(document);
+  const shadow = backdrop ? (backdrop.shadow ? { offsetX: 0, offsetY: 12, blur: 40, opacity: 0.4 } : null) : (document.shadow ?? null);
+  if (shadow) {
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.4)";
-    ctx.shadowBlur = 40;
-    ctx.shadowOffsetY = 12;
-    ctx.fillStyle = "#000000";
-    roundedRect(ctx, canvas.contentX, canvas.contentY, width, contentHeight, radius);
+    ctx.shadowColor = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, shadow.opacity))})`;
+    ctx.shadowBlur = Math.max(0, shadow.blur);
+    ctx.shadowOffsetX = shadow.offsetX;
+    ctx.shadowOffsetY = shadow.offsetY;
+    ctx.fillStyle = border && outside ? border.color : "#000000";
+    roundedRect(ctx, frameX, frameY, frameWidth, frameHeight, radius);
     ctx.fill();
     ctx.restore();
   }
+  if (border && outside) {
+    ctx.fillStyle = border.color;
+    roundedRect(ctx, frameX, frameY, frameWidth, frameHeight, radius);
+    ctx.fill();
+  }
+  const imageRadius = Math.max(0, radius - outside);
   ctx.save();
-  roundedRect(ctx, canvas.contentX, canvas.contentY, width, contentHeight, radius);
+  roundedRect(ctx, canvas.contentX, canvas.contentY, contentWidth, contentHeight, imageRadius);
   ctx.clip();
-  ctx.drawImage(layers, content.x, content.y, content.width, content.height, canvas.contentX, canvas.contentY, width, contentHeight);
+  ctx.drawImage(layers, content.x, content.y, content.width, content.height, canvas.contentX, canvas.contentY, contentWidth, contentHeight);
   ctx.restore();
+  if (border && !outside) {
+    // Inside: a ring over the image's edge.
+    const width = Math.min(borderPixels(border), contentWidth / 2, contentHeight / 2);
+    ctx.save();
+    ctx.fillStyle = border.color;
+    const inner = new Path2D();
+    const innerRadius = Math.max(0, imageRadius - width);
+    const x = canvas.contentX + width;
+    const y = canvas.contentY + width;
+    const w = contentWidth - 2 * width;
+    const h = contentHeight - 2 * width;
+    const r = Math.max(0, Math.min(innerRadius, w / 2, h / 2));
+    inner.moveTo(x + r, y);
+    inner.arcTo(x + w, y, x + w, y + h, r);
+    inner.arcTo(x + w, y + h, x, y + h, r);
+    inner.arcTo(x, y + h, x, y, r);
+    inner.arcTo(x, y, x + w, y, r);
+    inner.closePath();
+    const outer = new Path2D();
+    const or = Math.max(0, Math.min(imageRadius, contentWidth / 2, contentHeight / 2));
+    const ox = canvas.contentX;
+    const oy = canvas.contentY;
+    outer.moveTo(ox + or, oy);
+    outer.arcTo(ox + contentWidth, oy, ox + contentWidth, oy + contentHeight, or);
+    outer.arcTo(ox + contentWidth, oy + contentHeight, ox, oy + contentHeight, or);
+    outer.arcTo(ox, oy + contentHeight, ox, oy, or);
+    outer.arcTo(ox, oy, ox + contentWidth, oy, or);
+    outer.closePath();
+    outer.addPath(inner);
+    ctx.fill(outer, "evenodd");
+    ctx.restore();
+  }
   return output;
 }
 
 /** The export as PNG bytes. */
-export function exportPng(document: CaptureDocument, image: CanvasImageSource): Promise<Uint8Array> {
-  const output = composeExport(document, renderLayers(document, image));
+export function exportPng(document: CaptureDocument, image: CanvasImageSource, layers?: Layers): Promise<Uint8Array> {
+  const output = composeExport(document, renderLayers(document, image, undefined, layers));
   return new Promise((resolve, reject) => {
     output.toBlob((blob) => {
       if (!blob) return reject(new Error("The image couldn't be exported."));

@@ -34,6 +34,28 @@ export interface Backdrop {
   [key: string]: unknown;
 }
 
+/** A border around the content (docs/checks-and-extras.md, part 4). With
+ * a backdrop the backdrop's corner radius is used; `cornerRadius` is for a
+ * border without one. */
+export interface Border {
+  width: number;
+  color: string;
+  position: "inside" | "outside";
+  cornerRadius: number;
+  [key: string]: unknown;
+}
+
+/** A drop shadow without a backdrop (a backdrop has its own). */
+export interface Shadow {
+  offsetX: number;
+  offsetY: number;
+  blur: number;
+  opacity: number;
+  [key: string]: unknown;
+}
+
+export const MAX_BORDER = 40;
+
 export type StampSymbol = "check" | "cross" | "warning" | "question" | "star" | "heart" | "thumbsup" | "eyes" | "fire" | "hundred";
 export const STAMP_SYMBOLS: StampSymbol[] = ["check", "cross", "warning", "question", "star", "heart", "thumbsup", "eyes", "fire", "hundred"];
 /** How each stamp is drawn. */
@@ -124,9 +146,20 @@ export interface StampItem extends Base {
   symbol: StampSymbol;
 }
 
-export type Item = LineItem | RectItem | EllipseItem | StrokeItem | TextItem | StepItem | RedactItem | StampItem;
+/** One of Combine's images, a layer that can be moved: its file is `src`
+ * (`layers/<id>.png`) in the capture's folder. */
+export interface ImageItem extends Base {
+  type: "image";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  src: string;
+}
+
+export type Item = LineItem | RectItem | EllipseItem | StrokeItem | TextItem | StepItem | RedactItem | StampItem | ImageItem;
 export type ItemType = Item["type"];
-export const KNOWN_TYPES: ItemType[] = ["arrow", "line", "rect", "ellipse", "pen", "highlight", "text", "step", "blur", "pixelate", "stamp"];
+export const KNOWN_TYPES: ItemType[] = ["arrow", "line", "rect", "ellipse", "pen", "highlight", "text", "step", "blur", "pixelate", "stamp", "image"];
 
 export interface CaptureDocument {
   format: string;
@@ -134,6 +167,9 @@ export interface CaptureDocument {
   image: { width: number; height: number; scale: number; [key: string]: unknown };
   crop: Rect | null;
   backdrop: Backdrop | null;
+  /** Absent in documents written before part 4; left out when unset. */
+  border?: Border | null;
+  shadow?: Shadow | null;
   /** Items of newer versions are in here too, typed as known ones; they
    * fall through every switch on `type`. */
   items: Item[];
@@ -204,15 +240,41 @@ export function aspectRatio(aspect: string): number | null {
   return width > 0 && height > 0 ? width / height : null;
 }
 
+/** The border's width in whole pixels (1 to 40). */
+export function borderPixels(border: Border) {
+  return round(Math.min(MAX_BORDER, Math.max(1, border.width)));
+}
+
+/** The room a shadow needs: left, top, right, bottom. */
+export function shadowMargins(shadow: Shadow) {
+  const blur = round(Math.max(0, shadow.blur));
+  const x = round(shadow.offsetX);
+  const y = round(shadow.offsetY);
+  return { left: Math.max(0, blur - x), top: Math.max(0, blur - y), right: Math.max(0, blur + x), bottom: Math.max(0, blur + y) };
+}
+
+/** The corner radius of the content's frame: the backdrop's, else the
+ * border's. */
+export function frameRadius(document: CaptureDocument) {
+  return Math.max(0, document.backdrop ? document.backdrop.cornerRadius : Math.min(40, document.border?.cornerRadius ?? 0));
+}
+
 /** The export canvas (the vectors' "notes"): the content, or with a
  * backdrop the content plus padding, grown to the aspect ratio, with the
- * content centered. */
+ * content centered. An outside border makes the content 2 x its width
+ * bigger; without a backdrop a shadow adds its margins. contentX/Y is
+ * where the image itself sits (src-tauri/src/captures/document.rs has the
+ * same). */
 export function canvasOf(document: CaptureDocument): Canvas {
   const content = contentRect(document);
-  const contentWidth = round(content.width);
-  const contentHeight = round(content.height);
+  const border = document.border && document.border.position === "outside" ? borderPixels(document.border) : 0;
+  const contentWidth = round(content.width) + 2 * border;
+  const contentHeight = round(content.height) + 2 * border;
   const backdrop = document.backdrop;
-  if (!backdrop) return { width: contentWidth, height: contentHeight, contentX: 0, contentY: 0 };
+  if (!backdrop) {
+    const margins = document.shadow ? shadowMargins(document.shadow) : { left: 0, top: 0, right: 0, bottom: 0 };
+    return { width: contentWidth + margins.left + margins.right, height: contentHeight + margins.top + margins.bottom, contentX: margins.left + border, contentY: margins.top + border };
+  }
   const padding = round(Math.max(0, backdrop.padding));
   let width = contentWidth + 2 * padding;
   let height = contentHeight + 2 * padding;
@@ -222,7 +284,7 @@ export function canvasOf(document: CaptureDocument): Canvas {
     if (current < ratio) width = round(height * ratio);
     else if (current > ratio) height = round(width / ratio);
   }
-  return { width, height, contentX: Math.floor((width - contentWidth) / 2), contentY: Math.floor((height - contentHeight) / 2) };
+  return { width, height, contentX: Math.floor((width - contentWidth) / 2) + border, contentY: Math.floor((height - contentHeight) / 2) + border };
 }
 
 /** Steps numbered 1, 2, 3... in array order (after a delete). */
@@ -253,6 +315,7 @@ export const ID_LETTERS: Record<ItemType, string> = {
   blur: "b",
   pixelate: "x",
   stamp: "k",
+  image: "i",
 };
 
 export function newItemId(items: Item[], prefix: string) {
@@ -300,6 +363,7 @@ export function itemBounds(item: Item, measure: MeasureText = estimate): { x: nu
     case "ellipse":
     case "blur":
     case "pixelate":
+    case "image":
       return normalized(item);
     case "pen":
     case "highlight": {
@@ -442,4 +506,21 @@ export function defaultBackdrop(kind: BackdropKind): Backdrop {
     shadow: true,
     aspect: "auto",
   };
+}
+
+export const DEFAULT_BORDER: Border = { width: 8, color: "#000000", position: "outside", cornerRadius: 0 };
+export const DEFAULT_SHADOW: Shadow = { offsetX: 0, offsetY: 12, blur: 30, opacity: 0.4 };
+
+/** The layer files a document's image items need. */
+export function layerSources(document: CaptureDocument) {
+  return [...new Set(document.items.filter((item): item is ImageItem => item.type === "image").map((item) => item.src))];
+}
+
+/** Split's guides: an even grid of `rows` x `columns` over a canvas, as
+ * the inner lines (the user drags them from there). */
+export function gridGuides(width: number, height: number, rows: number, columns: number) {
+  const clamp = (value: number) => Math.max(1, Math.min(10, Math.round(value)));
+  const xs = Array.from({ length: clamp(columns) - 1 }, (_, index) => Math.round((width * (index + 1)) / clamp(columns)));
+  const ys = Array.from({ length: clamp(rows) - 1 }, (_, index) => Math.round((height * (index + 1)) / clamp(rows)));
+  return { xs, ys };
 }

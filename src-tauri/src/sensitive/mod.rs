@@ -6,7 +6,11 @@
 //! - images (up to 50 megapixels): the text the system's text recognition
 //!   finds (`text_reader::read_lines`: Windows OCR, Tesseract on Linux),
 //!   with each word's box;
-//! - text files up to 1 MB (clipboard text goes up as one): the text.
+//! - text files up to 1 MB (clipboard text goes up as one): the text;
+//!   any file passing the text rule (`files::is_text`), whatever its name;
+//! - PDFs, ZIP files and folders zipped on the way (`files`; the Mac repo's
+//!   docs/checks-and-extras.md, part 1): Upload As Is or Cancel, and for a
+//!   folder Leave Out These Files.
 //!
 //! The patterns are `patterns`. When something is found, an upload made by
 //! hand waits for the prompt (`src/windows/SensitivePrompt.tsx`): for an
@@ -17,6 +21,7 @@
 //! so the CLI) go on, and a notification says what was found. Looking never
 //! takes longer than `TIME_LIMIT`: past that the upload goes on.
 
+pub mod files;
 pub mod patterns;
 
 use std::collections::HashMap;
@@ -53,8 +58,6 @@ pub fn redaction_block(height: u32) -> u32 {
     height.max(PIXEL_BLOCK)
 }
 pub const WINDOW_PREFIX: &str = "sensitive-";
-/// Text formats read as text, besides `text/*`.
-const TEXT_EXTENSIONS: [&str; 16] = ["txt", "md", "json", "yaml", "yml", "env", "csv", "log", "ini", "toml", "xml", "conf", "cfg", "properties", "sh", "ps1"];
 
 /// One thing found in an image, in its pixels.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,10 +68,21 @@ pub struct Boxed {
     pub rect: [f64; 4],
 }
 
+/// What sort of file `Findings::File` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileType {
+    Pdf,
+    Zip,
+    /// A folder Aktar zips on the way: Leave Out These Files can make its
+    /// ZIP without what was found.
+    Folder,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Findings {
     Image { width: u32, height: u32, found: Vec<Boxed> },
     Text { text: String, matches: Vec<Match> },
+    File { name: String, file_type: FileType, found: Vec<files::FileFinding> },
 }
 
 impl Findings {
@@ -85,6 +99,14 @@ impl Findings {
                 seen.into_iter().map(|(kind, _)| kind).collect()
             }
             Findings::Text { matches, .. } => matches.iter().map(|found| found.kind).collect(),
+            Findings::File { found, .. } => found
+                .iter()
+                .flat_map(|finding| finding.kinds.iter())
+                .filter_map(|kind| match kind {
+                    files::FileKind::Pattern(kind) => Some(*kind),
+                    files::FileKind::AuthorName => None,
+                })
+                .collect(),
         }
     }
 
@@ -92,6 +114,7 @@ impl Findings {
         match self {
             Findings::Image { found, .. } => found.is_empty(),
             Findings::Text { matches, .. } => matches.is_empty(),
+            Findings::File { found, .. } => found.is_empty(),
         }
     }
 
@@ -105,22 +128,41 @@ impl Findings {
 enum Readable {
     Image,
     Text,
+    Pdf,
+    Zip,
+    Folder,
+}
+
+/// The first bytes of a file, for the text rule.
+fn sniff(path: &Path) -> Option<Vec<u8>> {
+    let mut prefix = Vec::with_capacity(files::TEXT_SNIFF_BYTES);
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path).ok()?, files::TEXT_SNIFF_BYTES as u64), &mut prefix).ok()?;
+    Some(prefix)
 }
 
 fn readable(path: &Path, filename: &str) -> Option<Readable> {
-    let size = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?.len();
-    let lower = filename.to_ascii_lowercase();
-    let (_, extension) = crate::util::split_extension(&lower);
-    let content_type = crate::output::content_type(&lower);
-    let text = content_type.starts_with("text/") || TEXT_EXTENSIONS.contains(&extension) || lower == ".env" || lower.starts_with(".env.");
-    if text {
-        return (size <= MAX_TEXT_BYTES).then_some(Readable::Text);
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.is_dir() {
+        return Some(Readable::Folder);
     }
+    if !metadata.is_file() {
+        return None;
+    }
+    let size = metadata.len();
+    let lower = filename.to_ascii_lowercase();
+    let content_type = crate::output::content_type(&lower);
     if content_type.starts_with("image/") && !content_type.contains("svg") {
         let (width, height) = image::image_dimensions(path).ok()?;
         return (u64::from(width) * u64::from(height) <= MAX_PIXELS).then_some(Readable::Image);
     }
-    None
+    if content_type == "application/pdf" || lower.ends_with(".pdf") {
+        return (size <= files::PDF_MAX_BYTES).then_some(Readable::Pdf);
+    }
+    if lower.ends_with(".zip") || content_type == "application/zip" {
+        return (size <= files::ZIP_MAX_BYTES).then_some(Readable::Zip);
+    }
+    // Any file that passes the text rule, whatever its name.
+    (size <= MAX_TEXT_BYTES && files::is_text(&sniff(path)?, size)).then_some(Readable::Text)
 }
 
 /// A word of the joined text: its line, its byte range and its box.
@@ -184,10 +226,13 @@ pub fn image_findings(lines: &[Vec<Word>]) -> Vec<Boxed> {
 pub fn scan(path: &Path, filename: &str) -> Option<Findings> {
     match readable(path, filename)? {
         Readable::Text => {
-            let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
+            let text = files::read_text_file(path)?;
             let matches = patterns::find(&text);
             Some(Findings::Text { text, matches })
         }
+        Readable::Pdf => Some(Findings::File { name: filename.to_string(), file_type: FileType::Pdf, found: files::scan_pdf_file(path)? }),
+        Readable::Zip => Some(Findings::File { name: filename.to_string(), file_type: FileType::Zip, found: files::scan_zip_file(path)? }),
+        Readable::Folder => Some(Findings::File { name: filename.to_string(), file_type: FileType::Folder, found: files::scan_folder(path)? }),
         Readable::Image => {
             let (width, height) = image::image_dimensions(path).ok()?;
             let lines = crate::text_reader::read_lines(path).ok()?;
@@ -227,6 +272,8 @@ fn group_count(group: Group, count: usize) -> String {
         Group::Iban => t!("{0} IBANs", count),
         Group::Phone if one => t!("1 phone number"),
         Group::Phone => t!("{0} phone numbers", count),
+        Group::AuthorName if one => t!("1 author name"),
+        Group::AuthorName => t!("{0} author names", count),
     }
 }
 
@@ -240,13 +287,13 @@ fn group_name(group: Group) -> String {
         Group::Card => t!("Card number"),
         Group::Iban => t!("IBAN"),
         Group::Phone => t!("Phone number"),
+        Group::AuthorName => t!("Author name"),
     }
 }
 
-/// "2 API keys and 1 email address".
-fn listed(kinds: &[Kind]) -> String {
-    let parts: Vec<String> = patterns::counts(kinds.iter().copied()).into_iter().map(|(group, count)| group_count(group, count)).collect();
-    match parts.as_slice() {
+/// "a, b and c".
+fn join_list(parts: &[String]) -> String {
+    match parts {
         [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => {
@@ -256,8 +303,88 @@ fn listed(kinds: &[Kind]) -> String {
     }
 }
 
+/// "2 API keys and 1 email address".
+fn listed(kinds: &[Kind]) -> String {
+    listed_groups(kinds.iter().map(|kind| kind.group()))
+}
+
+fn listed_groups(groups: impl IntoIterator<Item = Group>) -> String {
+    let mut counts: std::collections::BTreeMap<Group, usize> = std::collections::BTreeMap::new();
+    for group in groups {
+        *counts.entry(group).or_default() += 1;
+    }
+    let parts: Vec<String> = counts.into_iter().map(|(group, count)| group_count(group, count)).collect();
+    join_list(&parts)
+}
+
+/// At most 3 of `items` listed, then "and N more" in `more`'s words.
+fn at_most_three(items: &[String], more: impl Fn(String, usize) -> String) -> String {
+    if items.len() <= 3 {
+        return join_list(items);
+    }
+    let head = items[1..3].iter().fold(items[0].clone(), |list, item| t!("{0}, {1}", list, item));
+    more(head, items.len() - 3)
+}
+
+/// "build.zip has .env and 2 API keys in config/app.yml.", "report.pdf has
+/// 1 API key on page 3." (sensitive-files-vectors.json, "summary").
+fn file_sentence(name: &str, found: &[files::FileFinding]) -> String {
+    use files::Place;
+    let mut parts = Vec::new();
+    // Secret entries by their last path component.
+    let names: Vec<String> = found
+        .iter()
+        .filter(|finding| finding.by_name)
+        .filter_map(|finding| match &finding.place {
+            Place::Entry(entry) => Some(entry.rsplit('/').next().unwrap_or(entry).to_string()),
+            _ => None,
+        })
+        .collect();
+    if !names.is_empty() {
+        parts.push(at_most_three(&names, |list, more| t!("{0} and {1} more files", list, more)));
+    }
+    // Text in entries.
+    let entries: Vec<&files::FileFinding> = found.iter().filter(|finding| !finding.by_name && matches!(finding.place, Place::Entry(_))).collect();
+    if !entries.is_empty() {
+        let counts = listed_groups(entries.iter().flat_map(|finding| finding.kinds.iter().map(|kind| kind.group())));
+        parts.push(match entries.as_slice() {
+            [one] => match &one.place {
+                Place::Entry(entry) => t!("{0} in {1}", counts, entry),
+                _ => counts,
+            },
+            many => t!("{0} in {1} files", counts, many.len()),
+        });
+    }
+    // Pages.
+    let pages: Vec<&files::FileFinding> = found.iter().filter(|finding| matches!(finding.place, Place::Page(_))).collect();
+    if !pages.is_empty() {
+        let counts = listed_groups(pages.iter().flat_map(|finding| finding.kinds.iter().map(|kind| kind.group())));
+        let numbers: Vec<String> = pages
+            .iter()
+            .filter_map(|finding| match finding.place {
+                Place::Page(page) => Some(page.to_string()),
+                _ => None,
+            })
+            .collect();
+        parts.push(match numbers.as_slice() {
+            [one] => t!("{0} on page {1}", counts, one),
+            many => t!("{0} on pages {1}", counts, at_most_three(many, |list, more| t!("{0} and {1} more pages", list, more))),
+        });
+    }
+    // The document info.
+    let info: Vec<&files::FileFinding> = found.iter().filter(|finding| matches!(finding.place, Place::Metadata(_))).collect();
+    if !info.is_empty() {
+        let counts = listed_groups(info.iter().flat_map(|finding| finding.kinds.iter().map(|kind| kind.group())));
+        parts.push(t!("{0} in the document info", counts));
+    }
+    t!("{0} has {1}.", name, join_list(&parts))
+}
+
 /// "This image shows 2 API keys and 1 email address."
 pub fn sentence(findings: &Findings) -> String {
+    if let Findings::File { name, found, .. } = findings {
+        return file_sentence(name, found);
+    }
     let list = listed(&findings.kinds());
     if findings.is_image() {
         t!("This image shows {0}.", list)
@@ -417,6 +544,7 @@ pub enum Choice {
     Mask,
     AsIs,
     Cancel,
+    LeaveOut,
 }
 
 impl Choice {
@@ -427,6 +555,7 @@ impl Choice {
             "mask" => Some(Choice::Mask),
             "asIs" => Some(Choice::AsIs),
             "cancel" => Some(Choice::Cancel),
+            "leaveOut" => Some(Choice::LeaveOut),
             _ => None,
         }
     }
@@ -448,6 +577,10 @@ pub struct Request {
     pub filename: String,
     pub message: String,
     pub image: bool,
+    /// A PDF, ZIP or folder: no Blur or Mask.
+    pub file: bool,
+    /// A folder Aktar zips: Leave Out These Files.
+    pub leave_out: bool,
     pub items: Vec<FoundItem>,
     /// The boxes, as fractions of the image (x, y, width, height).
     pub boxes: Vec<[f64; 4]>,
@@ -480,8 +613,26 @@ fn request_for(findings: &Findings, filename: &str) -> Request {
                 items.push(FoundItem { label: group_name(found.kind.group()), excerpt: patterns::mask_one(&text[found.start..found.end]) });
             }
         }
+        Findings::File { found, .. } => {
+            for finding in found {
+                let place = match &finding.place {
+                    files::Place::Entry(entry) => entry.clone(),
+                    files::Place::Page(page) => t!("Page {0}", page),
+                    files::Place::Metadata(_) => t!("Document info"),
+                };
+                if finding.by_name {
+                    items.push(FoundItem { label: t!("Secret file"), excerpt: place });
+                    continue;
+                }
+                for (index, kind) in finding.kinds.iter().enumerate() {
+                    let detail = finding.value.clone().or_else(|| finding.excerpts.get(index).cloned()).unwrap_or_default();
+                    items.push(FoundItem { label: format!("{} ({place})", group_name(kind.group())), excerpt: detail });
+                }
+            }
+        }
     }
-    Request { filename: filename.to_string(), message: sentence(findings), image: findings.is_image(), items, boxes }
+    let leave_out = matches!(findings, Findings::File { file_type: FileType::Folder, .. });
+    Request { filename: filename.to_string(), message: sentence(findings), image: findings.is_image(), file: matches!(findings, Findings::File { .. }), leave_out, items, boxes }
 }
 
 /// A small PNG of the image for the prompt.
@@ -520,7 +671,7 @@ async fn ask(core: &SharedCore, request: Request, preview: Option<Vec<u8>>) -> C
     let built = WebviewWindowBuilder::new(&core.app, &label, WebviewUrl::App(format!("index.html#/sensitive?id={id}").into()))
         .title(format!("{} - Aktar", t!("Sensitive Info")))
         .background_color(crate::windows::background_color())
-        .inner_size(540.0, if image { 600.0 } else { 420.0 })
+        .inner_size(540.0, if image { 600.0 } else { 440.0 })
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -577,6 +728,8 @@ pub enum Verdict {
     Replaced { path: PathBuf, filename: String, capture_id: Option<String> },
     /// Stops here (Cancel, or Review in Editor, which opened the editor).
     Stop,
+    /// A folder's ZIP without these files (paths inside the folder).
+    LeaveOut(Vec<String>),
 }
 
 /// The check for one upload, when the setting is on. `automatic`: nobody
@@ -595,7 +748,7 @@ pub async fn check(core: &SharedCore, input: &UploadInput, path: &Path, filename
             let path = path.to_path_buf();
             tauri::async_runtime::spawn_blocking(move || preview(&path)).await.ok().flatten()
         }
-        Findings::Text { .. } => None,
+        Findings::Text { .. } | Findings::File { .. } => None,
     };
     let choice = ask(core, request_for(&findings, filename), preview).await;
     match (choice, &findings) {
@@ -626,6 +779,7 @@ pub async fn check(core: &SharedCore, input: &UploadInput, path: &Path, filename
                 Verdict::Stop
             }
         },
+        (Choice::LeaveOut, Findings::File { file_type: FileType::Folder, found, .. }) => Verdict::LeaveOut(files::left_out(found, &crate::folder_upload::name(path))),
         // A button that doesn't go with the kind (never shown): stop.
         _ => Verdict::Stop,
     }
@@ -686,6 +840,34 @@ mod tests {
     }
 
     #[test]
+    fn file_sentences_match_the_vectors() {
+        let vectors: Value = serde_json::from_str(include_str!("../../../docs/sensitive-files-vectors.json")).unwrap();
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        for fixture in vectors["fixtures"].as_array().unwrap() {
+            let Some(english) = fixture.get("summaryEnglish").and_then(Value::as_str) else { continue };
+            let file = fixture["file"].as_str().unwrap();
+            let name = file.rsplit('/').next().unwrap();
+            let findings = scan(&docs.join(file), name).unwrap();
+            assert_eq!(sentence(&findings), format!("{english}."), "{file}");
+        }
+        use files::{FileFinding, FileKind, Place};
+        let page = |page: u32| FileFinding { place: Place::Page(page), by_name: false, kinds: vec![FileKind::Pattern(Kind::Email)], value: None, excerpts: vec![] };
+        let many = Findings::File { name: "r.pdf".into(), file_type: FileType::Pdf, found: (1..=5).map(page).collect() };
+        assert_eq!(sentence(&many), "r.pdf has 5 email addresses on pages 1, 2, 3 and 2 more pages.");
+        let author = FileFinding { place: Place::Metadata("Author".into()), by_name: false, kinds: vec![FileKind::AuthorName], value: Some("Jane".into()), excerpts: vec![] };
+        let mixed = Findings::File { name: "r.pdf".into(), file_type: FileType::Pdf, found: vec![page(2), page(4), author] };
+        assert_eq!(sentence(&mixed), "r.pdf has 2 email addresses on pages 2 and 4 and 1 author name in the document info.");
+        let names = |count: usize| Findings::File {
+            name: "b.zip".into(),
+            file_type: FileType::Zip,
+            found: (0..count).map(|index| FileFinding { place: Place::Entry(format!("d/{index}.pem")), by_name: true, kinds: vec![], value: None, excerpts: vec![] }).collect(),
+        };
+        assert_eq!(sentence(&names(5)), "b.zip has 0.pem, 1.pem, 2.pem and 2 more files.");
+        let request = request_for(&names(1), "b.zip");
+        assert!(request.file && !request.leave_out && !request.image);
+    }
+
+    #[test]
     fn pixelates_like_the_editor() {
         let mut image = image::RgbaImage::from_fn(30, 20, |x, y| image::Rgba([(x * 8) as u8, (y * 10) as u8, 7, 255]));
         pixelate(&mut image, (2, 3, 14, 12), PIXEL_BLOCK);
@@ -743,8 +925,12 @@ mod tests {
         // Too big, or not text.
         std::fs::write(folder.join("big.txt"), vec![b'a'; MAX_TEXT_BYTES as usize + 1]).unwrap();
         assert!(scan(&folder.join("big.txt"), "big.txt").is_none());
-        std::fs::write(folder.join("data.bin"), b"AKIA").unwrap();
+        std::fs::write(folder.join("data.bin"), b"AKIA\0\x01").unwrap();
         assert!(scan(&folder.join("data.bin"), "data.bin").is_none());
+        // Text whatever its name (docs/checks-and-extras.md, part 1).
+        std::fs::write(folder.join("settings.whatever"), format!("password: {}", "hunter2hunter2")).unwrap();
+        let Some(Findings::Text { matches, .. }) = scan(&folder.join("settings.whatever"), "settings.whatever") else { panic!("not read as text") };
+        assert_eq!(matches.len(), 1);
         let _ = std::fs::remove_dir_all(folder);
     }
 }

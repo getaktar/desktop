@@ -3,15 +3,32 @@
 // still. Drag an area (Space moves it, Shift squares it), click a window,
 // F or Enter for the whole monitor, R for the last area, C copies the
 // color under the pointer, M measures, S starts a scrolling capture of
-// the area (not on Wayland), arrows nudge, Esc cancels. Every
-// coordinate here is a still pixel (physical pixels, what gets saved).
+// the area (not on Wayland), arrows nudge, Esc cancels. V switches to
+// record mode (the Mac repo's docs/screen-recording.md): the area, the
+// window clicked or the whole monitor is recorded, with Options for the
+// frame rate, sound and cursor. Every coordinate here is a still pixel
+// (physical pixels, what gets saved).
 
-import { Button, Tooltip } from "@fluentui/react-components";
-import { ArrowAutofitHeightRegular, CopyRegular, DismissRegular, EditRegular, PinRegular, SaveRegular, ArrowUploadRegular, CheckmarkRegular, TextNumberListLtrRegular } from "@fluentui/react-icons";
+import { Button, Menu, MenuGroupHeader, MenuItemCheckbox, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Tooltip } from "@fluentui/react-components";
+import {
+  ArrowAutofitHeightRegular,
+  ArrowUploadRegular,
+  CameraRegular,
+  CheckmarkRegular,
+  CopyRegular,
+  DismissRegular,
+  EditRegular,
+  OptionsRegular,
+  PinRegular,
+  RecordRegular,
+  SaveRegular,
+  TextNumberListLtrRegular,
+} from "@fluentui/react-icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { capturesApi, type Area, type OverlayAction, type OverlayInfo } from "../../lib/captures";
 import { useI18n } from "../../lib/i18n";
+import { useCameras, useKeystrokesToggle, useRecordingOptions } from "../settings/Recording";
 
 type Point = { x: number; y: number };
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -66,12 +83,22 @@ export default function Overlay() {
   const [ruler, setRuler] = useState<{ on: boolean; from: Point | null; to: Point | null }>({ on: false, from: null, to: null });
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recordMode, setRecordMode] = useState(false);
   const gesture = useRef<Gesture>({ kind: "none" });
   const shift = useRef(false);
   const focused = useRef(false);
 
   // CSS pixels to still pixels.
-  const ratio = info ? info.width / window.innerWidth : 1;
+  // The window can still be 0 wide when the page first draws (Wayland
+  // sizes it after mapping), so its width is followed, not read once.
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const resized = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", resized);
+    resized();
+    return () => window.removeEventListener("resize", resized);
+  }, []);
+  const ratio = info && viewportWidth > 0 ? info.width / viewportWidth : 1;
   const toStill = useCallback((clientX: number, clientY: number): Point => ({ x: Math.floor(clientX * ratio), y: Math.floor(clientY * ratio) }), [ratio]);
 
   useEffect(() => {
@@ -87,6 +114,7 @@ export default function Overlay() {
       canvas.height = loaded.height;
       canvas.getContext("2d")!.putImageData(new ImageData(data, loaded.width, loaded.height), 0, 0);
       setInfo(loaded);
+      setRecordMode(loaded.record && loaded.recordAvailable);
       await capturesApi.overlayReady();
     })().catch(() => capturesApi.overlayCancel());
     return () => {
@@ -111,12 +139,12 @@ export default function Overlay() {
       setBusy(true);
       try {
         if (scrolling) await capturesApi.scrollStart(taken);
-        else await capturesApi.overlayFinish(taken, action as OverlayAction);
+        else await capturesApi.overlayFinish(taken, recordMode && action === "default" ? "record" : (action as OverlayAction));
       } catch {
         capturesApi.overlayCancel();
       }
     },
-    [busy, info, showToast, t],
+    [busy, info, recordMode, showToast, t],
   );
 
   const fullScreen = useCallback(() => info && finish({ x: 0, y: 0, width: info.width, height: info.height }, "default"), [info, finish]);
@@ -378,7 +406,11 @@ export default function Overlay() {
           setRuler((current) => ({ on: !current.on, from: null, to: null }));
           setArea(null);
           break;
+        case "v":
+          if (info.recordAvailable) setRecordMode((current) => !current);
+          break;
         case "s":
+          if (recordMode) break;
           if (area) finish(area, "scroll");
           else showToast(t("Select the area to scroll first."));
           break;
@@ -395,7 +427,7 @@ export default function Overlay() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [info, busy, area, cursor, ruler.on, finish, fullScreen, showToast, t]);
+  }, [info, busy, area, cursor, ruler.on, recordMode, finish, fullScreen, showToast, t]);
 
   const css = (value: number) => value / ratio;
   const color = colorAt(cursor);
@@ -466,7 +498,15 @@ export default function Overlay() {
       )}
       {selected && (
         <div className="overlay-toolbar" style={toolbarStyle} onPointerDown={(event) => event.stopPropagation()}>
-          {info?.scrolling ? (
+          {recordMode ? (
+            <>
+              {button("record", t("Record"), <RecordRegular />, true)}
+              <RecordingOptionsMenu />
+              <Tooltip content={t("Screenshot")} relationship="label">
+                <Button appearance="subtle" icon={<CameraRegular />} onClick={() => setRecordMode(false)} aria-label={t("Screenshot")} />
+              </Tooltip>
+            </>
+          ) : info?.scrolling ? (
             button("scroll", t("Scrolling Capture"), <ArrowAutofitHeightRegular />, true)
           ) : (
             <>
@@ -485,6 +525,11 @@ export default function Overlay() {
                     <Button appearance="subtle" icon={<ArrowAutofitHeightRegular />} disabled aria-label={t("Scrolling Capture (Not available on Wayland)")} />
                   </Tooltip>
                 )}
+              {info?.recordAvailable && !steps && (
+                <Tooltip content={t("Record screen")} relationship="label">
+                  <Button appearance="subtle" icon={<RecordRegular />} onClick={() => setRecordMode(true)} aria-label={t("Record screen")} />
+                </Tooltip>
+              )}
             </>
           )}
           <Tooltip content={t("Cancel")} relationship="label">
@@ -509,6 +554,119 @@ export default function Overlay() {
       {toast && <div className="overlay-toast">{toast}</div>}
       {ruler.on && !ruler.from && <div className="overlay-toast">{t("Ruler: drag to measure. M to leave.")}</div>}
       {info?.scrolling && !area && !toast && !ruler.on && <div className="overlay-toast">{t("Select the area to scroll, then press Enter.")}</div>}
+      {recordMode && !area && !toast && !ruler.on && (
+        <div className="overlay-toast">
+          {info?.windowMode
+            ? t("Screen recording: pick an area or a window, or press F for the whole screen. V for a screenshot.")
+            : t("Screen recording: pick an area, or press F for the whole screen. V for a screenshot.")}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Record mode's Options: the format, the frame rate, the sound, the
+ * cursor and what's drawn into the recording (the same settings as
+ * Settings > Screen Recording). */
+function RecordingOptionsMenu() {
+  const { t } = useI18n();
+  const { options, change } = useRecordingOptions();
+  const cameras = useCameras();
+  const keystrokes = useKeystrokesToggle(options, change);
+  if (!options) return null;
+  const { settings, capabilities, microphones } = options;
+  const gif = settings.format === "gif";
+  const checked = {
+    format: [settings.format],
+    frameRate: [String(settings.frameRate)],
+    microphone: [gif ? "" : (settings.microphone ?? "")],
+    webcam: [settings.webcam ?? ""],
+    toggles: [
+      settings.systemAudio && !gif ? "systemAudio" : "",
+      settings.showsCursor ? "showsCursor" : "",
+      settings.showClicks ? "showClicks" : "",
+      settings.highlightCursor ? "highlightCursor" : "",
+      settings.showKeystrokes ? "showKeystrokes" : "",
+    ].filter(Boolean),
+  };
+  return (
+    <>
+    {keystrokes.dialog}
+    <Menu
+      checkedValues={checked}
+      onCheckedValueChange={(_, data) => {
+        if (data.name === "format") change({ format: data.checkedItems[0] as typeof settings.format });
+        else if (data.name === "frameRate") change({ frameRate: Number(data.checkedItems[0]) });
+        else if (data.name === "microphone") change({ microphone: data.checkedItems[0] || null });
+        else if (data.name === "webcam") change({ webcam: data.checkedItems[0] || null });
+        else if (data.name === "toggles") {
+          const on = (name: string) => data.checkedItems.includes(name);
+          change({ systemAudio: gif ? settings.systemAudio : on("systemAudio"), showsCursor: on("showsCursor"), showClicks: on("showClicks"), highlightCursor: on("highlightCursor") });
+          if (on("showKeystrokes") !== settings.showKeystrokes) keystrokes.request(on("showKeystrokes"));
+        }
+      }}
+    >
+      <MenuTrigger disableButtonEnhancement>
+        <Tooltip content={t("Options")} relationship="label">
+          <Button appearance="subtle" icon={<OptionsRegular />} aria-label={t("Options")} />
+        </Tooltip>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          <MenuGroupHeader>{t("Format")}</MenuGroupHeader>
+          <MenuItemRadio name="format" value="video">
+            {t("Video (MP4)")}
+          </MenuItemRadio>
+          <MenuItemRadio name="format" value="gif">
+            GIF
+          </MenuItemRadio>
+          <MenuGroupHeader>{t("Frame rate")}</MenuGroupHeader>
+          {capabilities.frameRates.map((rate) => (
+            <MenuItemRadio key={rate} name="frameRate" value={String(rate)}>
+              {t("{0} fps", rate)}
+            </MenuItemRadio>
+          ))}
+          <MenuGroupHeader>{t("Microphone")}</MenuGroupHeader>
+          <MenuItemRadio name="microphone" value="">
+            {t("Off")}
+          </MenuItemRadio>
+          {microphones.map((microphone) => (
+            <MenuItemRadio key={microphone.id} name="microphone" value={microphone.id} disabled={gif}>
+              {microphone.name}
+            </MenuItemRadio>
+          ))}
+          <MenuGroupHeader>{t("Webcam")}</MenuGroupHeader>
+          <MenuItemRadio name="webcam" value="">
+            {t("Off")}
+          </MenuItemRadio>
+          {cameras.map((camera) => (
+            <MenuItemRadio key={camera} name="webcam" value={camera}>
+              {camera}
+            </MenuItemRadio>
+          ))}
+          <MenuGroupHeader>{t("Options")}</MenuGroupHeader>
+          <MenuItemCheckbox name="toggles" value="systemAudio" disabled={gif}>
+            {t("System Audio")}
+          </MenuItemCheckbox>
+          <MenuItemCheckbox name="toggles" value="showsCursor">
+            {t("Show the Cursor")}
+          </MenuItemCheckbox>
+          {capabilities.inputEvents && (
+            <>
+              <MenuItemCheckbox name="toggles" value="showClicks">
+                {t("Show Clicks")}
+              </MenuItemCheckbox>
+              <MenuItemCheckbox name="toggles" value="highlightCursor">
+                {t("Highlight the Cursor")}
+              </MenuItemCheckbox>
+              <MenuItemCheckbox name="toggles" value="showKeystrokes">
+                {t("Show Keystrokes")}
+              </MenuItemCheckbox>
+            </>
+          )}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+    </>
   );
 }

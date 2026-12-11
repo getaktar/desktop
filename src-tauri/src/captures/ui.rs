@@ -31,7 +31,7 @@ const MARGIN: f64 = 16.0;
 static QUICK_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static PINS: AtomicUsize = AtomicUsize::new(0);
 
-fn query_value(value: &str) -> String {
+pub fn query_value(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
@@ -69,6 +69,47 @@ pub fn open_editor(app: &AppHandle, capture_id: &str, record_id: Option<&str>) {
                 let _ = window.set_focus();
             }
             Err(error) => log::error!("Could not open the editor: {error}"),
+        }
+    });
+}
+
+pub const VIDEO_EDITOR_PREFIX: &str = "video-editor-";
+
+/// The trim editor for a recording (the Mac repo's
+/// docs/recording-tools.md, part 3); with `record_id` (Edit Again), saving
+/// replaces that upload's file. One per capture.
+pub fn open_video_editor(app: &AppHandle, capture_id: &str, record_id: Option<&str>) {
+    if !super::is_capture_id(capture_id) {
+        return;
+    }
+    let app = app.clone();
+    let capture_id = capture_id.to_string();
+    let record_id = record_id.map(str::to_string);
+    tauri::async_runtime::spawn(async move {
+        crate::panel::hide(&app);
+        let label = format!("{VIDEO_EDITOR_PREFIX}{}", capture_id.to_ascii_lowercase());
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            return;
+        }
+        let mut route = format!("index.html#/video-editor?capture={}", query_value(&capture_id));
+        if let Some(record) = &record_id {
+            route.push_str(&format!("&record={}", query_value(record)));
+        }
+        let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
+            .title(format!("{} - Aktar", t!("Edit Video")))
+            .background_color(crate::windows::background_color())
+            .inner_size(1100.0, 720.0)
+            .min_inner_size(760.0, 520.0)
+            .center()
+            .build();
+        match built {
+            Ok(window) => {
+                let _ = window.set_focus();
+            }
+            Err(error) => log::error!("Could not open the trim editor: {error}"),
         }
     });
 }
@@ -329,11 +370,20 @@ pub async fn countdown(app: &AppHandle, seconds: u32) {
 /// copy named like the capture, so the other app gets a proper name).
 pub fn drag_out(app: &AppHandle, window: &WebviewWindow, capture_id: &str) -> Result<(), String> {
     let core = crate::core::core(app);
-    let source = core.captures.current_image(capture_id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
     let created_at = core.captures.list().into_iter().find(|(id, _)| id == capture_id).map_or(0, |(_, at)| at);
     let folder = std::env::temp_dir().join("Aktar").join("drag").join(capture_id);
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let copy = folder.join(super::capture_filename(created_at));
+    // A recording drags its video, named as it's uploaded.
+    // A GIF recording drags its GIF once it was made (Copy or Save made it).
+    let video = core.captures.current_video(capture_id).map(|video| core.captures.gif(capture_id).unwrap_or(video));
+    let (source, name) = match video {
+        Some(video) => {
+            let extension = video.extension().and_then(|extension| extension.to_str()).unwrap_or("mp4").to_string();
+            (video, crate::recording::filename(created_at, &extension))
+        }
+        None => (core.captures.current_image(capture_id).ok_or_else(|| t!("This capture is no longer on this PC."))?, super::capture_filename(created_at)),
+    };
+    let copy = folder.join(name);
     std::fs::copy(&source, &copy).map_err(|error| error.to_string())?;
     let window = window.clone();
     app.run_on_main_thread(move || {
