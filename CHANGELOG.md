@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-11
+
 ### Added
 
 - Widgets on the Windows 11 Widgets Board (the Mac repo's
