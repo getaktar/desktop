@@ -16,7 +16,7 @@ pub const TEMPLATE: &str = include_str!("../../resources/share-page.html");
 /// SHA-256 of `TEMPLATE`, as `shasum -a 256 docs/share-page/template.html`
 /// prints it in the Mac repo.
 #[cfg(test)]
-const TEMPLATE_SHA256: &str = "57a77ef4e3ef03aee679612fe482603cd5511325adcc6d9c260f4af0e66355fc";
+const TEMPLATE_SHA256: &str = "c90f5431edb0d2600fb103fc6f3e64f4a62c242b5f2c5d74d75bb718f75541bd";
 
 /// How a page is uploaded: it opens in the browser (no
 /// Content-Disposition), and isn't cached for long, since Replace File
