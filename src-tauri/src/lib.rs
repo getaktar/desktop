@@ -385,6 +385,7 @@ pub fn run() {
             link_health::link_health_overview,
             link_health::check_links_now,
             link_health::link_health_forget,
+            link_health::link_health_ignore,
             captures::commands::editor_layer,
             captures::commands::editor_split,
             captures::commands::pin_menu,

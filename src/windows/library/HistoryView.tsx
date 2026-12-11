@@ -87,6 +87,7 @@ import {
 import { ShortLinkSection } from "./ShortLinkSection";
 import { HistoryLayouts } from "./HistoryLayouts";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
+import { BrokenLinksPage, brokenRowLabel } from "./BrokenLinksPage";
 
 /** What the History list is narrowed to from the Library sidebar. */
 export type LibraryFilter = { kind: "starred" } | { kind: "broken" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
@@ -539,8 +540,23 @@ export function HistoryView({
   };
 
   return (
-    <div className={layout === "standard" ? "library-content-and-detail" : "library-layout"} hidden={!active}>
-      {layout !== "standard" ? (
+    <div className={layout === "standard" && filter?.kind !== "broken" ? "library-content-and-detail" : "library-layout"} hidden={!active}>
+      {filter?.kind === "broken" ? (
+        <BrokenLinksPage
+          records={records}
+          health={linkHealth}
+          destinations={destinations}
+          settings={settings}
+          onReplace={(record) => void replace(record)}
+          onRemove={(record) => void removeFromHistory([record])}
+          onZoom={setZoomed}
+          onContextMenu={(record, event) => {
+            event.preventDefault();
+            if (!selection.selected.has(record.id)) selection.set([record.id]);
+            setContextMenu({ x: event.clientX, y: event.clientY, items: recordMenu(record) });
+          }}
+        />
+      ) : layout !== "standard" ? (
         <HistoryLayouts
           layout={layout}
           onLayout={onLayout}
@@ -597,23 +613,6 @@ export function HistoryView({
         ) : (
           <>
             {filterLabelText && <FilterChip label={filterLabelText} onClear={onClearFilter} />}
-            {filter?.kind === "broken" && (
-              <div className="link-health-bar">
-                <Button
-                  size="small"
-                  disabled={linkHealth.running}
-                  icon={linkHealth.running ? <Spinner size="extra-tiny" /> : undefined}
-                  onClick={() => void linkHealthApi.checkNow().catch((error) => setLibraryError(errorMessage(error)))}
-                >
-                  {linkHealth.running ? t("Checking {0} of {1}…", linkHealth.done, linkHealth.total) : t("Check Links Now")}
-                </Button>
-                {linkHealth.lastRun && !linkHealth.running && (
-                  <Text size={200} className="secondary">
-                    {t("Last checked {0}", formatDateTime(linkHealth.lastRun, locale))}
-                  </Text>
-                )}
-              </div>
-            )}
             <div className="search-row search-row-with-help">
               <SearchBox
                 ref={searchBox}
@@ -941,6 +940,8 @@ function RecordRow(props: {
   onMouseDown: (event: React.MouseEvent) => void;
   onContextMenu: (event: React.MouseEvent) => void;
 }) {
+  const { t } = useI18n();
+  const brokenLabel = brokenRowLabel(props.health, t);
   return (
     <div
       id={`record-${props.record.id}`}
@@ -975,6 +976,7 @@ function RecordRow(props: {
           <SnippetLine snippet={props.snippet} />
         ) : (
           <Text size={200} className="secondary ellipsis">
+            {brokenLabel && <span className="broken-row-inline">{brokenLabel} · </span>}
             {props.subtitle}
           </Text>
         )}

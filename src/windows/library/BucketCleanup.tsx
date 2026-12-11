@@ -8,6 +8,12 @@ import {
   Checkbox,
   Dialog,
   DialogActions,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  ToggleButton,
   DialogBody,
   DialogContent,
   DialogSurface,
@@ -17,15 +23,17 @@ import {
   TabList,
   Text,
 } from "@fluentui/react-components";
+import { BroomRegular, ChevronDownRegular, WarningRegular } from "@fluentui/react-icons";
 import { invoke } from "@tauri-apps/api/core";
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "../../components/Dialogs";
 import { api, errorMessage, usesTrash, type DestinationConfig } from "../../lib/api";
-import { deleteMessage, formatBytes, formatDateTime } from "../../lib/format";
-import { useTauriEvent } from "../../lib/hooks";
+import { deleteMessage, fileKind, formatBytes, formatDateTime, shortDay } from "../../lib/format";
+import { useHistory, useTauriEvent } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { libraryApi, libraryEvents, newOperationId, type BulkProgress } from "../../lib/library";
+import { kindGroupLabel, type KindGroup } from "./LayoutBits";
 
 /** Destinations Clean Up… shows for: a backend that lists, with keys of
  * Aktar's own (not custom uploaders, Imgur, Immich, Nextcloud, pCloud or
@@ -66,6 +74,8 @@ interface ScanResult {
   orphans: CleanupObject[];
   missing: MissingRecord[];
   largest: CleanupObject[];
+  /** Every file the sections look at, for Filters. */
+  files: CleanupObject[];
   /** Share pages and captions no record knows, by the file they belong to: deleted with it. */
   sidecars: Record<string, string[]>;
 }
@@ -75,7 +85,53 @@ interface Checked {
   unchecked: string[];
 }
 
-type Section = "duplicates" | "orphans" | "missing" | "largest";
+type Section = "filters" | "duplicates" | "orphans" | "missing" | "largest";
+
+/** What the Filters tab narrows the bucket to; every match is selected,
+ * starred files left out. */
+export interface CleanupFilters {
+  folder: string | null;
+  olderThanDays: number | null;
+  largerThanMB: number | null;
+  kind: KindGroup | null;
+  onlyNotInLibrary: boolean;
+}
+
+const noFilters: CleanupFilters = { folder: null, olderThanDays: null, largerThanMB: null, kind: null, onlyNotInLibrary: false };
+
+/** A bucket key's kind, from its extension (bucket objects have no recorded type). */
+function keyKind(key: string): KindGroup {
+  switch (fileKind(key)) {
+    case "image":
+      return "images";
+    case "video":
+      return "videos";
+    case "pdf":
+    case "text":
+      return "docs";
+    case "archive":
+      return "archives";
+    default:
+      return "other";
+  }
+}
+
+const nameOf = (key: string) => key.slice(key.lastIndexOf("/") + 1);
+const folderOf = (key: string) => (key.includes("/") ? key.slice(0, key.lastIndexOf("/") + 1) : "");
+
+function matches(object: CleanupObject, filters: CleanupFilters, now: number) {
+  if (filters.folder !== null && !object.key.startsWith(filters.folder)) return false;
+  if (filters.olderThanDays !== null && object.lastModified !== null && object.lastModified > now - filters.olderThanDays * 86_400_000) return false;
+  if (filters.largerThanMB !== null && object.size < filters.largerThanMB * 1_000_000) return false;
+  if (filters.onlyNotInLibrary && object.recordId) return false;
+  if (filters.kind !== null && keyKind(object.key) !== filters.kind) return false;
+  return true;
+}
+
+interface LibraryInfo {
+  starred: boolean;
+  noteLinks: number;
+}
 
 const cleanupApi = {
   scan: (operationId: string, destinationId: string) => invoke<ScanResult | null>("cleanup_scan", { operationId, destinationId }),
@@ -97,6 +153,7 @@ function withoutKeys(result: ScanResult, gone: Set<string>): ScanResult {
     orphans: result.orphans.filter(keep),
     missing: result.missing,
     largest: result.largest.filter(keep),
+    files: result.files.filter(keep),
     sidecars: Object.fromEntries(Object.entries(result.sidecars).filter(([key]) => !gone.has(key))),
   };
 }
@@ -115,11 +172,29 @@ function newestGroup(identical: boolean, objects: CleanupObject[]): DuplicateGro
   return { identical, objects, allButNewest: objects.filter((object) => object !== newest && !object.recordId).map((object) => object.key) };
 }
 
-export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: { destination: DestinationConfig; open: boolean; onClose: () => void; onDeleted: () => void }) {
+export function BucketCleanupDialog({
+  destination,
+  open,
+  onClose,
+  onDeleted,
+  initialFilters,
+  openedFrom,
+}: {
+  destination: DestinationConfig;
+  open: boolean;
+  onClose: () => void;
+  onDeleted: () => void;
+  /** Filters set before the scan, e.g. from the Storage map. */
+  initialFilters?: Partial<CleanupFilters>;
+  /** Shown next to the filters: where Clean Up was opened from. */
+  openedFrom?: string;
+}) {
   const { t, locale } = useI18n();
+  const [history] = useHistory();
   const [result, setResult] = useState<ScanResult | null>(null);
   const [scanning, setScanning] = useState<{ operationId: string; listed: number } | null>(null);
-  const [section, setSection] = useState<Section>("duplicates");
+  const [section, setSection] = useState<Section>("filters");
+  const [filters, setFilters] = useState<CleanupFilters>({ ...noFilters, ...initialFilters });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedMissing, setSelectedMissing] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState<number | null>(null);
@@ -139,7 +214,8 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
       const scanned = await cleanupApi.scan(operationId, destination.id);
       if (scanned) {
         setResult(scanned);
-        setSelected(new Set());
+        if (section === "filters") selectFiltered(scanned.files, filters);
+        else setSelected(new Set());
         setSelectedMissing(new Set());
       }
     } catch (failure) {
@@ -147,6 +223,16 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
     }
     setScanning(null);
   };
+
+  // Opened from another view with filters set: scan right away, once.
+  const autoScanned = useRef(false);
+  useEffect(() => {
+    if (open && openedFrom && !autoScanned.current) {
+      autoScanned.current = true;
+      void scan();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, openedFrom]);
 
   const close = () => {
     if (scanning) void libraryApi.cancel(scanning.operationId);
@@ -165,8 +251,46 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
       return next;
     });
 
+  /** Starred state and how many notes link to each key this destination's history knows. */
+  const library = useMemo(() => {
+    const notes = history.map((record) => record.note ?? "").filter((note) => note !== "");
+    const infos = new Map<string, LibraryInfo>();
+    for (const record of history) {
+      if (record.destinationId !== destination.id) continue;
+      const link = record.shareUrl ?? record.publicUrl ?? "";
+      infos.set(record.objectKey, { starred: Boolean(record.starredAt), noteLinks: link ? notes.filter((note) => note.includes(link)).length : 0 });
+    }
+    return infos;
+  }, [history, destination.id]);
+
+  const filteredOf = (files: CleanupObject[], current: CleanupFilters) => {
+    const now = Date.now();
+    return files.filter((object) => matches(object, current, now));
+  };
+  const filtered = result ? filteredOf(result.files, filters) : [];
+
+  /** Selects what the filters match, starred files left out. */
+  const selectFiltered = (files: CleanupObject[], current: CleanupFilters) =>
+    setSelected(new Set(filteredOf(files, current).filter((object) => !library.get(object.key)?.starred).map((object) => object.key)));
+
+  const setFilter = (change: Partial<CleanupFilters>) => {
+    const next = { ...filters, ...change };
+    setFilters(next);
+    if (result) selectFiltered(result.files, next);
+  };
+
+  /** The first path segments in the bucket, for the folder filter. */
+  const topFolders = useMemo(() => {
+    const folders = new Set<string>();
+    for (const object of result?.files ?? []) {
+      const slash = object.key.indexOf("/");
+      if (slash > 0) folders.add(object.key.slice(0, slash + 1));
+    }
+    return [...folders].sort().slice(0, 30);
+  }, [result]);
+
   const sizes = new Map<string, number>();
-  for (const object of result ? result.largest.concat(result.orphans, result.duplicates.flatMap((group) => group.objects)) : []) sizes.set(object.key, object.size);
+  for (const object of result ? result.files.concat(result.largest, result.orphans, result.duplicates.flatMap((group) => group.objects)) : []) sizes.set(object.key, object.size);
   const selectedSize = [...selected].reduce((sum, key) => sum + (sizes.get(key) ?? 0), 0);
 
   const check = async (index: number) => {
@@ -234,9 +358,102 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
     </div>
   );
 
+  const chip = (label: string, active: boolean, items: { label: string; onClick: () => void }[]) => (
+    <Menu>
+      <MenuTrigger disableButtonEnhancement>
+        <Button size="small" shape="circular" appearance={active ? "primary" : "secondary"} icon={<ChevronDownRegular />} iconPosition="after">
+          {label}
+        </Button>
+      </MenuTrigger>
+      <MenuPopover>
+        <MenuList>
+          {items.map((item) => (
+            <MenuItem key={item.label} onClick={item.onClick}>
+              {item.label}
+            </MenuItem>
+          ))}
+        </MenuList>
+      </MenuPopover>
+    </Menu>
+  );
+
+  const libraryStatus = (key: string) => {
+    const info = library.get(key);
+    if (!info) return <Text className="secondary">{t("Not in Library")}</Text>;
+    if (info.starred) return <Text className="secondary">{t("Starred · kept")}</Text>;
+    if (info.noteLinks > 0)
+      return <Text className="cleanup-warning">{info.noteLinks === 1 ? t("In Library · link in a note") : t("In Library · link in {0} notes", info.noteLinks)}</Text>;
+    return <Text>{t("In Library")}</Text>;
+  };
+
+  const filtersContent = () => {
+    const linked = filtered.filter((object) => selected.has(object.key) && (library.get(object.key)?.noteLinks ?? 0) > 0);
+    const kinds: KindGroup[] = ["images", "videos", "docs", "archives", "other"];
+    return (
+      <>
+        <div className="cleanup-filters">
+          {chip(filters.folder !== null ? t("Folder: {0}", filters.folder) : t("Folder: All"), filters.folder !== null, [
+            { label: t("All Folders"), onClick: () => setFilter({ folder: null }) },
+            ...topFolders.map((folder) => ({ label: folder, onClick: () => setFilter({ folder }) })),
+          ])}
+          {chip(filters.olderThanDays !== null ? t("Older than {0} days", filters.olderThanDays) : t("Any age"), filters.olderThanDays !== null, [
+            { label: t("Any age"), onClick: () => setFilter({ olderThanDays: null }) },
+            ...[30, 90, 180, 365].map((days) => ({ label: t("Older than {0} days", days), onClick: () => setFilter({ olderThanDays: days }) })),
+          ])}
+          {chip(filters.largerThanMB !== null ? t("Larger than {0} MB", filters.largerThanMB) : t("Any size"), filters.largerThanMB !== null, [
+            { label: t("Any size"), onClick: () => setFilter({ largerThanMB: null }) },
+            ...[10, 50, 100, 500].map((size) => ({ label: t("Larger than {0} MB", size), onClick: () => setFilter({ largerThanMB: size }) })),
+          ])}
+          {chip(filters.kind !== null ? kindGroupLabel(filters.kind, t) : t("Type: All"), filters.kind !== null, [
+            { label: t("All"), onClick: () => setFilter({ kind: null }) },
+            ...kinds.map((kind) => ({ label: kindGroupLabel(kind, t), onClick: () => setFilter({ kind }) })),
+          ])}
+          <ToggleButton size="small" shape="circular" checked={filters.onlyNotInLibrary} onClick={() => setFilter({ onlyNotInLibrary: !filters.onlyNotInLibrary })}>
+            {t("Not in Library")}
+          </ToggleButton>
+          {openedFrom && (
+            <Text size={200} className="secondary cleanup-opened-from">
+              {openedFrom}
+            </Text>
+          )}
+        </div>
+        {filtered.length === 0 ? (
+          <Text className="secondary">{t("Nothing matches these filters.")}</Text>
+        ) : (
+          table(
+            filtered.map((object) => (
+              <tr key={object.key} className={library.get(object.key)?.starred ? "cleanup-starred" : undefined}>
+                <td>
+                  <Checkbox checked={selected.has(object.key)} onChange={(_, data) => toggle(object.key, Boolean(data.checked))} aria-label={object.key} />
+                </td>
+                <td className="cleanup-key">{nameOf(object.key)}</td>
+                <td className="cleanup-folder">{folderOf(object.key)}</td>
+                <td>{formatBytes(object.size, locale)}</td>
+                <td className="secondary">{object.lastModified ? shortDay(object.lastModified, locale, t) : ""}</td>
+                <td>{libraryStatus(object.key)}</td>
+              </tr>
+            )),
+          )
+        )}
+        {linked.length > 0 && (
+          <div className="cleanup-warning inline-row">
+            <WarningRegular />
+            <Text className="cleanup-warning">
+              {(library.get(linked[0].key)?.noteLinks ?? 0) === 1
+                ? t("Deleting breaks these links for good. {0} is linked from a note in your Library.", nameOf(linked[0].key))
+                : t("Deleting breaks these links for good. {0} is linked from {1} notes in your Library.", nameOf(linked[0].key), library.get(linked[0].key)?.noteLinks ?? 0)}
+            </Text>
+          </div>
+        )}
+      </>
+    );
+  };
+
   const content = () => {
     if (!result) return null;
     switch (section) {
+      case "filters":
+        return filtersContent();
       case "duplicates":
         return result.duplicates.length === 0 ? (
           <Text className="secondary">{t("No duplicates found.")}</Text>
@@ -321,7 +538,23 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
     <Dialog open={open} onOpenChange={(_, data) => !data.open && close()}>
       <DialogSurface className="cleanup-dialog">
         <DialogBody>
-          <DialogTitle>{t("Clean Up {0}", destination.name)}</DialogTitle>
+          <DialogTitle>
+            <div className="bucket-check-header">
+              <span className="bucket-check-tile">
+                <BroomRegular />
+              </span>
+              <div>
+                <div className="bucket-check-heading">{result ? t("Free up {0} in {1}", formatBytes(selectedSize, locale), destination.name) : t("Clean Up {0}", destination.name)}</div>
+                {result && (
+                  <Text size={200} className="secondary" weight="regular">
+                    {section === "filters"
+                      ? t("{0} of {1} files selected · starred files are never selected for you", selected.size, filtered.length)
+                      : t("{0} files, {1}", result.count.toLocaleString(locale), formatBytes(result.bytes, locale))}
+                  </Text>
+                )}
+              </div>
+            </div>
+          </DialogTitle>
           <DialogContent className="dialog-stack">
             {scanning ? (
               <div className="inline-row">
@@ -334,8 +567,15 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
               </Text>
             ) : (
               <>
-                <Text className="secondary">{t("{0} files, {1}", result.count.toLocaleString(locale), formatBytes(result.bytes, locale))}</Text>
-                <TabList selectedValue={section} onTabSelect={(_, data) => setSection(data.value as Section)} size="small">
+                <TabList
+                  selectedValue={section}
+                  onTabSelect={(_, data) => {
+                    setSection(data.value as Section);
+                    if (data.value === "filters") selectFiltered(result.files, filters);
+                  }}
+                  size="small"
+                >
+                  <Tab value="filters">{t("Filters")}</Tab>
                   <Tab value="duplicates">{t("Duplicates ({0})", result.duplicates.length)}</Tab>
                   <Tab value="orphans">{t("Not in History ({0})", result.orphans.length)}</Tab>
                   <Tab value="missing">{t("Missing Files ({0})", result.missing.length)}</Tab>
@@ -364,7 +604,12 @@ export function BucketCleanupDialog({ destination, open, onClose, onDeleted }: {
                     {t("Remove from History…")}
                   </Button>
                 )}
-                {result && section !== "missing" && (
+                {result && section === "filters" && (
+                  <Button className="destructive" appearance="primary" disabled={selected.size === 0 || busy} onClick={() => setConfirming("delete")}>
+                    {selected.size === 1 ? t("Delete 1 File…") : t("Delete {0} Files…", selected.size)}
+                  </Button>
+                )}
+                {result && section !== "missing" && section !== "filters" && (
                   <>
                     <Button disabled={selected.size === 0} onClick={() => setSelected(new Set())}>
                       {t("Deselect All")}

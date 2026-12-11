@@ -76,6 +76,8 @@ pub struct ScanResult {
     pub orphans: Vec<CleanupObject>,
     pub missing: Vec<MissingRecord>,
     pub largest: Vec<CleanupObject>,
+    /// Every file the sections look at, for the Filters tab.
+    pub files: Vec<CleanupObject>,
     /// Share pages and captions no record knows whose file is still there,
     /// by that file's key: deleted with it, so none is left behind unseen.
     pub sidecars: HashMap<String, Vec<String>>,
@@ -223,6 +225,7 @@ pub fn analyze(listing: &[BucketObject], known: &Known, thumbnail_prefixes: &[St
         orphans,
         missing,
         largest,
+        files: files.iter().map(|object| known.object(object)).collect(),
         sidecars,
     }
 }

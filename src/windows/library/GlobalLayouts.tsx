@@ -23,7 +23,7 @@ import { destinationProviderName, folderDisplayName, formatBytes, formatDateTime
 import { useI18n, type Translate } from "../../lib/i18n";
 import type { Group, LibraryOverview } from "../../lib/library";
 import type { LinkHealthOverview } from "../../lib/linkHealth";
-import { BucketCleanupDialog, cleanupAvailable } from "./BucketCleanup";
+import { BucketCleanupDialog, cleanupAvailable, type CleanupFilters } from "./BucketCleanup";
 import { kindGroup, kindGroupLabel, LayoutEmpty, LayoutHeader, startOfWeek, totalBytes, Visual, whenText, type KindGroup } from "./LayoutBits";
 import type { LibraryLayout } from "./layouts";
 
@@ -810,7 +810,7 @@ function StorageLayout(props: GlobalLayoutProps) {
   }, [props.destinations, byDestination]);
   const total = blocks.reduce((sum, block) => sum + block.bytes, 0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [cleaning, setCleaning] = useState<DestinationConfig | null>(null);
+  const [cleaning, setCleaning] = useState<{ destination: DestinationConfig; filters?: Partial<CleanupFilters> } | null>(null);
   const selected = blocks.find((block) => block.key === selectedKey) ?? blocks[0] ?? null;
   const rects = useMemo(() => squarify(blocks.map((block) => block.bytes), { x: 0, y: 0, w: 100, h: 100 }), [blocks]);
   const old = selected ? selected.records.filter((record) => record.createdAt < Date.now() - 90 * 86_400_000) : [];
@@ -827,7 +827,7 @@ function StorageLayout(props: GlobalLayoutProps) {
           onLayout={props.onLayout}
           actions={
             selected && canClean ? (
-              <Button icon={<BroomRegular />} onClick={() => setCleaning(selected.destination)}>
+              <Button icon={<BroomRegular />} onClick={() => setCleaning({ destination: selected.destination })}>
                 {t("Clean Up…")}
               </Button>
             ) : undefined
@@ -897,7 +897,7 @@ function StorageLayout(props: GlobalLayoutProps) {
                   {t("{0} files here are older than 90 days. Clean Up finds them in the bucket and deletes the ones you pick.", old.length)}
                 </Text>
                 {canClean && (
-                  <Button appearance="primary" icon={<BroomRegular />} onClick={() => setCleaning(selected.destination)}>
+                  <Button appearance="primary" icon={<BroomRegular />} onClick={() => setCleaning({ destination: selected.destination, filters: { kind: selected.group, olderThanDays: 90 } })}>
                     {t("Clean Up…")}
                   </Button>
                 )}
@@ -923,7 +923,16 @@ function StorageLayout(props: GlobalLayoutProps) {
           </>
         )}
       </aside>
-      {cleaning && <BucketCleanupDialog destination={cleaning} open onClose={() => setCleaning(null)} onDeleted={() => {}} />}
+      {cleaning && (
+        <BucketCleanupDialog
+          destination={cleaning.destination}
+          open
+          onClose={() => setCleaning(null)}
+          onDeleted={() => {}}
+          initialFilters={cleaning.filters}
+          openedFrom={cleaning.filters ? t("Opened from Storage map") : undefined}
+        />
+      )}
     </div>
   );
 }

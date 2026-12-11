@@ -240,6 +240,9 @@ struct Saved {
     last_run: Option<i64>,
     #[serde(default)]
     entries: HashMap<String, Entry>,
+    /// Broken links set aside with Ignore, with when (Unix milliseconds).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    ignored: HashMap<String, i64>,
 }
 
 /// What the Library shows: every upload's state with its label, whether a
@@ -258,9 +261,13 @@ pub struct Overview {
 #[serde(rename_all = "camelCase")]
 pub struct EntryDto {
     pub state: State,
+    /// Broken and not ignored: what the Library counts and marks.
     pub broken: bool,
     pub label: String,
     pub checked_at: i64,
+    pub broken_since: Option<i64>,
+    /// Set aside with Ignore, and when.
+    pub ignored_at: Option<i64>,
 }
 
 pub struct LinkHealth {
@@ -288,7 +295,17 @@ impl LinkHealth {
             entries: saved
                 .entries
                 .iter()
-                .map(|(id, entry)| (id.clone(), EntryDto { state: entry.state, broken: entry.state.is_broken(), label: label(entry.state, entry.reason), checked_at: entry.checked_at }))
+                .map(|(id, entry)| {
+                    let ignored_at = saved.ignored.get(id).copied();
+                    (id.clone(), EntryDto {
+                        state: entry.state,
+                        broken: entry.state.is_broken() && ignored_at.is_none(),
+                        label: label(entry.state, entry.reason),
+                        checked_at: entry.checked_at,
+                        broken_since: entry.broken_since,
+                        ignored_at,
+                    })
+                })
                 .collect(),
             running: self.running.load(Ordering::SeqCst),
             done,
@@ -297,11 +314,26 @@ impl LinkHealth {
         }
     }
 
+    /// Ignore / Stop Ignoring on the Broken Links page.
+    pub fn set_ignored(&self, ids: &[String], ignored: bool) {
+        let mut saved = self.saved.lock().unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        for id in ids {
+            if ignored {
+                saved.ignored.insert(id.clone(), now);
+            } else {
+                saved.ignored.remove(id);
+            }
+        }
+        self.save(&saved);
+    }
+
     /// A link the user fixed or removed: its mark goes.
     pub fn forget(&self, ids: &[String]) -> bool {
         let mut saved = self.saved.lock().unwrap();
         let before = saved.entries.len();
         saved.entries.retain(|id, _| !ids.contains(id));
+        saved.ignored.retain(|id, _| !ids.contains(id));
         let changed = saved.entries.len() != before;
         if changed {
             self.save(&saved);
@@ -649,6 +681,12 @@ pub fn link_health_forget(core: tauri::State<'_, SharedCore>, ids: Vec<String>) 
     if core.link_health.forget(&ids) {
         core.emit(CHANGED, ());
     }
+}
+
+#[tauri::command]
+pub fn link_health_ignore(core: tauri::State<'_, SharedCore>, ids: Vec<String>, ignored: bool) {
+    core.link_health.set_ignored(&ids, ignored);
+    core.emit(CHANGED, ());
 }
 
 #[cfg(test)]
