@@ -814,6 +814,30 @@ pub fn set_default_destination(core: Core, id: String) {
     core.notify(events::DESTINATIONS_CHANGED);
 }
 
+/// Settings > Destinations > Use For: `kind` goes to the destination `id`
+/// (taken off every other one), or to none, so the default takes it.
+#[tauri::command]
+pub fn set_kind_destination(core: Core, kind: crate::routing::FileKind, id: Option<String>) {
+    for destination in core.destinations.all() {
+        let has = destination.use_for.as_ref().is_some_and(|routing| routing.kinds.contains(&kind));
+        let wants = id.as_deref() == Some(destination.id.as_str());
+        if has == wants {
+            continue;
+        }
+        core.destinations.modify(&destination.id, |destination| {
+            let mut routing = destination.use_for.take().unwrap_or_default();
+            if wants {
+                routing.kinds.push(kind);
+            } else {
+                routing.kinds.retain(|existing| *existing != kind);
+            }
+            // `modify` sanitizes: kinds in order, empty routing dropped.
+            destination.use_for = Some(routing);
+        });
+    }
+    core.notify(events::DESTINATIONS_CHANGED);
+}
+
 #[tauri::command]
 pub async fn test_connection(
     config: DestinationConfig,

@@ -493,6 +493,16 @@ export function installMockBackend(route: string) {
         // A new array, as from Rust, so a change shows up in React state.
         case "list_destinations":
           return [...destinations];
+        case "set_kind_destination": {
+          const { kind, id } = args as { kind: import("../lib/api").FileKind; id: string | null };
+          for (const destination of destinations) {
+            const kinds = (destination.useFor?.kinds ?? []).filter((existing) => existing !== kind);
+            if (destination.id === id) kinds.push(kind);
+            destination.useFor = kinds.length > 0 || destination.useFor?.extensions?.length ? { kinds, extensions: destination.useFor?.extensions ?? [] } : null;
+          }
+          emit("destinations-changed");
+          return null;
+        }
         case "storage_presets":
           return ([
             "cloudflareR2", "amazonS3", "minIO", "backblazeB2", "digitalOceanSpaces", "customS3", "webdav", "nextcloud", "sftp",

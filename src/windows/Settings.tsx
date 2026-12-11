@@ -7,8 +7,6 @@ import {
   MenuPopover,
   MenuTrigger,
   MenuDivider,
-  Radio,
-  RadioGroup,
   Select,
   Tab,
   TabList,
@@ -40,23 +38,24 @@ import {
   QrCodeRegular,
   ArrowImportRegular,
   ArrowSyncRegular,
+  RecordRegular,
+  ScreenshotRegular,
 } from "@fluentui/react-icons";
 import { message } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactElement } from "react";
 
 import { CloudflareSetupDialog } from "../components/CloudflareSetupDialog";
-import { ProviderPickerDialog } from "../components/ProviderPicker";
+import { ProviderGlyph, ProviderPickerDialog } from "../components/ProviderPicker";
 import { ConfirmDialog } from "../components/Dialogs";
-import { DestinationForm } from "../components/DestinationForm";
-import { ProviderIcon } from "../components/FileVisuals";
+import { DestinationForm, fileKindLabel } from "../components/DestinationForm";
 import { Card, CardRow, SettingsPage, SettingsSection, ToggleRow } from "../components/SettingsLayout";
 import { ShareXImportDialog, type ImportSource } from "../components/ShareXImportDialog";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { RecordingSection } from "./settings/Recording";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
-import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type ProviderPreset, type Settings, type TextFormat } from "../lib/api";
-import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
+import { api, errorMessage, events, fileKinds, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type ProviderPreset, type Settings, type TextFormat } from "../lib/api";
+import { formatBytes, formatOutput, destinationProviderName, storageLocation } from "../lib/format";
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useTextIndexStatus, useUpdateStatus } from "../lib/hooks";
 import { libraryApi, type OlderUploads } from "../lib/library";
 import { transcriptsApi, useTranscripts } from "../lib/transcripts";
@@ -70,7 +69,7 @@ import { ApiTokensSection } from "./settings/ApiTokens";
 import { useSyncStatus } from "../lib/sync";
 import { isLinux } from "../lib/platform";
 
-type TabName = "general" | "destinations" | "watched" | "sync" | "output" | "integrations" | "about";
+type TabName = "general" | "destinations" | "watched" | "sync" | "output" | "recording" | "capture" | "integrations" | "about";
 
 export default function SettingsWindow() {
   const { t, info } = useI18n();
@@ -108,6 +107,8 @@ export default function SettingsWindow() {
     { name: "watched", title: t("Watched Folders"), icon: <EyeRegular /> },
     { name: "sync", title: t("Sync"), icon: <ArrowSyncRegular /> },
     { name: "output", title: t("Output"), icon: <DocumentCopyRegular /> },
+    { name: "recording", title: t("Recording"), icon: <RecordRegular /> },
+    { name: "capture", title: t("Capture tools"), icon: <ScreenshotRegular /> },
     { name: "integrations", title: t("Integrations"), icon: <PuzzlePieceRegular /> },
     { name: "about", title: t("About"), icon: <InfoRegular /> },
   ];
@@ -145,10 +146,80 @@ export default function SettingsWindow() {
         {tab === "watched" && <WatchedFoldersSettings pendingPath={watchPath} onPendingHandled={() => setWatchPath(null)} />}
         {tab === "sync" && <SyncSettings />}
         {tab === "output" && <OutputSettings />}
+        {tab === "recording" && <RecordingSettings />}
+        {tab === "capture" && <CaptureSettings />}
         {tab === "integrations" && <IntegrationsSettings />}
         {tab === "about" && <AboutSettings />}
       </main>
     </div>
+  );
+}
+
+/** "Use For" across destinations: where each kind of file goes when an
+ * upload doesn't name a destination. "Everything else" is the default. */
+function UseForSummary({ destinations }: { destinations: DestinationConfig[] }) {
+  const { t } = useI18n();
+  const fallback = destinations.find((destination) => destination.isDefault) ?? destinations[0];
+  return (
+    <SettingsSection title={t("Use For")}>
+      <Card>
+        {fileKinds.map((kind) => {
+          const current = destinations.find((destination) => destination.useFor?.kinds?.includes(kind));
+          return (
+            <CardRow key={kind} title={fileKindLabel(kind, t)}>
+              <Select
+                value={current?.id ?? ""}
+                onChange={(_, data) =>
+                  api.setKindDestination(kind, data.value || null).catch((error) => message(errorMessage(error), { kind: "error" }))
+                }
+              >
+                <option value="">{t("Default ({0})", fallback?.name ?? "")}</option>
+                {destinations.map((destination) => (
+                  <option key={destination.id} value={destination.id}>
+                    {destination.name}
+                  </option>
+                ))}
+              </Select>
+            </CardRow>
+          );
+        })}
+        <CardRow title={t("Everything else")}>
+          <Select value={fallback?.id ?? ""} onChange={(_, data) => api.setDefaultDestination(data.value)}>
+            {destinations.map((destination) => (
+              <option key={destination.id} value={destination.id}>
+                {destination.name}
+              </option>
+            ))}
+          </Select>
+        </CardRow>
+      </Card>
+      <Text size={200} className="secondary">
+        {t("A rule picks the destination by file type. Extensions and each destination’s own shortcut are in its Advanced settings.")}
+      </Text>
+    </SettingsSection>
+  );
+}
+
+// MARK: - Recording and Capture tools
+
+function RecordingSettings() {
+  const { t } = useI18n();
+  return (
+    <SettingsPage title={t("Recording")} subtitle={t("Video format, sound, camera bubble and effects for screen recordings.")}>
+      <RecordingSection />
+    </SettingsPage>
+  );
+}
+
+function CaptureSettings() {
+  const { t } = useI18n();
+  const [settings] = useSettings();
+  const captureTools = useCaptureTools();
+  if (!settings) return null;
+  return (
+    <SettingsPage title={t("Capture tools")} subtitle={t("What captures the screen, and what happens after a capture.")}>
+      <CaptureToolsSection settings={settings} tools={captureTools} />
+    </SettingsPage>
   );
 }
 
@@ -253,10 +324,6 @@ function GeneralSettings() {
           </Text>
         )}
       </SettingsSection>
-
-      <CaptureToolsSection settings={settings} tools={captureTools} />
-
-      <RecordingSection />
 
       <SettingsSection title={t("Keyboard shortcuts")}>
         <Card>
@@ -814,15 +881,15 @@ function DestinationsSettings({
               {destinations.map((destination) => (
                 <CardRow
                   key={destination.id}
-                  icon={<ProviderIcon preset={destination.preset} />}
+                  icon={
+                    <span className={destination.preset === "cloudflareR2" ? "r2-tile" : "provider-tile-icon"}>
+                      <ProviderGlyph preset={destination.preset} />
+                    </span>
+                  }
                   title={destination.name}
                   subtitle={`${destinationProviderName(destination, t)} · ${storageLocation(destination)}`}
                 >
-                  {destination.isDefault && (
-                    <Text size={200} className="secondary">
-                      {t("Default")}
-                    </Text>
-                  )}
+                  {destination.isDefault && <span className="default-badge">{t("Default")}</span>}
                   <Menu>
                     <MenuTrigger disableButtonEnhancement>
                       <Button appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("More")} />
@@ -875,6 +942,7 @@ function DestinationsSettings({
             {shareXButton}
           </div>
           {shareXFound}
+          {destinations.length > 1 && <UseForSummary destinations={destinations} />}
         </>
       )}
 
@@ -975,59 +1043,80 @@ function OutputSettings() {
 
   if (!settings) return null;
 
-  const options: { mode: OutputMode; title: string; example: string }[] = [
-    { mode: "url", title: "URL", example: "https://cdn.example.com/image.png" },
-    { mode: "markdown", title: "Markdown", example: "![](https://cdn.example.com/image.png)" },
-    { mode: "html", title: "HTML", example: '<img src="https://cdn.example.com/...">' },
-    { mode: "custom", title: t("Custom"), example: t("Define your own template.") },
+  const modes: { mode: OutputMode; title: string }[] = [
+    { mode: "url", title: "URL" },
+    { mode: "markdown", title: "Markdown" },
+    { mode: "html", title: "HTML" },
+    { mode: "custom", title: t("Custom") },
   ];
+  const saveTemplate = (next: string) => api.updateSettings({ customTemplate: next });
+  const preview = formatOutput(
+    "https://cdn.example.com/2026/12/k3f9a2.png",
+    settings.outputMode,
+    "launch-hero.png",
+    template ?? settings.customTemplate,
+    "image/png",
+  );
 
   return (
     <SettingsPage title={t("Output")} subtitle={t("Choose what is copied after an upload.")}>
-      <SettingsSection title={t("Copied format")}>
-        <Text size={200} className="secondary">
-          {t("Choose what gets copied to your clipboard after a successful upload.")}
-        </Text>
+      <SettingsSection title={t("Copied link format")}>
         <Card>
-          <RadioGroup
-            value={settings.outputMode}
-            onChange={(_, data) => api.updateSettings({ outputMode: data.value as OutputMode })}
-            className="output-options"
-          >
-            {options.map((option) => (
-              <Radio
-                key={option.mode}
-                value={option.mode}
-                label={
-                  <span className="output-option">
-                    <Text>{option.title}</Text>
-                    <Text size={200} className="secondary ellipsis">
-                      {option.example}
-                    </Text>
-                  </span>
-                }
-              />
-            ))}
-          </RadioGroup>
-          {settings.outputMode === "custom" && (
-            <div className="card-block">
-              <Text size={200} className="secondary">
-                {t("Template")}
-              </Text>
-              <Input
-                value={template ?? ""}
-                onChange={(_, data) => setTemplate(data.value)}
-                onBlur={() => template !== null && api.updateSettings({ customTemplate: template })}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && template !== null) api.updateSettings({ customTemplate: template });
-                }}
-              />
-              <Text size={100} className="secondary">
-                {t("Available variables: {url} {shortUrl} {longUrl} {file} {filename} {name} {ext}")}
-              </Text>
-            </div>
-          )}
+          <CardRow title={t("Format")} subtitle={t("What lands on the clipboard after each upload")}>
+            <TabList
+              size="small"
+              appearance="subtle"
+              className="segmented"
+              selectedValue={settings.outputMode}
+              onTabSelect={(_, data) => api.updateSettings({ outputMode: data.value as OutputMode })}
+            >
+              {modes.map((option) => (
+                <Tab key={option.mode} value={option.mode}>
+                  {option.title}
+                </Tab>
+              ))}
+            </TabList>
+          </CardRow>
         </Card>
+      </SettingsSection>
+      {settings.outputMode === "custom" && (
+        <SettingsSection title={t("Custom template")}>
+          <Input
+            className="mono"
+            aria-label={t("Template")}
+            value={template ?? ""}
+            onChange={(_, data) => setTemplate(data.value)}
+            onBlur={() => template !== null && saveTemplate(template)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && template !== null) saveTemplate(template);
+            }}
+          />
+          <div className="inline-row wrap-buttons">
+            <Text size={200} className="secondary">
+              {t("Insert")}
+            </Text>
+            {["{url}", "{shortUrl}", "{file}", "{name}", "{ext}"].map((variable) => (
+              <Button
+                key={variable}
+                size="small"
+                className="mono"
+                onClick={() => {
+                  const next = (template ?? "") + variable;
+                  setTemplate(next);
+                  saveTemplate(next);
+                }}
+              >
+                {variable}
+              </Button>
+            ))}
+          </div>
+          <Text size={200} className="secondary">
+            {t("Also {longUrl} and {filename}. With a share page, {url} is the page and {file} the file itself.")}
+          </Text>
+        </SettingsSection>
+      )}
+      <SettingsSection title={t("Preview")}>
+        <div className="output-preview mono">{preview}</div>
       </SettingsSection>
     </SettingsPage>
   );

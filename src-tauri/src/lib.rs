@@ -215,6 +215,7 @@ pub fn run() {
             commands::replace_object,
             commands::remove_destination,
             commands::set_default_destination,
+            commands::set_kind_destination,
             commands::test_connection,
             commands::expiry_rules_status,
             commands::set_up_expiry_rules,

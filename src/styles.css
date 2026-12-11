@@ -3649,3 +3649,23 @@ html.overlay .app {
   width: 12px;
   height: 12px;
 }
+
+/* Settings > Output */
+
+.output-preview {
+  padding: 12px 14px;
+  border-radius: var(--aktar-radius-card, 6px);
+  background: var(--colorNeutralBackground3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.default-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--aktar-signal-soft);
+  color: var(--aktar-signal-text-on-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
