@@ -14,7 +14,7 @@ import {
   Spinner,
   Text,
 } from "@fluentui/react-components";
-import { CheckmarkCircleFilled, CircleRegular, DismissCircleFilled, OpenRegular } from "@fluentui/react-icons";
+import { CheckmarkCircleFilled, CheckmarkRegular, CircleRegular, DismissCircleFilled, OpenRegular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 
 import { api, errorMessage, type CloudflareItem, type ConnectionResult, type DestinationConfig } from "../lib/api";
@@ -23,7 +23,7 @@ import { useI18n } from "../lib/i18n";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import { isLinux } from "../lib/platform";
 
-type Step = "token" | "options" | "working" | "saved";
+type Step = "token" | "options" | "publicLink" | "working" | "saved";
 
 /** What the setup does once it runs, in order. */
 type Stage = "bucket" | "publicLink" | "save";
@@ -218,6 +218,8 @@ export function CloudflareSetupDialog({
     bucketName !== "" &&
     bucketProblem === null &&
     (publicLink === "devURL" || customDomain !== null);
+  /** The bucket picked, so the public link step can follow. */
+  const canChooseBucket = accountId !== "" && !isLoadingAccount && accountError === null && bucketName !== "" && bucketProblem === null;
 
   // MARK: Setup
 
@@ -312,6 +314,8 @@ export function CloudflareSetupDialog({
     }
   };
 
+  const stepIndex = { token: 0, options: 1, publicLink: 2, working: 3, saved: 4 }[step];
+
   const busy = step === "token" ? isChecking : step === "options" ? isLoadingAccount : step === "working" && setupError === null;
 
   return (
@@ -321,12 +325,28 @@ export function CloudflareSetupDialog({
           onSubmit={(event) => {
             event.preventDefault();
             if (step === "token") checkToken();
-            if (step === "options") runSetup();
+            if (step === "options" && canChooseBucket) setStep("publicLink");
+            if (step === "publicLink") runSetup();
             if (step === "saved") close();
           }}
         >
           <DialogBody>
-            <DialogTitle>{t("Set Up Cloudflare R2")}</DialogTitle>
+            <DialogTitle>
+              <span className="setup-title">
+              <span className="r2-tile">
+                <span className="r2-glyph">R2</span>
+              </span>
+              <span>
+                <Text weight="semibold" block>
+                  Cloudflare R2
+                </Text>
+                <Text size={200} className="secondary" weight="regular">
+                  {t("Quick setup")}
+                </Text>
+              </span>
+              </span>
+              <SetupStepper titles={[t("API token"), t("Bucket"), t("Public link"), t("Test")]} current={stepIndex} />
+            </DialogTitle>
             {step === "token" && (
               <DialogContent className="dialog-stack">
                 <Text>
@@ -391,19 +411,24 @@ export function CloudflareSetupDialog({
                     {accountError}
                   </Text>
                 )}
-                <Field label={t("Bucket")}>
-                  <Select
-                    value={bucketChoice ?? ""}
-                    onChange={(_, data) => setBucketChoice(data.value === "" ? null : data.value)}
-                  >
-                    <option value="">{t("New Bucket")}</option>
-                    {buckets.map((bucket) => (
-                      <option key={bucket} value={bucket}>
-                        {bucket}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                <div>
+                  <Text weight="semibold" size={400} block>
+                    {t("Choose a bucket")}
+                  </Text>
+                  <Text size={200} className="secondary">
+                    {t("Aktar only sees the buckets this token allows.")}
+                  </Text>
+                </div>
+                <RadioGroup
+                  className="bucket-list"
+                  value={bucketChoice ?? ""}
+                  onChange={(_, data) => setBucketChoice(data.value === "" ? null : data.value)}
+                >
+                  {buckets.map((bucket) => (
+                    <Radio key={bucket} value={bucket} label={<span className="mono">{bucket}</span>} />
+                  ))}
+                  <Radio value="" label={t("New Bucket")} />
+                </RadioGroup>
                 {bucketChoice === null && (
                   <Field
                     label={t("Name")}
@@ -413,6 +438,10 @@ export function CloudflareSetupDialog({
                     <Input value={newBucket} placeholder="aktar" spellCheck={false} onChange={(_, data) => setNewBucket(data.value)} />
                   </Field>
                 )}
+              </DialogContent>
+            )}
+            {step === "publicLink" && (
+              <DialogContent className="dialog-stack">
                 <Field
                   label={t("Public Links")}
                   hint={
@@ -506,8 +535,8 @@ export function CloudflareSetupDialog({
               </DialogActions>
             ) : (
               <DialogActions>
-                {(step === "options" || (step === "working" && setupError !== null)) && (
-                  <Button appearance="secondary" onClick={() => setStep(step === "options" ? "token" : "options")}>
+                {(step === "options" || step === "publicLink" || (step === "working" && setupError !== null)) && (
+                  <Button appearance="secondary" onClick={() => setStep(step === "options" ? "token" : step === "publicLink" ? "options" : "publicLink")}>
                     {t("Back")}
                   </Button>
                 )}
@@ -517,10 +546,10 @@ export function CloudflareSetupDialog({
                 <Button
                   appearance="primary"
                   type="submit"
-                  disabled={step === "token" ? !trimmedToken || isChecking : step === "options" ? !canSetUp : true}
+                  disabled={step === "token" ? !trimmedToken || isChecking : step === "options" ? !canChooseBucket : step === "publicLink" ? !canSetUp : true}
                   icon={busy ? <Spinner size="tiny" /> : undefined}
                 >
-                  {step === "token" ? t("Continue") : t("Set Up")}
+                  {step === "token" || step === "options" ? t("Continue") : t("Set Up")}
                 </Button>
               </DialogActions>
             )}
@@ -528,5 +557,20 @@ export function CloudflareSetupDialog({
         </form>
       </DialogSurface>
     </Dialog>
+  );
+}
+
+/** "✓ API token - 2 Bucket - 3 Public link - 4 Test": done steps are
+ * filled, the current one is ringed in the accent colour. */
+function SetupStepper({ titles, current }: { titles: string[]; current: number }) {
+  return (
+    <ol className="setup-stepper">
+      {titles.map((title, index) => (
+        <li key={title} className={index < current ? "done" : index === current ? "current" : undefined}>
+          <span className="setup-step-dot">{index < current ? <CheckmarkRegular fontSize={11} /> : index + 1}</span>
+          <span className="setup-step-title">{title}</span>
+        </li>
+      ))}
+    </ol>
   );
 }

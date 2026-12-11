@@ -24,6 +24,8 @@ import {
   Select,
   Spinner,
   Switch,
+  Tab,
+  TabList,
   Text,
   Textarea,
 } from "@fluentui/react-components";
@@ -96,6 +98,7 @@ import { useI18n, type Translate } from "../lib/i18n";
 import { defaultThumbnailPrefix, normalizedThumbnailPrefix, thumbnailPrefixProblem } from "../lib/thumbnails";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import { BucketCheckDialog } from "./BucketCheckDialog";
+import { ProviderGlyph } from "./ProviderPicker";
 import { CustomUploaderFormSection } from "./CustomUploaderFormSection";
 import { ConfirmDialog } from "./Dialogs";
 import { HookEditor } from "./HookEditor";
@@ -218,11 +221,113 @@ interface Props {
   /** Adding one filled in from an uploader file (its consent screen was
    * confirmed); nothing is saved until Save. */
   prefilled?: { config: DestinationConfig; token: string } | null;
+  /** A new destination's provider, picked in the provider grid. */
+  initialPreset?: ProviderPreset | null;
   onSaved: (destination: DestinationConfig) => void;
   onCancel: () => void;
 }
 
-export function DestinationForm({ open, existing, prefilled = null, onSaved, onCancel }: Props) {
+type FormTab = "essentials" | "advanced";
+
+/** The Advanced tab's sidebar, in its order. */
+type AdvancedSection =
+  | "objectPath"
+  | "uploadDefaults"
+  | "useFor"
+  | "copies"
+  | "encryption"
+  | "shortcut"
+  | "replacing"
+  | "beforeUpload"
+  | "afterUpload"
+  | "watermark"
+  | "pageLook"
+  | "shortLinks"
+  | "processing";
+
+const advancedOrder: AdvancedSection[] = [
+  "objectPath",
+  "uploadDefaults",
+  "useFor",
+  "copies",
+  "encryption",
+  "shortcut",
+  "replacing",
+  "beforeUpload",
+  "afterUpload",
+  "watermark",
+  "pageLook",
+  "shortLinks",
+  "processing",
+];
+
+function advancedTitle(section: AdvancedSection, t: Translate): string {
+  switch (section) {
+    case "objectPath":
+      return t("Object Path");
+    case "uploadDefaults":
+      return t("Upload Defaults");
+    case "useFor":
+      return t("Use For");
+    case "copies":
+      return t("Copies and Fallback");
+    case "encryption":
+      return t("Share Page");
+    case "shortcut":
+      return t("Keyboard Shortcut");
+    case "replacing":
+      return t("Replacing Files");
+    case "beforeUpload":
+      return t("Before Upload");
+    case "afterUpload":
+      return t("After Upload");
+    case "watermark":
+      return t("Watermark");
+    case "pageLook":
+      return t("Page Look");
+    case "shortLinks":
+      return t("Short Links");
+    case "processing":
+      return t("Processing");
+  }
+}
+
+/** The Advanced tab's section list; a dot marks one changed from its
+ * defaults. */
+function AdvancedNav({
+  sections,
+  current,
+  onPick,
+  changed,
+}: {
+  sections: AdvancedSection[];
+  current: AdvancedSection;
+  onPick: (section: AdvancedSection) => void;
+  changed: (section: AdvancedSection) => boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <nav className="advanced-nav">
+      {sections.map((section) => (
+        <button
+          key={section}
+          type="button"
+          className={`advanced-nav-item ${section === current ? "selected" : ""}`}
+          aria-current={section === current ? "page" : undefined}
+          onClick={() => onPick(section)}
+        >
+          <span className="ellipsis grow">{advancedTitle(section, t)}</span>
+          {changed(section) && <span className="changed-dot" aria-label={t("Changed from default")} />}
+        </button>
+      ))}
+      <Text size={100} className="secondary advanced-nav-legend">
+        <span className="changed-dot" /> {t("Changed from default")}
+      </Text>
+    </nav>
+  );
+}
+
+export function DestinationForm({ open, existing, prefilled = null, initialPreset: pickedPreset = null, onSaved, onCancel }: Props) {
   const { t, locale } = useI18n();
   const presetInfos = usePresetInfos();
   const [preset, setPreset] = useState<ProviderPreset>("cloudflareR2");
@@ -243,6 +348,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   /** Signed in with a token alone. */
   const tokenOnly = kind === "github" || kind === "immich" || kind === "pcloud";
   const presets = presetInfos.length > 0 ? presetInfos.map((info) => info.preset) : fallbackPresets;
+  const [tab, setTab] = useState<FormTab>("essentials");
+  const [advancedSection, setAdvancedSection] = useState<AdvancedSection>("objectPath");
   const [name, setName] = useState("");
   const [accountID, setAccountID] = useState("");
   const [endpoint, setEndpoint] = useState("");
@@ -385,7 +492,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setIsCheckingBucket(false);
     offeredBucketCheck.current = false;
     if (existing) api.expiryRulesStatus(existing.id).then(setRulesCheck).catch(() => {});
-    const initialPreset = initial?.preset ?? "cloudflareR2";
+    setTab("essentials");
+    setAdvancedSection("objectPath");
+    const initialPreset = initial?.preset ?? pickedPreset ?? "cloudflareR2";
     setPreset(initialPreset);
     setName(initial?.name ?? "");
     setAccountID(initial?.accountID ?? "");
@@ -407,7 +516,7 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setHttpToken(existing ? "" : (prefilled?.token ?? ""));
     setBucket(initial?.bucket ?? "");
     setPublicBaseURL(initial?.publicBaseURL ?? "");
-    setObjectPathTemplate(initial?.objectPathTemplate ?? defaultObjectPathTemplate);
+    setObjectPathTemplate(initial?.objectPathTemplate ?? (pickedPreset ? presetTemplate(pickedPreset) : defaultObjectPathTemplate));
     setForcePathStyle(initial?.forcePathStyle ?? defaultForcePathStyle(initialPreset));
     setS3Provider(initial?.preset === "customS3" ? (initial.s3Provider ?? null) : null);
     setAutoPublicURL(null);
@@ -464,6 +573,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
     setTestError(null);
     setSaveError(null);
     // Settings only supply the starting "Delete after" of a new form.
+    if (!initial && pickedPreset === "github") setEndpoint(githubApi);
+    if (!initial && pickedPreset === "pcloud") setBucket(defaultPcloudFolder);
   }, [open, existing, prefilled]);
 
   // The custom uploader's problem, as the Rust side sees it (the https
@@ -573,6 +684,69 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
   const providerTokenMissing = pickedUploadProvider !== undefined && pickedUploadProvider.token.required && existing === null && httpToken.trim() === "";
   /** Pages are written here: share pages, encrypted links or requests. */
   const writesPages = capabilities.sharePages || capabilities.fileRequests;
+
+  const advancedSections = advancedOrder.filter((section) => {
+    switch (section) {
+      case "encryption":
+        return capabilities.sharePages;
+      case "pageLook":
+        return writesPages;
+      case "replacing":
+        return capabilities.keys;
+      case "shortLinks":
+        return capabilities.keys;
+      default:
+        return true;
+    }
+  });
+  const isSectionChanged = (section: AdvancedSection): boolean => {
+    switch (section) {
+      case "objectPath":
+        return ![defaultObjectPathTemplate, presetTemplate(preset)].includes(objectPathTemplate.trim());
+      case "uploadDefaults":
+        return (
+          expiryDays !== (settings?.deleteAfterDays ?? 0) ||
+          temporaryLink !== null ||
+          copiedLink !== "best" ||
+          outputMode !== null ||
+          imageMetadata !== "removeLocation" ||
+          folderUpload !== "zip" ||
+          trash !== usesTrash(undefined)
+        );
+      case "useFor":
+        return useForKinds.length > 0 || useForExtensions.trim() !== "";
+      case "copies":
+        return mirrors.length > 0 || fallback !== null;
+      case "encryption":
+        return sharePage || encryption !== null;
+      case "shortcut":
+        return shortcut !== null;
+      case "replacing":
+        return cloudflareZoneId.trim() !== "" || shortCache;
+      case "beforeUpload":
+        return beforeUploadScript !== null;
+      case "afterUpload":
+        return hooks.length > 0;
+      case "watermark":
+        return watermarkKind !== "off";
+      case "pageLook":
+        return JSON.stringify(pageLook) !== JSON.stringify(emptyPageLook);
+      case "shortLinks":
+        return shortLinks.providerId !== null;
+      case "processing":
+        return (
+          imageFormat !== "original" ||
+          imageQuality !== null ||
+          imageMaxLongEdge !== null ||
+          videoFormat !== "original" ||
+          audioFormat !== "original" ||
+          thumbnailMode !== "local"
+        );
+    }
+  };
+  const currentSection = advancedSections.includes(advancedSection) ? advancedSection : advancedSections[0];
+  const showsPane = (pane: AdvancedSection | "essentials") =>
+    tab === "essentials" ? pane === "essentials" : pane === currentSection;
   const canSave =
     name.trim() !== "" &&
     extensionsProblem === null &&
@@ -967,8 +1141,31 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
           }}
         >
           <DialogBody>
-            <DialogTitle>{existing ? t("Edit Destination") : t("Add Destination")}</DialogTitle>
+            <DialogTitle className="visually-hidden">{existing ? t("Edit Destination") : t("Add Destination")}</DialogTitle>
+            <div className="form-header">
+              <div className="form-header-title">
+                <span className="form-provider-tile">
+                  <ProviderGlyph preset={preset} />
+                </span>
+                <div>
+                  <Text weight="semibold">{name.trim() || (existing ? t("Edit Destination") : t("Add Destination"))}</Text>
+                  <Text size={200} className="secondary">
+                    {existing?.isDefault ? `${providerName(preset, t)} · ${t("default destination")}` : providerName(preset, t)}
+                  </Text>
+                </div>
+              </div>
+              <TabList size="small" selectedValue={tab} onTabSelect={(_, data) => setTab(data.value as FormTab)}>
+                <Tab value="essentials">{t("Essentials")}</Tab>
+                <Tab value="advanced">{t("Advanced")}</Tab>
+              </TabList>
+            </div>
             <DialogContent className="form-content">
+<div className="form-layout">
+              {tab === "advanced" && (
+                <AdvancedNav sections={advancedSections} current={currentSection} onPick={setAdvancedSection} changed={isSectionChanged} />
+              )}
+              <div className="form-panes">
+              <div className="form-pane" hidden={!showsPane("essentials")}>
               <div className="form-group">
                 <Field label={t("Provider")}>
                   <Select
@@ -1392,7 +1589,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               </>
               )}
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("objectPath")}>
               <Text weight="semibold" className="form-heading">
                 {isHttp || kind === "immich" ? t("File Name") : t("Object Path")}
               </Text>
@@ -1463,7 +1662,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   </MessageBar>
                 )}
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("uploadDefaults")}>
               {capabilities.expiryRules && (
                 <>
                   <Text weight="semibold" className="form-heading">
@@ -1502,7 +1703,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   </div>
                 </>
               )}
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("uploadDefaults")}>
               <Text weight="semibold" className="form-heading">
                 {t("Upload Defaults")}
               </Text>
@@ -1589,7 +1792,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   )}
                 </Text>
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("encryption")}>
               {capabilities.sharePages && (
               <>
               <Text weight="semibold" className="form-heading">
@@ -1631,7 +1836,11 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               </>
               )}
+              </div>
+              <div className="form-pane" hidden={!showsPane("pageLook")}>
               {writesPages && <PageLookFormSection draft={pageLook} onChange={setPageLook} />}
+              </div>
+              <div className="form-pane" hidden={!showsPane("uploadDefaults")}>
               {capabilities.keys && capabilities.copy && (
               <>
               <Text weight="semibold" className="form-heading">
@@ -1651,6 +1860,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
 
               </>
               )}
+              </div>
+              <div className="form-pane" hidden={!showsPane("copies")}>
               <CopiesFormSection
                 candidates={copyCandidates(allDestinations ?? [], existing?.id ?? null, Boolean(capabilities.sharePages && encryption))}
                 encrypted={Boolean(capabilities.sharePages && encryption)}
@@ -1660,6 +1871,8 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                 onMirrorsChange={setMirrors}
                 onFallbackChange={setFallback}
               />
+              </div>
+              <div className="form-pane" hidden={!showsPane("useFor")}>
               <Text weight="semibold" className="form-heading">
                 {t("Use For")}
               </Text>
@@ -1689,7 +1902,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                       )}
                 </Text>
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("shortcut")}>
               <Text weight="semibold" className="form-heading">
                 {t("Keyboard Shortcut")}
               </Text>
@@ -1702,7 +1917,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   {t("Uploads what’s on the clipboard to this destination, whatever “Use for” says. Kept on this PC only.")}
                 </Text>
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("processing")}>
               <Text weight="semibold" className="form-heading">
                 {t("Image Processing")}
               </Text>
@@ -1742,6 +1959,10 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                     ))}
                   </Select>
                 </Field>
+              </div>
+              </div>
+              <div className="form-pane" hidden={!showsPane("watermark")}>
+              <div className="form-group">
                 <Field label={t("Watermark")}>
                   <Select
                     value={watermarkKind}
@@ -1827,7 +2048,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   )}
                 </Text>
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("processing")}>
               <Text weight="semibold" className="form-heading">
                 {t("Video and Audio")}
               </Text>
@@ -1887,9 +2110,11 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                         )}
                 </Text>
               </div>
+              </div>
 
               {capabilities.keys && (
               <>
+              <div className="form-pane" hidden={!showsPane("replacing")}>
               <Text weight="semibold" className="form-heading">
                 {t("Replacing Files")}
               </Text>
@@ -1951,16 +2176,20 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   )}
                 </Text>
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("shortLinks")}>
               <ShortLinksFormSection
                 state={shortLinks}
                 onChange={setShortLinks}
                 destinationId={existing?.id ?? null}
                 savedTokenProvider={savedShortLinkProvider}
               />
+              </div>
 
               </>
               )}
+              <div className="form-pane" hidden={!showsPane("beforeUpload")}>
               <Text weight="semibold" className="form-heading">
                 {t("Before Upload")}
               </Text>
@@ -1990,7 +2219,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   )}
                 </div>
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("afterUpload")}>
               <Text weight="semibold" className="form-heading">
                 {t("After Upload")}
               </Text>
@@ -2010,7 +2241,9 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   </Text>
                 )}
               </div>
+              </div>
 
+              <div className="form-pane" hidden={!showsPane("essentials")}>
               <div ref={testOutcome}>
                 <ConnectionTestResult result={testResult} error={testError} kind={kind} />
                 {offersBucketCheck && testResult && isS3 && (
@@ -2022,18 +2255,24 @@ export function DestinationForm({ open, existing, prefilled = null, onSaved, onC
                   </div>
                 )}
               </div>
+              </div>
               {saveError && (
                 <Text size={200} className="text-error">
                   {saveError}
                 </Text>
               )}
+              </div>
+              </div>
             </DialogContent>
             <DialogActions position="start">
               <Button
                 appearance="secondary"
                 disabled={isTesting || !canTest}
                 icon={isTesting ? <Spinner size="tiny" /> : undefined}
-                onClick={test}
+                onClick={() => {
+                  setTab("essentials");
+                  void test();
+                }}
               >
                 {isTesting ? t("Testing…") : t("Test Connection")}
               </Button>

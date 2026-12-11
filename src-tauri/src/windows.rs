@@ -77,7 +77,7 @@ fn open_now(app: &AppHandle, which: AppWindow) {
             .on_permission_request(allow_camera),
         AppWindow::Onboarding => builder
             .on_permission_request(allow_camera)
-            .inner_size(480.0, 440.0)
+            .inner_size(600.0, 640.0)
             .resizable(false)
             .maximizable(false)
             .minimizable(false),

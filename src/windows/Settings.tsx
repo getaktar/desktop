@@ -45,6 +45,7 @@ import { message } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactElement } from "react";
 
 import { CloudflareSetupDialog } from "../components/CloudflareSetupDialog";
+import { ProviderPickerDialog } from "../components/ProviderPicker";
 import { ConfirmDialog } from "../components/Dialogs";
 import { DestinationForm } from "../components/DestinationForm";
 import { ProviderIcon } from "../components/FileVisuals";
@@ -54,7 +55,7 @@ import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
 import { RecordingSection } from "./settings/Recording";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
-import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type Settings, type TextFormat } from "../lib/api";
+import { api, errorMessage, events, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type ProviderPreset, type Settings, type TextFormat } from "../lib/api";
 import { formatBytes, destinationProviderName, storageLocation } from "../lib/format";
 import { useDestinations, useFlag, useLocalApi, useSettings, useTauriEvent, useTextIndexStatus, useUpdateStatus } from "../lib/hooks";
 import { libraryApi, type OlderUploads } from "../lib/library";
@@ -685,6 +686,9 @@ function DestinationsSettings({
   const [destinations] = useDestinations();
   const [editing, setEditing] = useState<DestinationConfig | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  /** "Add Destination": the provider grid, then the form for the pick. */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickedPreset, setPickedPreset] = useState<ProviderPreset | null>(null);
   /** A new destination filled in from an uploader file. */
   const [prefilled, setPrefilled] = useState<PrefilledUploader | null>(null);
   const [removing, setRemoving] = useState<DestinationConfig | null>(null);
@@ -749,6 +753,7 @@ function DestinationsSettings({
   const openForm = (destination: DestinationConfig | null) => {
     setEditing(destination);
     setPrefilled(null);
+    setPickedPreset(null);
     setFormOpen(true);
   };
 
@@ -792,7 +797,7 @@ function DestinationsSettings({
             {t("Free up to 10 GB, set up in a minute")}
           </Text>
           <div className="inline-row wrap-buttons">
-            <Button icon={<AddRegular />} onClick={() => openForm(null)}>
+            <Button icon={<AddRegular />} onClick={() => setPickerOpen(true)}>
               {t("Add Destination")}
             </Button>
             <Button icon={<QrCodeRegular />} onClick={openImport}>
@@ -858,7 +863,7 @@ function DestinationsSettings({
             </Card>
           </SettingsSection>
           <div className="inline-row wrap-buttons">
-            <Button icon={<AddRegular />} onClick={() => openForm(null)}>
+            <Button icon={<AddRegular />} onClick={() => setPickerOpen(true)}>
               {t("Add Destination")}
             </Button>
             <Button icon={<CloudRegular />} onClick={() => setCloudflareOpen(true)}>
@@ -877,8 +882,25 @@ function DestinationsSettings({
         open={formOpen}
         existing={editing}
         prefilled={prefilled}
+        initialPreset={pickedPreset}
         onCancel={() => setFormOpen(false)}
         onSaved={() => setFormOpen(false)}
+      />
+      <ProviderPickerDialog
+        open={pickerOpen}
+        allowsImport
+        onCancel={() => setPickerOpen(false)}
+        onPick={(pick) => {
+          setPickerOpen(false);
+          if (pick.kind === "quickR2") setCloudflareOpen(true);
+          else if (pick.kind === "importFile") setShareXImport("uploaderFile");
+          else {
+            setEditing(null);
+            setPrefilled(null);
+            setPickedPreset(pick.preset);
+            setFormOpen(true);
+          }
+        }}
       />
       <ShareDestinationDialog
         share={sharing}
@@ -895,6 +917,7 @@ function DestinationsSettings({
         onPrefill={(filled) => {
           setShareXImport(null);
           setEditing(null);
+          setPickedPreset(null);
           setPrefilled(filled);
           setFormOpen(true);
         }}
