@@ -49,6 +49,24 @@ pub struct AppInfo {
     launch_command: Option<String>,
 }
 
+/// Settings > General on Wayland: the desktop's own keyboard shortcut
+/// settings, where the user binds `aktar --capture` and the like.
+#[tauri::command]
+pub fn open_shortcut_settings() -> Result<(), String> {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
+    let candidates: &[(&str, &[&str])] = if desktop.contains("kde") {
+        &[("systemsettings", &["kcm_keys"]), ("kcmshell6", &["kcm_keys"]), ("kcmshell5", &["kcm_keys"])]
+    } else {
+        &[("gnome-control-center", &["keyboard"]), ("systemsettings", &["kcm_keys"])]
+    };
+    for (program, args) in candidates {
+        if std::process::Command::new(program).args(*args).spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    Err(t!("Couldn’t open the keyboard settings. Open your desktop’s settings and look for Keyboard Shortcuts.").to_string())
+}
+
 #[tauri::command]
 pub fn app_info(core: Core) -> AppInfo {
     AppInfo {

@@ -28,10 +28,14 @@ pub enum Action {
     Undo,
     /// Record screen: starts a recording, or stops the one running.
     Record,
+    CopyText,
+    ReadQrCode,
+    /// Start or finish steps.
+    Steps,
 }
 
 /// The same actions as the keyboard shortcuts in Settings.
-const ACTIONS: [(&str, Action); 8] = [
+const ACTIONS: [(&str, Action); 11] = [
     ("--panel", Action::Panel),
     ("--upload-clipboard", Action::UploadClipboard),
     ("--upload-and-paste", Action::UploadAndPaste),
@@ -40,6 +44,9 @@ const ACTIONS: [(&str, Action); 8] = [
     ("--capture-and-paste", Action::CaptureAndPaste),
     ("--undo", Action::Undo),
     ("--record", Action::Record),
+    ("--copy-text", Action::CopyText),
+    ("--read-qr", Action::ReadQrCode),
+    ("--steps", Action::Steps),
 ];
 
 pub fn action(argv: &[String]) -> Option<Action> {
@@ -61,6 +68,9 @@ pub fn run_action(core: &SharedCore, action: Action) {
         Action::Capture => crate::capture::start(core, false),
         Action::CaptureAndPaste => crate::capture::start(core, true),
         Action::Record => crate::recording::session::toggle(core),
+        Action::CopyText => crate::text_reader::start(core),
+        Action::ReadQrCode => crate::qr_reader::start(core),
+        Action::Steps => crate::captures::steps::toggle(core),
         Action::Undo => {
             if !crate::quick_share::undo_latest(core) {
                 crate::win32::beep();

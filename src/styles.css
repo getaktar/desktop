@@ -3669,3 +3669,107 @@ html.overlay .app {
   font-size: 12px;
   font-weight: 600;
 }
+
+.wayland-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.block-title {
+  display: block;
+  margin-bottom: 2px;
+}
+
+/* Share to another device */
+
+.qr-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qr-title p {
+  margin: 0;
+}
+
+.qr-content .qr-code {
+  padding: 12px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.transfer-code-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.transfer-code-row .transfer-code {
+  letter-spacing: 0.12em;
+}
+
+.qr-sync {
+  align-self: stretch;
+  text-align: start;
+}
+
+.qr-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  align-self: stretch;
+  padding: 10px 12px;
+  border-radius: var(--aktar-radius-card, 6px);
+  background: var(--colorNeutralBackground3);
+  color: var(--colorNeutralForeground2);
+  text-align: start;
+}
+
+/* Watched folder dialog */
+
+.watch-form-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.watch-form-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: linear-gradient(#14b8a6, #0d9488);
+  color: #fff;
+}
+
+.untested-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--colorNeutralStroke1);
+  border-radius: var(--aktar-radius-card, 6px);
+  color: var(--colorNeutralForeground2);
+}
+
+.untested-card .grow-end {
+  margin-left: auto;
+  text-align: end;
+}
+
+.import-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--aktar-signal-soft);
+  color: var(--aktar-signal-text-on-soft);
+}

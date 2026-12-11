@@ -482,6 +482,9 @@ export function installMockBackend(route: string) {
             version: "0.1.0",
             language,
             regionLocale: null,
+            // ?wayland shows Settings' Wayland shortcut commands.
+            wayland: new URLSearchParams(location.search).has("wayland"),
+            launchCommand: "aktar",
             packaged: storeScene,
             languageOverride: null,
             languages: [

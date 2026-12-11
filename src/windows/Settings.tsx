@@ -1,6 +1,9 @@
 import {
   Button,
   Input,
+  MessageBar,
+  MessageBarBody,
+  MessageBarTitle,
   Menu,
   MenuItem,
   MenuList,
@@ -240,6 +243,7 @@ function GeneralSettings() {
 
   if (!settings) return null;
   const checking = updateStatus.kind === "checking" || updateStatus.kind === "downloading";
+  const captureToolName = captureTools?.find((tool) => tool.id === settings.captureTool && tool.installed && tool.canStart && tool.id !== "system")?.name;
 
   return (
     <SettingsPage title={t("General")} subtitle={t("Control how the app behaves.")}>
@@ -326,32 +330,27 @@ function GeneralSettings() {
       </SettingsSection>
 
       <SettingsSection title={t("Keyboard shortcuts")}>
-        <Card>
-          {appShortcuts(settings, t, captureTools?.find((tool) => tool.id === settings.captureTool && tool.installed && tool.canStart && tool.id !== "system")?.name).map(({ action, title, subtitle, value }) => (
-            <CardRow key={action} title={title} subtitle={subtitle}>
-              <ShortcutRecorder
-                value={value}
-                error={shortcutErrors[action] ?? null}
-                onChange={async (accelerator) => {
-                  try {
-                    await api.setActionShortcut(action, accelerator);
-                    setShortcutErrors((errors) => ({ ...errors, [action]: null }));
-                  } catch (error) {
-                    setShortcutErrors((errors) => ({ ...errors, [action]: errorMessage(error) }));
-                  }
-                }}
-              />
-            </CardRow>
-          ))}
-        </Card>
-        {info?.wayland && (
-          <Text size={200} className="secondary break">
-            {t(
-              "Wayland doesn’t let apps set global shortcuts, so these may only work while an app running under XWayland is in front. For a shortcut that always works, add one in your desktop’s keyboard settings that runs {0}.",
-              `${info.launchCommand ?? "aktar"} --capture`,
-            )}{" "}
-            {t("The other actions are --upload-and-paste, --upload-clipboard, --rename, --capture-and-paste, --record, --undo and --panel.")}
-          </Text>
+        {info?.wayland ? (
+          <WaylandShortcuts launchCommand={info.launchCommand ?? "aktar"} actions={appShortcuts(settings, t, captureToolName)} />
+        ) : (
+          <Card>
+            {appShortcuts(settings, t, captureToolName).map(({ action, title, subtitle, value }) => (
+              <CardRow key={action} title={title} subtitle={subtitle}>
+                <ShortcutRecorder
+                  value={value}
+                  error={shortcutErrors[action] ?? null}
+                  onChange={async (accelerator) => {
+                    try {
+                      await api.setActionShortcut(action, accelerator);
+                      setShortcutErrors((errors) => ({ ...errors, [action]: null }));
+                    } catch (error) {
+                      setShortcutErrors((errors) => ({ ...errors, [action]: errorMessage(error) }));
+                    }
+                  }}
+                />
+              </CardRow>
+            ))}
+          </Card>
         )}
       </SettingsSection>
 
@@ -423,6 +422,72 @@ function GeneralSettings() {
 
 /** The app's shortcuts, in the order Settings shows them. All but the
  * first are unset until the user records one. */
+/** The command line flag that runs each shortcut's action (`shell.rs`). */
+const actionFlags: Record<AppShortcut, string> = {
+  upload: "--upload-clipboard",
+  uploadAndPaste: "--upload-and-paste",
+  rename: "--rename",
+  capture: "--capture",
+  captureAndPaste: "--capture-and-paste",
+  undo: "--undo",
+  readQrCode: "--read-qr",
+  copyText: "--copy-text",
+  steps: "--steps",
+  record: "--record",
+};
+
+/** Wayland has no global shortcuts for apps: each action as a command to
+ * bind in the desktop's own keyboard settings. */
+function WaylandShortcuts({ launchCommand, actions }: { launchCommand: string; actions: { action: AppShortcut; title: string }[] }) {
+  const { t } = useI18n();
+  const [copiedAction, setCopiedAction] = useState<AppShortcut | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  return (
+    <>
+      <MessageBar intent="warning" layout="multiline">
+        <MessageBarBody>
+          <MessageBarTitle className="block-title">{t("Apps can’t set global shortcuts on Wayland")}</MessageBarTitle>
+          <div>{t("Bind the commands below to keys in your system’s keyboard shortcut settings. The command goes to the running Aktar.")}</div>
+          <div className="wayland-open">
+            <Button
+              size="small"
+              icon={<OpenRegular />}
+              onClick={() => api.openShortcutSettings().then(() => setOpenError(null), (error) => setOpenError(errorMessage(error)))}
+            >
+              {t("Open System Settings")}
+            </Button>
+            {openError && (
+              <Text size={200} className="text-error">
+                {openError}
+              </Text>
+            )}
+          </div>
+        </MessageBarBody>
+      </MessageBar>
+      <Card>
+        {actions.map(({ action, title }) => {
+          const command = `${launchCommand} ${actionFlags[action]}`;
+          return (
+            <CardRow key={action} title={title} subtitle={<span className="mono">{command}</span>}>
+              <Button
+                icon={<CopyRegular />}
+                onClick={() =>
+                  navigator.clipboard.writeText(command).then(() => {
+                    setCopiedAction(action);
+                    window.setTimeout(() => setCopiedAction((current) => (current === action ? null : current)), 1500);
+                  })
+                }
+              >
+                {copiedAction === action ? t("Copied") : t("Copy")}
+              </Button>
+            </CardRow>
+          );
+        })}
+      </Card>
+    </>
+  );
+}
+
 function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], captureTool?: string) {
   return [
     {

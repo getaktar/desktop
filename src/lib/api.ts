@@ -1494,6 +1494,8 @@ export const api = {
   setDefaultDestination: (id: string) => invoke<void>("set_default_destination", { id }),
   /** Settings > Destinations > Use For: `kind` goes to `id`, or to the
    * default with null. */
+  /** Wayland: the desktop's keyboard shortcut settings. */
+  openShortcutSettings: () => invoke<void>("open_shortcut_settings"),
   setKindDestination: (kind: FileKind, id: string | null) => invoke<void>("set_kind_destination", { kind, id }),
   /** A copy with the same keys, as a starting point for another profile on
    * the same bucket. */

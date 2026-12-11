@@ -1,4 +1,5 @@
 import { Text } from "@fluentui/react-components";
+import { ArrowSyncRegular } from "@fluentui/react-icons";
 
 import type { ConnectionResult, PublicLinkCheck, StorageKind } from "../lib/api";
 import { useI18n, type Translate } from "../lib/i18n";
@@ -14,10 +15,13 @@ export function ConnectionTestResult({
   result,
   error,
   kind = "s3",
+  showsUntested = false,
 }: {
   result: ConnectionResult | null;
   error: string | null;
   kind?: StorageKind;
+  /** "Not tested yet" before a test has run. */
+  showsUntested?: boolean;
 }) {
   const { t } = useI18n();
   const s3 = kind === "s3";
@@ -28,7 +32,18 @@ export function ConnectionTestResult({
       </Text>
     );
   }
-  if (!result) return null;
+  if (!result) {
+    if (!showsUntested) return null;
+    return (
+      <div className="untested-card">
+        <ArrowSyncRegular />
+        <Text>{t("Not tested yet")}</Text>
+        <Text size={200} className="secondary grow-end">
+          {t("Test checks upload, public read and delete")}
+        </Text>
+      </div>
+    );
+  }
   if (result.previousHostKeyFingerprint) {
     return (
       <div className="test-result">

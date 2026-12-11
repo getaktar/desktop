@@ -2245,7 +2245,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
 
               <div className="form-pane" hidden={!showsPane("essentials")}>
               <div ref={testOutcome}>
-                <ConnectionTestResult result={testResult} error={testError} kind={kind} />
+                <ConnectionTestResult result={testResult} error={testError} kind={kind} showsUntested={!isTesting} />
                 {offersBucketCheck && testResult && isS3 && (
                   <div className="bucket-check-offer">
                     <Text size={200}>{t("Check the bucket for public listing, open CORS rules and missing cleanup rules?")}</Text>

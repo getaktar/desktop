@@ -11,7 +11,9 @@ import {
   Select,
   Switch,
   Text,
+  ToggleButton,
 } from "@fluentui/react-components";
+import { EyeRegular, PauseRegular } from "@fluentui/react-icons";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
@@ -146,7 +148,19 @@ export function WatchedFolderForm({
             }}
           >
             <DialogBody>
-              <DialogTitle>{t("Edit Watched Folder")}</DialogTitle>
+              <DialogTitle className="watch-form-title">
+                <span className="watch-form-tile">
+                  <EyeRegular fontSize={20} />
+                </span>
+                <span>
+                  <Text weight="semibold" size={400} block>
+                    {current.name.trim() || t("Edit Watched Folder")}
+                  </Text>
+                  <Text size={200} weight="regular" className="secondary">
+                    {t("New files upload on their own")}
+                  </Text>
+                </span>
+              </DialogTitle>
               <DialogContent className="form-content">
                 <Text weight="semibold" className="form-heading">
                   {t("Folder")}
@@ -410,7 +424,17 @@ export function WatchedFolderForm({
                   </Text>
                 )}
               </DialogContent>
-              <DialogActions>
+              <DialogActions position="start">
+                <ToggleButton
+                  icon={<PauseRegular />}
+                  checked={!current.enabled}
+                  onClick={() => update({ enabled: !current.enabled })}
+                  title={t("Keep the folder, but don’t upload from it for now.")}
+                >
+                  {t("Pause")}
+                </ToggleButton>
+              </DialogActions>
+              <DialogActions position="end">
                 <Button appearance="secondary" onClick={onClose}>
                   {t("Cancel")}
                 </Button>

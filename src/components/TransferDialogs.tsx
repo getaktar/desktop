@@ -13,7 +13,7 @@ import {
   Switch,
   Text,
 } from "@fluentui/react-components";
-import { CameraRegular, CopyRegular } from "@fluentui/react-icons";
+import { CameraRegular, CopyRegular, LockClosedRegular } from "@fluentui/react-icons";
 import jsQR from "jsqr";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
@@ -162,12 +162,20 @@ export function ShareDestinationDialog({
   const [matrix, setMatrix] = useState<QrMatrix | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  /** When the dialog closes and the code stops working. */
+  const [expires, setExpires] = useState(0);
+  const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     setMatrix(null);
     setError(null);
     setCopied(false);
+    setCopiedCode(false);
     if (!share) return;
+    const opened = Date.now();
+    setNow(opened);
+    setExpires(opened + SHARE_LIFETIME_MS);
     let current = true;
     api
       .qrCode(share.link)
@@ -203,6 +211,28 @@ export function ShareDestinationDialog({
     [share],
   );
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const ticker = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(ticker);
+  }, [isOpen]);
+  const left = Math.max(0, Math.ceil((expires - now) / 1000));
+  const remaining = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+
+  /** Typed on the other device; cleared from the clipboard like the link. */
+  const copyCode = () => {
+    if (!share) return;
+    const code = share.code;
+    api
+      .copySecret(code)
+      .then(() => {
+        copiedLink.current = code;
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 2000);
+      })
+      .catch((error) => setError(errorMessage(error)));
+  };
+
   const copyLink = () => {
     if (!share) return;
     const link = share.link;
@@ -219,25 +249,37 @@ export function ShareDestinationDialog({
     <Dialog open={share !== null} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface className="qr-surface">
         <DialogBody>
-          <DialogTitle>{share?.name}</DialogTitle>
+          <DialogTitle className="qr-title">
+            {t("Share “{0}” with another device", share?.name ?? "")}
+            <Text as="p" size={200} weight="regular" className="secondary">
+              {t("On the other device, choose Import from Another Device, scan this code and type the transfer code.")}
+            </Text>
+          </DialogTitle>
           <DialogContent className="qr-content">
             <div className="qr-code">{matrix ? <QrSvg matrix={matrix} /> : !error && <Spinner />}</div>
-            <Text size={200} className="secondary">
-              {t("Transfer Code")}
-            </Text>
-            <Text className="transfer-code selectable">{share?.code}</Text>
-            <Text size={200}>{t("Scan this QR code with Aktar on your other device, then enter the transfer code there.")}</Text>
-            <Text size={200} className="text-warning">
-              {t("This QR code contains your access keys. Only scan it with your own devices.")}
+            <div className="transfer-code-row">
+              <Text className="transfer-code selectable" aria-label={t("Transfer Code")}>
+                {share?.code}
+              </Text>
+              <Button size="small" icon={<CopyRegular />} onClick={copyCode}>
+                {copiedCode ? t("Copied") : t("Copy")}
+              </Button>
+            </div>
+            <Text size={200} weight="semibold" className="text-warning">
+              {t("Expires in {0}", remaining)}
             </Text>
             {share?.syncOffered && onIncludeSync && (
-              <div>
+              <div className="qr-sync">
                 <Checkbox checked={!!share.includeSync} onChange={(_, data) => onIncludeSync(!!data.checked)} label={t("Include History Sync")} />
                 <Text size={200} className="secondary" block>
                   {t("The other device can read your synced history without typing the passphrase.")}
                 </Text>
               </div>
             )}
+            <div className="qr-note">
+              <LockClosedRegular />
+              <Text size={200}>{t("The code carries this destination’s keys, encrypted. Scan it only on your own devices.")}</Text>
+            </div>
             {copied && (
               <Text size={200} className="text-success">
                 {t("Link copied. Share the transfer code separately.")}
@@ -248,9 +290,6 @@ export function ShareDestinationDialog({
                 {error}
               </Text>
             )}
-            <Text size={100} className="secondary">
-              {t("For your security, this closes after 10 minutes.")}
-            </Text>
           </DialogContent>
           <DialogActions fluid className="qr-actions">
             <Button icon={<CopyRegular />} onClick={copyLink}>

@@ -216,6 +216,7 @@ pub fn run() {
             commands::remove_destination,
             commands::set_default_destination,
             commands::set_kind_destination,
+            commands::open_shortcut_settings,
             commands::test_connection,
             commands::expiry_rules_status,
             commands::set_up_expiry_rules,

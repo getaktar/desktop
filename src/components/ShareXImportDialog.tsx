@@ -13,6 +13,7 @@ import {
   Spinner,
   Text,
 } from "@fluentui/react-components";
+import { ArrowDownloadRegular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 
 import { api, errorMessage, kindOfPreset, type ConnectionResult, type DestinationConfig } from "../lib/api";
@@ -276,7 +277,19 @@ export function ShareXImportDialog({
           }}
         >
           <DialogBody>
-            <DialogTitle>{single ? t("Import Uploader") : title}</DialogTitle>
+            <DialogTitle className="watch-form-title">
+              <span className="import-tile">
+                <ArrowDownloadRegular fontSize={20} />
+              </span>
+              <span>
+                <Text weight="semibold" size={400} block>
+                  {single ? t("Import Uploader") : title}
+                </Text>
+                <Text size={200} weight="regular" className="secondary">
+                  {t("From ShareX, PicGo or uPic")}
+                </Text>
+              </span>
+            </DialogTitle>
             <DialogContent className="dialog-stack">
               {loading && <Spinner size="small" label={fromShareX ? t("Reading ShareX’s settings…") : t("Reading…")} />}
               {error && (
@@ -558,7 +571,7 @@ export function ShareXImportDialog({
                     {t("Cancel")}
                   </Button>
                   <Button appearance="primary" type="submit" disabled={!review || importing || missing || !somethingToImport}>
-                    {importing ? t("Importing…") : t("Import")}
+                    {importing ? t("Importing…") : selected.length + chosenUploaders.length > 1 ? t("Import {0} Destinations", selected.length + chosenUploaders.length) : t("Import")}
                   </Button>
                 </>
               )}
