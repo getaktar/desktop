@@ -32,6 +32,8 @@ export interface Transcript {
   vtt: string;
   language: string | null;
   label: string | null;
+  /** Each caption's time in seconds and its text. */
+  cues: { start: number; end: number; text: string }[];
 }
 
 export const transcriptsApi = {
@@ -45,6 +47,10 @@ export const transcriptsApi = {
   cancel: (id: string) => invoke<void>("transcripts_cancel", { id }),
   read: (id: string) => invoke<Transcript>("transcript_read", { id }),
   saveAs: (id: string) => invoke<boolean>("transcript_save_as", { id }),
+  /** Writes the lines fixed by hand (one per cue) back over the captions. */
+  save: (id: string, texts: string[]) => invoke<Transcript>("transcript_save", { id, texts }),
+  /** Export with any unsaved edits; false when the save panel was cancelled. */
+  exportAs: (id: string, texts: string[] | null, format: "vtt" | "srt" | "txt") => invoke<boolean>("transcript_export", { id, texts, format }),
   remove: (id: string) => invoke<void>("transcript_remove", { id }),
 };
 

@@ -423,6 +423,8 @@ pub fn run() {
             transcripts::commands::transcripts_cancel,
             transcripts::commands::transcript_read,
             transcripts::commands::transcript_save_as,
+            transcripts::commands::transcript_save,
+            transcripts::commands::transcript_export,
             transcripts::commands::transcript_remove,
             sensitive::sensitive_request,
             sensitive::sensitive_preview,

@@ -477,6 +477,36 @@ pub struct Transcript {
     pub vtt: String,
     pub language: Option<String>,
     pub label: Option<String>,
+    /// Each cue's time in seconds and its text, for playing and editing.
+    pub cues: Vec<CueText>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CueText {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+fn transcript_of(record: &UploadRecord, vtt: String) -> Transcript {
+    let cues = vtt::parse(&vtt);
+    Transcript {
+        text: vtt::timestamped_text(&cues),
+        label: record.transcript_lang.as_deref().map(languages::label),
+        language: record.transcript_lang.clone(),
+        cues: cues.iter().map(|cue| CueText { start: cue.start, end: cue.end, text: cue.text() }).collect(),
+        vtt,
+    }
+}
+
+/// The record, its captions' key, its storage and the file's cues.
+async fn load_cues(core: &SharedCore, record_id: &str) -> Result<(UploadRecord, String, crate::destinations::DestinationConfig, crate::storage::Backend, Vec<vtt::Cue>), String> {
+    let record = core.history.get(record_id).ok_or_else(|| t!("This upload is no longer in your history."))?;
+    let key = record.transcript_key.clone().ok_or_else(|| t!("Couldn’t load the transcript"))?;
+    let (destination, storage) = crate::library::bulk::storage_for(core, &record.destination_id)?;
+    let (bytes, _) = storage.get_small(&key, 16 * 1024 * 1024).await.map_err(|error| error.to_string())?.ok_or_else(|| t!("The file isn’t there any more."))?;
+    let cues = vtt::parse(&String::from_utf8_lossy(&bytes));
+    Ok((record, key, destination, storage, cues))
 }
 
 pub async fn read(core: &SharedCore, record_id: &str) -> Result<Transcript, String> {
@@ -484,13 +514,58 @@ pub async fn read(core: &SharedCore, record_id: &str) -> Result<Transcript, Stri
     let key = record.transcript_key.clone().ok_or_else(|| t!("Couldn’t load the transcript"))?;
     let (_, storage) = crate::library::bulk::storage_for(core, &record.destination_id)?;
     let (bytes, _) = storage.get_small(&key, 16 * 1024 * 1024).await.map_err(|error| error.to_string())?.ok_or_else(|| t!("The file isn’t there any more."))?;
-    let vtt = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(Transcript {
-        text: vtt::timestamped_text(&vtt::parse(&vtt)),
-        label: record.transcript_lang.as_deref().map(languages::label),
-        language: record.transcript_lang,
-        vtt,
-    })
+    Ok(transcript_of(&record, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// Show Transcript's Save: the captions with the lines fixed by hand
+/// (`texts`, one per cue) written back over the .vtt, at the same key so
+/// the page's captions follow, and the index updated.
+pub async fn save(core: &SharedCore, record_id: &str, texts: Vec<String>) -> Result<Transcript, String> {
+    let (record, key, destination, storage, cues) = load_cues(core, record_id).await?;
+    let fixed = vtt::edited(&cues, &texts).ok_or_else(|| t!("The captions changed while you were editing. Open the transcript again."))?;
+    if fixed.is_empty() {
+        return Err(t!("Every line is empty. To take the captions off, use Remove Captions."));
+    }
+    let file = vtt::write_cues(&fixed);
+    storage.put_bytes(&key, file.clone().into_bytes(), vtt::CONTENT_TYPE).await.map_err(|error| error.to_string())?;
+    core.history.text_index().store(record_id, &vtt::plain_text(&fixed), INDEX_ENGINE, crate::util::now_millis());
+    crate::cloudflare::purge_in_background(core, &destination, &crate::output::resolve_public_url(&destination.public_base_url, &key));
+    Ok(transcript_of(&record, file))
+}
+
+/// The formats Export writes.
+fn export_text(cues: &[vtt::Cue], format: &str) -> Option<(String, &'static str, &'static str)> {
+    match format {
+        "vtt" => Some((vtt::write_cues(cues), "vtt", "WebVTT")),
+        "srt" => Some((vtt::srt(cues), "srt", "SubRip")),
+        "txt" => Some((vtt::timestamped_text(cues), "txt", "Text")),
+        _ => None,
+    }
+}
+
+/// Export as .vtt, .srt or .txt, with any unsaved edits (`texts`).
+pub async fn export(core: &SharedCore, record_id: &str, texts: Option<Vec<String>>, format: &str) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (record, _, _, _, cues) = load_cues(core, record_id).await?;
+    let cues = match texts {
+        Some(texts) => vtt::edited(&cues, &texts).ok_or_else(|| t!("The captions changed while you were editing. Open the transcript again."))?,
+        None => cues,
+    };
+    let (text, extension, kind) = export_text(&cues, format).ok_or("Unknown format")?;
+    let (stem, _) = crate::util::split_extension(&record.local_filename);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    core.app
+        .dialog()
+        .file()
+        .set_file_name(format!("{stem}.{extension}"))
+        .add_filter(if kind == "Text" { t!("Text") } else { kind.to_string() }, &[extension])
+        .save_file(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(target) = receiver.await.map_err(|error| error.to_string())? else { return Ok(false) };
+    let target = target.into_path().map_err(|error| error.to_string())?;
+    std::fs::write(&target, text).map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 /// Save As… `.vtt` or `.txt` (the timestamped text).
@@ -584,6 +659,16 @@ pub mod commands {
     #[tauri::command]
     pub async fn transcript_save_as(core: Core<'_>, id: String) -> Result<bool, String> {
         save_as(&core, &id).await
+    }
+
+    #[tauri::command]
+    pub async fn transcript_save(core: Core<'_>, id: String, texts: Vec<String>) -> Result<Transcript, String> {
+        save(&core, &id, texts).await
+    }
+
+    #[tauri::command]
+    pub async fn transcript_export(core: Core<'_>, id: String, texts: Option<Vec<String>>, format: String) -> Result<bool, String> {
+        export(&core, &id, texts, &format).await
     }
 
     #[tauri::command]

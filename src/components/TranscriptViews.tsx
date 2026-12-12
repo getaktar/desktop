@@ -1,11 +1,31 @@
 // The Library's transcript actions (the Mac repo's docs/local-transcripts.md,
 // "Flow" 5): Show Transcript (text with timestamps, Copy, Save As…),
 // Transcribe and Remove Captions, and the row's "Transcribing…" line.
+// Show Transcript plays the file next to its lines: a time jumps there,
+// a line can be fixed and saved back over the captions file.
 
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, ProgressBar, SearchBox, Spinner, Text } from "@fluentui/react-components";
-import { CopyRegular } from "@fluentui/react-icons";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  ProgressBar,
+  SearchBox,
+  Spinner,
+  Text,
+  Textarea,
+} from "@fluentui/react-components";
+import { ArrowDownloadRegular, CopyRegular, DismissRegular, MicRegular, VideoOffRegular, WarningRegular } from "@fluentui/react-icons";
 import { ask, message } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, errorMessage, type UploadRecord } from "../lib/api";
 import type { Translate } from "../lib/i18n";
@@ -17,7 +37,7 @@ const SHOW_EVENT = "aktar-show-transcript";
 
 /** Opens Show Transcript for a record (the host below shows it). */
 export function showTranscript(record: UploadRecord) {
-  window.dispatchEvent(new CustomEvent(SHOW_EVENT, { detail: { id: record.id, name: record.localFilename } }));
+  window.dispatchEvent(new CustomEvent(SHOW_EVENT, { detail: { record } }));
 }
 
 /** The menu entries for one record: Show Transcript and Remove Captions
@@ -73,58 +93,55 @@ export function TranscribingLine({ recordId, state }: { recordId: string; state:
   );
 }
 
+/** `M:SS`, or `H:MM:SS` past an hour. */
+function clock(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/** The words of a line, the way the captions file compares them. */
+const words = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
+
 /** Mounted once in the Library: the dialog Show Transcript opens. */
-/** `[HH:MM:SS] text` lines as cues, the time shortened to `M:SS` (or
- * `H:MM:SS` past an hour). Lines without a time join the one before. */
-export function transcriptCues(text: string) {
-  const cues: { time: string; text: string }[] = [];
-  for (const line of text.split("\n")) {
-    const match = /^\[(\d+):(\d{2}):(\d{2})(?:[.,]\d+)?\]\s*(.*)$/.exec(line);
-    if (match) {
-      const [, hours, minutes, seconds, rest] = match;
-      const time = Number(hours) > 0 ? `${Number(hours)}:${minutes}:${seconds}` : `${Number(minutes)}:${seconds}`;
-      cues.push({ time, text: rest });
-    } else if (line.trim()) {
-      if (cues.length === 0) cues.push({ time: "", text: line.trim() });
-      else cues[cues.length - 1].text += ` ${line.trim()}`;
-    }
-  }
-  return cues;
-}
-
-/** The text with the search's matches marked. */
-function highlighted(text: string, query: string) {
-  if (!query) return text;
-  const lower = text.toLocaleLowerCase();
-  const needle = query.toLocaleLowerCase();
-  const parts: React.ReactNode[] = [];
-  let from = 0;
-  for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, from)) {
-    parts.push(text.slice(from, at), <mark key={at}>{text.slice(at, at + needle.length)}</mark>);
-    from = at + needle.length;
-  }
-  parts.push(text.slice(from));
-  return parts;
-}
-
 export function TranscriptDialogHost() {
   const { t } = useI18n();
-  const [recordId, setRecordId] = useState<string | null>(null);
-  const [name, setName] = useState("");
+  const [record, setRecord] = useState<UploadRecord | null>(null);
   const [transcript, setTranscript] = useState<Transcript | null>(null);
+  const [texts, setTexts] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [media, setMedia] = useState<string | null>(null);
+  const [mediaFailed, setMediaFailed] = useState(false);
+  const [time, setTime] = useState(0);
+  const player = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const rows = useRef<Map<number, HTMLDivElement>>(new Map());
 
   useEffect(() => {
     const open = (event: Event) => {
-      const { id, name } = (event as CustomEvent<{ id: string; name: string }>).detail;
-      setRecordId(id);
-      setName(name);
+      const next = (event as CustomEvent<{ record: UploadRecord }>).detail.record;
+      setRecord(next);
       setTranscript(null);
+      setTexts([]);
       setError(null);
+      setSaveError(null);
+      setMedia(null);
+      setMediaFailed(false);
+      setTime(0);
       transcriptsApi
-        .read(id)
-        .then(setTranscript)
+        .read(next.id)
+        .then((loaded) => {
+          setTranscript(loaded);
+          setTexts(loaded.cues.map((cue) => cue.text));
+        })
         .catch((failure) => setError(`${t("Couldn’t load the transcript")}\n${errorMessage(failure)}`));
+      api
+        .recordTemporaryLink(next.id, 3600)
+        .catch(() => next.publicUrl)
+        .then((url) => setMedia(url || null));
     };
     window.addEventListener(SHOW_EVENT, open);
     return () => window.removeEventListener(SHOW_EVENT, open);
@@ -133,63 +150,172 @@ export function TranscriptDialogHost() {
   }, []);
 
   const [query, setQuery] = useState("");
-  const cues = useMemo(() => transcriptCues(transcript?.text ?? ""), [transcript]);
-  const close = () => {
-    setRecordId(null);
+  const cues = transcript?.cues ?? [];
+  const editCount = cues.filter((cue, index) => texts[index] !== undefined && words(texts[index]) !== words(cue.text)).length;
+  const current = cues.findLastIndex((cue) => cue.start <= time && time < cue.end + 0.05);
+  const video = record ? record.mimeType.startsWith("video/") || !record.mimeType.startsWith("audio/") : true;
+  const duration = cues.length > 0 ? cues[cues.length - 1].end : 0;
+
+  useEffect(() => {
+    if (current < 0 || query.trim()) return;
+    const row = rows.current.get(current);
+    if (row && document.activeElement?.closest(".transcript-cue") !== row) row.scrollIntoView({ block: "nearest" });
+  }, [current, query]);
+
+  const seek = (seconds: number) => {
+    const element = player.current;
+    setTime(seconds);
+    if (!element) return;
+    element.currentTime = seconds;
+    void element.play().catch(() => {});
+  };
+  const close = async () => {
+    if (editCount > 0) {
+      const discard = await ask(t("Close without saving your edits?"), { title: t("Transcript"), kind: "warning", okLabel: t("Discard"), cancelLabel: t("Keep Editing") });
+      if (!discard) return;
+    }
+    player.current?.pause();
+    setRecord(null);
     setQuery("");
   };
+  const save = () => {
+    if (!record) return;
+    setSaving(true);
+    setSaveError(null);
+    transcriptsApi
+      .save(record.id, texts)
+      .then((saved) => {
+        setTranscript(saved);
+        setTexts(saved.cues.map((cue) => cue.text));
+      })
+      .catch((failure) => setSaveError(errorMessage(failure)))
+      .finally(() => setSaving(false));
+  };
+  const exportAs = (format: "vtt" | "srt" | "txt") => {
+    if (!record) return;
+    void transcriptsApi.exportAs(record.id, editCount > 0 ? texts : null, format).catch((failure) => setSaveError(errorMessage(failure)));
+  };
+  const visible = cues.map((_, index) => index).filter((index) => !query.trim() || (texts[index] ?? "").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const note = [t("Share page shows them as captions"), editCount === 1 ? t("1 edit unsaved") : editCount > 1 ? t("{0} edits unsaved", editCount) : null].filter(Boolean).join(" · ");
+
   return (
-    <Dialog open={recordId !== null} onOpenChange={(_, data) => !data.open && close()}>
+    <Dialog open={record !== null} onOpenChange={(_, data) => !data.open && void close()}>
       <DialogSurface className="transcript-dialog">
-        <DialogBody>
-          <DialogTitle>
+        <DialogBody className="transcript-body">
+          <DialogTitle
+            action={
+              <span className="transcript-actions">
+                <Button icon={<CopyRegular />} disabled={!transcript} onClick={() => api.copyText(texts.map(words).filter(Boolean).join("\n"))}>
+                  {t("Copy Text")}
+                </Button>
+                <Menu>
+                  <MenuTrigger disableButtonEnhancement>
+                    <Button icon={<ArrowDownloadRegular />} disabled={!transcript}>
+                      {t("Export")}
+                    </Button>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <MenuItem onClick={() => exportAs("vtt")}>{t("WebVTT (.vtt)…")}</MenuItem>
+                      <MenuItem onClick={() => exportAs("srt")}>{t("SubRip (.srt)…")}</MenuItem>
+                      <MenuItem onClick={() => exportAs("txt")}>{t("Text (.txt)…")}</MenuItem>
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+                <Button appearance="primary" disabled={editCount === 0 || saving} onClick={save}>
+                  {saving ? t("Saving…") : t("Save")}
+                </Button>
+                <Button appearance="subtle" icon={<DismissRegular />} aria-label={t("Close")} title={t("Close")} onClick={() => void close()} />
+              </span>
+            }
+          >
             {t("Transcript")}
             <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle">
-              {[name, transcript?.label].filter(Boolean).join(" · ")}
+              {[record?.localFilename, duration > 0 ? clock(duration) : null, transcript?.label].filter(Boolean).join(" · ")}
             </Text>
           </DialogTitle>
           <DialogContent className="transcript-content">
             {error ? (
               <Text className="transcript-text">{error}</Text>
             ) : transcript ? (
-              <>
-                <SearchBox
-                  className="transcript-search"
-                  placeholder={t("Search transcript")}
-                  value={query}
-                  onChange={(_, data) => setQuery(data.value)}
-                />
-                <div className="transcript-cues selectable">
-                  {cues
-                    .filter((cue) => !query.trim() || cue.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-                    .map((cue, index) => (
-                      <div key={index} className="transcript-cue">
-                        <span className="transcript-time">{cue.time}</span>
-                        <span>{highlighted(cue.text, query.trim())}</span>
+              <div className="transcript-split">
+                <div className="transcript-player">
+                  {media && !mediaFailed ? (
+                    video ? (
+                      <video
+                        ref={player}
+                        src={media}
+                        controls
+                        preload="metadata"
+                        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+                        onError={() => setMediaFailed(true)}
+                      />
+                    ) : (
+                      <>
+                        <MicRegular fontSize={40} className="transcript-audio-icon" />
+                        <audio
+                          ref={player}
+                          src={media}
+                          controls
+                          preload="metadata"
+                          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+                          onError={() => setMediaFailed(true)}
+                        />
+                      </>
+                    )
+                  ) : (
+                    <span className="transcript-no-media">
+                      <VideoOffRegular fontSize={36} />
+                      <Text size={200}>{mediaFailed ? t("Preview unavailable") : ""}</Text>
+                    </span>
+                  )}
+                  {video && current >= 0 && words(texts[current] ?? "") && <span className="transcript-caption">{texts[current]}</span>}
+                </div>
+                <div className="transcript-side">
+                  <SearchBox className="transcript-search" placeholder={t("Search transcript")} value={query} onChange={(_, data) => setQuery(data.value)} />
+                  <div className="transcript-cues">
+                    {visible.map((index) => (
+                      <div
+                        key={index}
+                        ref={(element) => {
+                          if (element) rows.current.set(index, element);
+                          else rows.current.delete(index);
+                        }}
+                        className={`transcript-cue ${index === current ? "transcript-cue-current" : ""}`}
+                      >
+                        <button type="button" className="transcript-time" title={t("Jump Here")} onClick={() => seek(cues[index].start)}>
+                          {clock(cues[index].start)}
+                        </button>
+                        <Textarea
+                          appearance="filled-lighter"
+                          resize="none"
+                          className="transcript-line"
+                          aria-label={clock(cues[index].start)}
+                          value={texts[index] ?? ""}
+                          onChange={(_, data) => setTexts((current) => current.map((text, at) => (at === index ? data.value.replace(/\n/g, " ") : text)))}
+                          rows={Math.max(1, Math.ceil((texts[index] ?? "").length / 52))}
+                        />
                       </div>
                     ))}
+                  </div>
+                  <Text size={200} className="secondary">
+                    {t("Made on this device · nothing was sent anywhere. Click a time to jump, click text to fix it.")}
+                  </Text>
                 </div>
-                <Text size={200} className="secondary">
-                  {t("Made on this device · nothing was sent anywhere.")}
-                </Text>
-              </>
+              </div>
             ) : (
               <Spinner size="small" />
             )}
           </DialogContent>
-          <DialogActions>
-            <Button icon={<CopyRegular />} disabled={!transcript} onClick={() => transcript && api.copyText(cues.map((cue) => cue.text).join("\n"))}>
-              {t("Copy Text")}
-            </Button>
-            <Button
-              disabled={!transcript || !recordId}
-              onClick={() => recordId && void transcriptsApi.saveAs(recordId).catch((failure) => setError(errorMessage(failure)))}
-            >
-              {t("Save As…")}
-            </Button>
-            <Button appearance="primary" onClick={close}>
-              {t("Done")}
-            </Button>
+          <DialogActions className="transcript-footer">
+            {saveError && (
+              <Text size={200} className="text-warning transcript-save-error">
+                <WarningRegular /> {saveError}
+              </Text>
+            )}
+            <Text size={200} className="secondary transcript-note">
+              {transcript ? note : ""}
+            </Text>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
