@@ -4489,6 +4489,84 @@ html.overlay .app {
   padding: 12px;
 }
 
+/* Down to the Library's smallest window (860 × 500): the sources become
+   icons, toolbar buttons drop their labels from the right (the View
+   button first, then the others; a primary button keeps its label), and
+   below 900 px a view's tabs take a row of their own and an inspector or
+   side list moves under its view. */
+@media (max-width: 1000px) {
+  .library:not(.library-no-sources) {
+    grid-template-columns: 56px 1fr;
+  }
+  .library:not(.library-no-sources) .library-sources {
+    padding: 12px 6px;
+    align-items: center;
+  }
+  .library:not(.library-no-sources) .library-sources .source {
+    padding: 8px;
+    justify-content: center;
+  }
+  .library:not(.library-no-sources) .library-sources .source > span:not(.tag-dot),
+  .library:not(.library-no-sources) .library-sources .sources-heading,
+  .library:not(.library-no-sources) .library-sources .source-count {
+    display: none !important;
+  }
+  .library:not(.library-no-sources) .library-sources .source-selected::before {
+    display: none;
+  }
+  .layout-split,
+  .layout-split-wide {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .layout-search {
+    width: 150px;
+  }
+  .view-menu-button {
+    font-size: 0;
+    column-gap: 0;
+  }
+  .view-menu-button > .fui-Button__icon {
+    font-size: 20px;
+  }
+}
+@media (max-width: 900px) {
+  .layout-header-actions .fui-Button:not(.fui-Button--primary):has(> .fui-Button__icon),
+  .library-list .toolbar .fui-Button:not(.fui-Button--primary):has(> .fui-Button__icon) {
+    font-size: 0;
+    column-gap: 0;
+    min-width: 32px;
+    padding-inline: 6px;
+  }
+  .layout-header-actions .fui-Button:not(.fui-Button--primary) > .fui-Button__icon,
+  .library-list .toolbar .fui-Button:not(.fui-Button--primary) > .fui-Button__icon {
+    font-size: 20px;
+    margin: 0;
+  }
+  .layout-header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .layout-header-center {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+  .layout-header-center:empty {
+    display: none;
+  }
+  .layout-split,
+  .layout-split-wide {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .layout-split > .layout-side {
+    border-left: 0;
+    border-top: 1px solid var(--colorNeutralStroke3);
+    max-height: 38vh;
+  }
+}
+
 /* An upload's picture, filling its box. */
 .visual {
   position: relative;
