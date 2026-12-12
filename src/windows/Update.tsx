@@ -54,15 +54,25 @@ export default function Update() {
       case "idle":
       case "checking":
         return (
-          <div className="update-center">
-            <Spinner label={t("Checking for updates…")} />
-          </div>
+          <>
+            {header("signal", <Spinner size="small" />, t("Checking for updates…"), t("You’re using {0}", current))}
+            <ProgressBar thickness="large" />
+            <Text className="secondary">{t("Aktar looks for a newer version on GitHub. Nothing about you or your files is sent.")}</Text>
+            <div className="update-actions">
+              <Button onClick={close}>{t("Later")}</Button>
+            </div>
+          </>
         );
       case "upToDate":
         return (
           <>
             {header("success", <CheckmarkCircleRegular />, t("You’re up to date!"), t("Aktar {0} is currently the newest version available.", current))}
+            <Text className="secondary">{t("Aktar checks again about once a day while Automatically check for updates is on.")}</Text>
             <div className="update-actions">
+              <Button icon={<OpenRegular />} onClick={() => api.openUrl(`${links.releases}/tag/v${current}`)}>
+                {t("What’s New")}
+              </Button>
+              <span className="update-spacer" />
               <Button appearance="primary" onClick={close}>
                 {t("OK")}
               </Button>
