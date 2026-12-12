@@ -90,6 +90,7 @@ pub fn show(core: &SharedCore, result: Result, snapshot: crate::win32::Snapshot)
             .always_on_top(true)
             .transparent(true)
             .shadow(false)
+            .focused(false)
             .visible(false)
             .inner_size(CARD_WIDTH, 160.0)
             .build();
@@ -172,8 +173,12 @@ pub fn place(app: &AppHandle, height: f64) {
     let _ = window.set_position(position);
     if !window.is_visible().unwrap_or(false) {
         let _ = window.show();
+        // Codes wait for a choice, so Esc and Enter work at once; copied
+        // text leaves the app that was in front where it is.
+        if !matches!(current(), Some(Result::Text { .. })) {
+            let _ = window.set_focus();
+        }
     }
-    let _ = window.set_focus();
 }
 
 /// The host of a web link, for the card's subtitle.
