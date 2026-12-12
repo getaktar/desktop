@@ -64,6 +64,10 @@ html {
   }
 }
 :root[data-platform="linux"] {
+  /* The archive's views: Breeze corners in place of the larger ones. */
+  --aktar-archive-radius-lg: 6px;
+  --aktar-archive-radius-md: 6px;
+  --aktar-archive-radius-sm: 4px;
   --aktar-radius-surface: 6px;
   --aktar-radius-card: 6px;
   --aktar-radius-control: 5px;
@@ -4353,6 +4357,27 @@ html.overlay .app {
   margin-left: 6px;
   font-size: 12px;
 }
+/* Linux: the View button is a Breeze menu button (framed, with its
+   arrow), and the archive uses Breeze's type scale (13/18, meta 11.5/16,
+   titles 15/20). */
+:root[data-platform="linux"] .view-menu-button {
+  border: 1px solid var(--colorNeutralStroke1);
+  background: var(--colorNeutralBackground1);
+  border-radius: var(--aktar-radius-control);
+  font-weight: 500;
+}
+:root[data-platform="linux"] .view-menu-button:hover {
+  border-color: var(--colorBrandStroke1);
+  background: var(--colorNeutralBackground1Hover);
+}
+:root[data-platform="linux"] .app-library {
+  --fontSizeBase200: 11.5px;
+  --lineHeightBase200: 16px;
+  --fontSizeBase300: 13px;
+  --lineHeightBase300: 18px;
+  --fontSizeBase400: 15px;
+  --lineHeightBase400: 20px;
+}
 
 .library-layout {
   grid-column: 2;
@@ -4606,7 +4631,7 @@ html.overlay .app {
   align-items: center;
   gap: 4px;
   padding: 6px 8px 6px 16px;
-  border-radius: 12px;
+  border-radius: var(--aktar-archive-radius-lg, 12px);
   background: #1f2024;
   color: #fff;
   box-shadow: var(--shadow16);
@@ -4818,7 +4843,7 @@ html.overlay .app {
   position: relative;
   break-inside: avoid;
   margin-bottom: 14px;
-  border-radius: 10px;
+  border-radius: var(--aktar-archive-radius-md, 10px);
   overflow: hidden;
   border: 2px solid transparent;
   cursor: default;
@@ -4873,7 +4898,7 @@ html.overlay .app {
   gap: 28px;
   padding: 16px 20px;
   border: 1px solid var(--colorNeutralStroke2);
-  border-radius: 12px;
+  border-radius: var(--aktar-archive-radius-lg, 12px);
   margin-bottom: 12px;
   overflow-x: auto;
 }
@@ -4957,7 +4982,7 @@ html.overlay .app {
   gap: 14px;
   padding: 8px 12px 8px 8px;
   border: 1px solid var(--colorNeutralStroke2);
-  border-radius: 10px;
+  border-radius: var(--aktar-archive-radius-md, 10px);
   min-width: 0;
 }
 .timeline-card-selected {
@@ -4968,7 +4993,7 @@ html.overlay .app {
   width: 72px;
   height: 48px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   overflow: hidden;
 }
 .timeline-card-text {
@@ -5044,7 +5069,7 @@ html.overlay .app {
 .calendar-thumb {
   width: 30px;
   height: 30px;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   overflow: hidden;
   border: 2px solid var(--colorNeutralBackground1);
   margin-right: -10px;
@@ -5089,7 +5114,7 @@ html.overlay .app {
 .day-thumb {
   width: 40px;
   height: 40px;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -5125,7 +5150,7 @@ html.overlay .app {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--aktar-archive-radius-lg, 12px);
   background: var(--colorNeutralBackground2);
   min-height: 0;
   min-width: 0;
@@ -5145,7 +5170,7 @@ html.overlay .app {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--aktar-radius-card);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5185,7 +5210,7 @@ html.overlay .app {
   align-items: center;
   gap: 10px;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--aktar-radius-card);
   border: 1px solid var(--colorNeutralStroke2);
   background: var(--colorNeutralBackground1);
   min-width: 0;
@@ -5194,7 +5219,7 @@ html.overlay .app {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   overflow: hidden;
 }
 .board-card-text {
@@ -5264,7 +5289,7 @@ html.overlay .app {
   width: 96px;
   height: 64px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   overflow: hidden;
   border: 2px solid transparent;
   opacity: 0.75;
@@ -5309,7 +5334,7 @@ html.overlay .app {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   min-width: 0;
   font-size: 13px;
 }
@@ -5410,7 +5435,7 @@ html.overlay .app {
 .collection-cover {
   position: relative;
   aspect-ratio: 16 / 10;
-  border-radius: 12px;
+  border-radius: var(--aktar-archive-radius-lg, 12px);
   overflow: hidden;
   display: grid;
   gap: 3px;
@@ -5454,7 +5479,7 @@ html.overlay .app {
   justify-content: center;
   gap: 8px;
   border: 1.5px dashed var(--colorNeutralStroke1);
-  border-radius: 12px;
+  border-radius: var(--aktar-archive-radius-lg, 12px);
   color: var(--colorNeutralForeground2);
 }
 .collection-card.source-drop-target .collection-cover {
@@ -5483,7 +5508,7 @@ html.overlay .app {
   gap: 8px;
   padding: 16px 18px;
   border: 1px solid var(--colorNeutralStroke2);
-  border-radius: 12px;
+  border-radius: var(--aktar-archive-radius-lg, 12px);
   min-width: 0;
 }
 .overview-recent {
@@ -5494,7 +5519,7 @@ html.overlay .app {
 .overview-recent-item {
   all: unset;
   aspect-ratio: 1;
-  border-radius: 8px;
+  border-radius: var(--aktar-radius-card);
   overflow: hidden;
 }
 .attention-row,
@@ -5539,7 +5564,7 @@ html.overlay .app {
   position: absolute;
   box-sizing: border-box;
   border: 2px solid var(--colorNeutralBackground1);
-  border-radius: 8px;
+  border-radius: var(--aktar-radius-card);
   display: flex;
   align-items: flex-end;
   padding: 10px 12px;
@@ -5600,7 +5625,7 @@ html.overlay .app {
   gap: 6px;
   margin: 14px 0;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--aktar-archive-radius-md, 10px);
   border: 1px solid var(--colorNeutralStroke2);
   background: var(--colorNeutralBackground1);
 }
@@ -5619,7 +5644,7 @@ html.overlay .app {
 .largest-thumb {
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--aktar-archive-radius-sm, 6px);
   overflow: hidden;
 }
 
@@ -5726,7 +5751,7 @@ html.overlay .app {
   align-items: flex-start;
   gap: 16px;
   padding: 14px;
-  border-radius: 10px;
+  border-radius: var(--aktar-archive-radius-md, 10px);
   background: var(--colorNeutralBackground3);
 }
 .broken-info > :first-child {
@@ -5734,7 +5759,7 @@ html.overlay .app {
 }
 .broken-card {
   border: 1px solid var(--colorNeutralStroke2);
-  border-radius: 10px;
+  border-radius: var(--aktar-archive-radius-md, 10px);
   background: var(--colorNeutralBackground1);
   overflow: hidden;
 }
