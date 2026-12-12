@@ -381,6 +381,7 @@ pub fn run() {
             captures::commands::capture_image,
             captures::commands::editor_save,
             captures::commands::captures_combine,
+            captures::commands::captures_combine_preview,
             bucket_check::check_bucket,
             bucket_check::bucket_add_abort_rule,
             link_health::link_health_overview,

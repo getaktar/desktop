@@ -237,6 +237,85 @@ pub async fn combine(core: &SharedCore, sources: &[Source], options: &CombineOpt
     Ok(id)
 }
 
+// MARK: - Preview
+
+/// The preview's longest side, and the most sources kept for it.
+pub const PREVIEW_SIDE: u32 = 720;
+const PREVIEW_CACHE: usize = 24;
+
+/// Each source read once for the preview: its real size and a small copy.
+static PREVIEW_IMAGES: std::sync::Mutex<Vec<(String, (u32, u32), image::RgbaImage)>> = std::sync::Mutex::new(Vec::new());
+
+/// The combined canvas's size and a small picture of it, drawn the way
+/// `build` lays it out. `fresh` forgets the sources read before (the
+/// dialog was opened again, the captures may have changed).
+pub async fn preview(core: &SharedCore, sources: &[Source], options: &CombineOptions, fresh: bool) -> Result<(u32, u32, Vec<u8>), String> {
+    if !(MIN_IMAGES..=MAX_IMAGES).contains(&sources.len()) {
+        return Err(t!("Choose 2 to 20 images to combine."));
+    }
+    let background = parse_color(&options.background).ok_or("Not a color")?;
+    if fresh {
+        PREVIEW_IMAGES.lock().unwrap().clear();
+    }
+    let mut images = Vec::with_capacity(sources.len());
+    for source in sources {
+        let key = format!("{source:?}");
+        let cached = PREVIEW_IMAGES.lock().unwrap().iter().find(|(known, ..)| *known == key).map(|(_, size, image)| (*size, image.clone()));
+        let entry = match cached {
+            Some(entry) => entry,
+            None => {
+                let scratch = std::env::temp_dir().join(format!("aktar-combine-{}", crate::util::new_id()));
+                std::fs::create_dir_all(&scratch).map_err(|error| error.to_string())?;
+                let loaded = load(core, source, &scratch).await;
+                let _ = std::fs::remove_dir_all(&scratch);
+                let image = loaded?;
+                let size = image.dimensions();
+                let small = tauri::async_runtime::spawn_blocking(move || shrink(&image, PREVIEW_SIDE)).await.map_err(|error| error.to_string())?;
+                let mut cache = PREVIEW_IMAGES.lock().unwrap();
+                if cache.len() >= PREVIEW_CACHE {
+                    cache.remove(0);
+                }
+                cache.push((key, size, small.clone()));
+                (size, small)
+            }
+        };
+        images.push(entry);
+    }
+    let options = options.clone();
+    tauri::async_runtime::spawn_blocking(move || render_preview(&images, &options, background)).await.map_err(|error| error.to_string())?
+}
+
+/// `image` with its longest side at most `side`.
+fn shrink(image: &image::RgbaImage, side: u32) -> image::RgbaImage {
+    let longest = image.width().max(image.height());
+    if longest <= side {
+        return image.clone();
+    }
+    let factor = side as f64 / longest as f64;
+    let (width, height) = (((image.width() as f64 * factor).round() as u32).max(1), ((image.height() as f64 * factor).round() as u32).max(1));
+    image::imageops::resize(image, width, height, image::imageops::FilterType::Triangle)
+}
+
+/// The preview of images of these real sizes (with their small copies).
+fn render_preview(images: &[((u32, u32), image::RgbaImage)], options: &CombineOptions, background: [u8; 4]) -> Result<(u32, u32, Vec<u8>), String> {
+    let sizes: Vec<(u32, u32)> = images.iter().map(|(size, _)| *size).collect();
+    let scale = fit_scale(&sizes, options);
+    let scaled: Vec<(u32, u32)> = if scale < 1.0 {
+        sizes.iter().map(|&(width, height)| (((width as f64 * scale).round() as u32).max(1), ((height as f64 * scale).round() as u32).max(1))).collect()
+    } else {
+        sizes
+    };
+    let placement = layout(&scaled, options);
+    let factor = (PREVIEW_SIDE as f64 / placement.width.max(placement.height).max(1) as f64).min(1.0);
+    let at = |value: u32| (value as f64 * factor).round() as u32;
+    let mut canvas = image::RgbaImage::from_pixel(at(placement.width).max(1), at(placement.height).max(1), image::Rgba(background));
+    for ((_, small), &(x, y, width, height)) in images.iter().zip(&placement.frames) {
+        let fitted = image::imageops::resize(small, at(width).max(1), at(height).max(1), image::imageops::FilterType::Triangle);
+        image::imageops::overlay(&mut canvas, &fitted, i64::from(at(x)), i64::from(at(y)));
+    }
+    Ok((placement.width, placement.height, super::encode_png(&canvas)?))
+}
+
 /// The capture itself: the background as its original, the images as
 /// layers in the document.
 fn build(core: &SharedCore, images: Vec<image::RgbaImage>, options: &CombineOptions, background: [u8; 4]) -> Result<String, String> {
@@ -444,5 +523,18 @@ mod tests {
         std::fs::write(folder.join("A 1-1.png"), b"x").unwrap();
         assert_eq!(free_name(&folder, "A 1-1.png"), folder.join("A 1-1 (2).png"));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn previews_keep_the_real_size_and_stay_small() {
+        let red = image::RgbaImage::from_pixel(100, 50, image::Rgba([255, 0, 0, 255]));
+        let blue = image::RgbaImage::from_pixel(2000, 1000, image::Rgba([0, 0, 255, 255]));
+        let options = CombineOptions { layout: Layout::Vertical, gap: 10, background: "#FFFFFF".into(), align: Align::Center };
+        let images = vec![((100, 50), red), ((2000, 1000), shrink(&blue, PREVIEW_SIDE))];
+        let (width, height, png) = render_preview(&images, &options, [255, 255, 255, 255]).unwrap();
+        assert_eq!((width, height), (2020, 1080));
+        let picture = image::load_from_memory(&png).unwrap();
+        assert_eq!(picture.width(), PREVIEW_SIDE);
+        assert!(picture.height() < PREVIEW_SIDE);
     }
 }

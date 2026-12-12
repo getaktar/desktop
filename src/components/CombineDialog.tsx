@@ -17,12 +17,13 @@ import {
   MessageBarBody,
   Select,
   Slider,
+  Spinner,
   Tab,
   TabList,
   Text,
 } from "@fluentui/react-components";
 import { InfoRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { capturesApi, COMBINE_MAX, COMBINE_MIN, imageUrl, useRecentCaptures, type CombineOptions, type CombineSource } from "../lib/captures";
 import { useI18n } from "../lib/i18n";
@@ -55,6 +56,50 @@ export default function CombineDialog(props: {
   const count = sources.length;
   const valid = count >= COMBINE_MIN && count <= COMBINE_MAX;
 
+  // The live preview, drawn again a moment after anything changes.
+  const [preview, setPreview] = useState<{ width: number; height: number; url: string } | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const fresh = useRef(true);
+  const sourcesKey = JSON.stringify(sources);
+  useEffect(() => {
+    if (props.open) fresh.current = true;
+  }, [props.open]);
+  useEffect(() => {
+    if (!props.open || !valid) {
+      setPreview((previous) => {
+        if (previous) URL.revokeObjectURL(previous.url);
+        return null;
+      });
+      setPreviewError(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setPreviewing(true);
+      const first = fresh.current;
+      fresh.current = false;
+      capturesApi
+        .combinePreview(sources, options, first)
+        .then((next) => {
+          if (cancelled) return URL.revokeObjectURL(next.url);
+          setPreviewError(null);
+          setPreview((previous) => {
+            if (previous) URL.revokeObjectURL(previous.url);
+            return next;
+          });
+        })
+        .catch((reason) => !cancelled && setPreviewError(String(reason)))
+        .finally(() => !cancelled && setPreviewing(false));
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // sourcesKey stands for sources.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, valid, sourcesKey, options]);
+
   const run = async () => {
     setBusy(true);
     setError(null);
@@ -76,10 +121,27 @@ export default function CombineDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={(_, data) => !data.open && !busy && props.onClose()}>
-      <DialogSurface>
+      <DialogSurface className="combine-dialog">
         <DialogBody>
           <DialogTitle>{t("Merge Images")}</DialogTitle>
-          <DialogContent className="dialog-stack">
+          <DialogContent className="combine-layout">
+            <div className="combine-preview" aria-label={t("Preview")}>
+              {preview ? (
+                <img src={preview.url} alt={t("Preview")} draggable={false} className={previewing ? "combine-preview-stale" : undefined} />
+              ) : previewing ? (
+                <Spinner size="small" />
+              ) : (
+                <Text size={200} className="secondary">
+                  {previewError ?? t("Choose 2 to 20 images to combine.")}
+                </Text>
+              )}
+              {preview && (
+                <Text size={200} className="secondary combine-preview-size">
+                  {preview.width} × {preview.height} px · PNG
+                </Text>
+              )}
+            </div>
+            <div className="dialog-stack combine-settings">
             {!props.sources && (
               <>
                 <Text>{t("Choose 2 to 20 images to combine.")}</Text>
@@ -141,6 +203,7 @@ export default function CombineDialog(props: {
                 <MessageBarBody>{error}</MessageBarBody>
               </MessageBar>
             )}
+            </div>
           </DialogContent>
           <DialogActions>
             <Button onClick={props.onClose} disabled={busy}>

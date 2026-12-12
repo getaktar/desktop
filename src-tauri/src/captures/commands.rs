@@ -346,6 +346,19 @@ pub fn steps_finish(core: Core, title: String, copy_markdown: bool) -> Result<()
 
 // MARK: - Combine and Split (docs/checks-and-extras.md, part 4)
 
+/// Combine's live preview: the canvas's size and a small PNG of it.
+#[tauri::command]
+pub async fn captures_combine_preview(core: Core<'_>, sources: Vec<super::combine::Source>, options: super::combine::CombineOptions, fresh: bool) -> Result<tauri::ipc::Response, String> {
+    let core = core.inner().clone();
+    let (width, height, png) = super::combine::preview(&core, &sources, &options, fresh).await?;
+    // The combined size first (two little-endian u32s), then the PNG.
+    let mut data = Vec::with_capacity(png.len() + 8);
+    data.extend_from_slice(&width.to_le_bytes());
+    data.extend_from_slice(&height.to_le_bytes());
+    data.extend_from_slice(&png);
+    Ok(tauri::ipc::Response::new(data))
+}
+
 /// Combine: a new capture from 2 to 20 images, opened in the editor.
 #[tauri::command]
 pub async fn captures_combine(core: Core<'_>, sources: Vec<super::combine::Source>, options: super::combine::CombineOptions) -> Result<String, String> {

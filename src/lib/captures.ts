@@ -235,6 +235,13 @@ export const capturesApi = {
     invoke<boolean>("editor_split", png, { headers: { "x-capture-id": id, "x-guides": JSON.stringify(guides), "x-action": action } }),
   /** Combine: a new capture from 2 to 20 images, opened in the editor. */
   combine: (sources: CombineSource[], options: CombineOptions) => invoke<string>("captures_combine", { sources, options }),
+  /** Combine's live preview: the combined size and a small PNG (a blob:
+   * URL the caller revokes). `fresh` reads the sources again. */
+  combinePreview: async (sources: CombineSource[], options: CombineOptions, fresh: boolean) => {
+    const data = await invoke<ArrayBuffer>("captures_combine_preview", { sources, options, fresh });
+    const size = new DataView(data, 0, 8);
+    return { width: size.getUint32(0, true), height: size.getUint32(4, true), url: imageUrl(data.slice(8)) };
+  },
 
   /** The trim editor (src-tauri/src/video_edit). */
   videoEditorLoad: (captureId: string, recordId: string | null) => invoke<VideoEditorLoad>("video_editor_load", { captureId, recordId }),
