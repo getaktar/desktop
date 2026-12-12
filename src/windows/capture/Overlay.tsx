@@ -16,6 +16,8 @@ import {
   CameraRegular,
   CheckmarkRegular,
   CopyRegular,
+  CropRegular,
+  DesktopRegular,
   DismissRegular,
   EditRegular,
   OptionsRegular,
@@ -23,6 +25,7 @@ import {
   RecordRegular,
   SaveRegular,
   TextNumberListLtrRegular,
+  WindowRegular,
 } from "@fluentui/react-icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -84,6 +87,8 @@ export default function Overlay() {
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [recordMode, setRecordMode] = useState(false);
+  // Area drags (a click still takes a window); Window only picks windows.
+  const [pick, setPick] = useState<"area" | "window">("area");
   const gesture = useRef<Gesture>({ kind: "none" });
   const toolbarRef = useRef<HTMLDivElement>(null);
   const shift = useRef(false);
@@ -304,6 +309,7 @@ export default function Overlay() {
     const current = gesture.current;
     switch (current.kind) {
       case "drawing": {
+        if (pick === "window") return;
         if (!current.moved && Math.hypot(event.clientX - current.start.x, event.clientY - current.start.y) < CLICK_SLOP) return;
         current.moved = true;
         if (current.space) {
@@ -469,6 +475,43 @@ export default function Overlay() {
       })()
     : null;
 
+  // Area / Window / Screen, in the toolbar and, before anything is
+  // picked, on its own above the keys.
+  const modeSwitch = (
+    <span className="overlay-modes" role="radiogroup" aria-label={t("Capture")}>
+      <Button
+        appearance="subtle"
+        role="radio"
+        aria-checked={pick === "area"}
+        className={pick === "area" ? "overlay-mode-on" : undefined}
+        icon={<CropRegular />}
+        onClick={() => setPick("area")}
+      >
+        {t("Area")}
+      </Button>
+      {info?.windowMode && (
+        <Button
+          appearance="subtle"
+          role="radio"
+          aria-checked={pick === "window"}
+          className={pick === "window" ? "overlay-mode-on" : undefined}
+          icon={<WindowRegular />}
+          onClick={() => {
+            setArea(null);
+            setPick("window");
+          }}
+        >
+          {t("Window")}
+        </Button>
+      )}
+      <Tooltip content={t("Full screen")} relationship="description">
+        <Button appearance="subtle" role="radio" aria-checked={false} icon={<DesktopRegular />} onClick={() => fullScreen()}>
+          {t("Screen")}
+        </Button>
+      </Tooltip>
+    </span>
+  );
+
   // Labelled buttons; `tooltip` adds the key or a longer name.
   const button = (action: OverlayAction | "scroll", label: string, icon: React.ReactElement, primary: boolean, tooltip?: string) => (
     <Tooltip content={tooltip ?? label} relationship="description" key={action}>
@@ -501,6 +544,12 @@ export default function Overlay() {
       )}
       {selected && (
         <div ref={toolbarRef} className="overlay-toolbar" style={toolbarStyle} onPointerDown={(event) => event.stopPropagation()}>
+          {!info?.scrolling && (
+            <>
+              {modeSwitch}
+              <span className="overlay-divider" />
+            </>
+          )}
           {recordMode ? (
             <>
               {button("record", t("Record"), <RecordRegular />, true)}
@@ -554,6 +603,12 @@ export default function Overlay() {
           {color && <div className="overlay-magnifier-hint">{t("C copies the color")}</div>}
         </div>
       )}
+      {!area && !drawing && !busy && !ruler.on && !info?.scrolling && (
+        <div className="overlay-toolbar overlay-mode-strip" onPointerDown={(event) => event.stopPropagation()}>
+          {modeSwitch}
+        </div>
+      )}
+      {pick === "window" && !area && !toast && !ruler.on && !recordMode && <div className="overlay-toast">{t("Click a window to capture it.")}</div>}
       {toast && <div className="overlay-toast">{toast}</div>}
       {!recordMode && !drawing && !(selected && "top" in toolbarStyle && (toolbarStyle.top ?? 0) > window.innerHeight - 120) && (
         <div className="overlay-keys">

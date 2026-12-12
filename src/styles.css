@@ -2869,6 +2869,21 @@ html.overlay .app {
 .overlay-toolbar .fui-Button:disabled {
   color: rgba(255, 255, 255, 0.4);
 }
+.overlay-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.overlay-toolbar .fui-Button.overlay-mode-on {
+  background: rgba(255, 255, 255, 0.16);
+}
+.overlay-mode-strip {
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+}
 .overlay-divider {
   width: 1px;
   align-self: stretch;
