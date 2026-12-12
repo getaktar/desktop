@@ -2,9 +2,10 @@
 // "Flow" 5): Show Transcript (text with timestamps, Copy, Save As…),
 // Transcribe and Remove Captions, and the row's "Transcribing…" line.
 
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, ProgressBar, Spinner, Text } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, ProgressBar, SearchBox, Spinner, Text } from "@fluentui/react-components";
+import { CopyRegular } from "@fluentui/react-icons";
 import { ask, message } from "@tauri-apps/plugin-dialog";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api, errorMessage, type UploadRecord } from "../lib/api";
 import type { Translate } from "../lib/i18n";
@@ -73,6 +74,39 @@ export function TranscribingLine({ recordId, state }: { recordId: string; state:
 }
 
 /** Mounted once in the Library: the dialog Show Transcript opens. */
+/** `[HH:MM:SS] text` lines as cues, the time shortened to `M:SS` (or
+ * `H:MM:SS` past an hour). Lines without a time join the one before. */
+export function transcriptCues(text: string) {
+  const cues: { time: string; text: string }[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^\[(\d+):(\d{2}):(\d{2})(?:[.,]\d+)?\]\s*(.*)$/.exec(line);
+    if (match) {
+      const [, hours, minutes, seconds, rest] = match;
+      const time = Number(hours) > 0 ? `${Number(hours)}:${minutes}:${seconds}` : `${Number(minutes)}:${seconds}`;
+      cues.push({ time, text: rest });
+    } else if (line.trim()) {
+      if (cues.length === 0) cues.push({ time: "", text: line.trim() });
+      else cues[cues.length - 1].text += ` ${line.trim()}`;
+    }
+  }
+  return cues;
+}
+
+/** The text with the search's matches marked. */
+function highlighted(text: string, query: string) {
+  if (!query) return text;
+  const lower = text.toLocaleLowerCase();
+  const needle = query.toLocaleLowerCase();
+  const parts: React.ReactNode[] = [];
+  let from = 0;
+  for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, from)) {
+    parts.push(text.slice(from, at), <mark key={at}>{text.slice(at, at + needle.length)}</mark>);
+    from = at + needle.length;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
 export function TranscriptDialogHost() {
   const { t } = useI18n();
   const [recordId, setRecordId] = useState<string | null>(null);
@@ -98,29 +132,54 @@ export function TranscriptDialogHost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const close = () => setRecordId(null);
+  const [query, setQuery] = useState("");
+  const cues = useMemo(() => transcriptCues(transcript?.text ?? ""), [transcript]);
+  const close = () => {
+    setRecordId(null);
+    setQuery("");
+  };
   return (
     <Dialog open={recordId !== null} onOpenChange={(_, data) => !data.open && close()}>
       <DialogSurface className="transcript-dialog">
         <DialogBody>
-          <DialogTitle>{t("Transcript of “{0}”", name)}</DialogTitle>
-          {transcript?.label && (
-            <Text size={200} className="secondary">
-              {transcript.label}
+          <DialogTitle>
+            {t("Transcript")}
+            <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle">
+              {[name, transcript?.label].filter(Boolean).join(" · ")}
             </Text>
-          )}
-          <DialogContent>
+          </DialogTitle>
+          <DialogContent className="transcript-content">
             {error ? (
               <Text className="transcript-text">{error}</Text>
             ) : transcript ? (
-              <pre className="transcript-text selectable">{transcript.text}</pre>
+              <>
+                <SearchBox
+                  className="transcript-search"
+                  placeholder={t("Search transcript")}
+                  value={query}
+                  onChange={(_, data) => setQuery(data.value)}
+                />
+                <div className="transcript-cues selectable">
+                  {cues
+                    .filter((cue) => !query.trim() || cue.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+                    .map((cue, index) => (
+                      <div key={index} className="transcript-cue">
+                        <span className="transcript-time">{cue.time}</span>
+                        <span>{highlighted(cue.text, query.trim())}</span>
+                      </div>
+                    ))}
+                </div>
+                <Text size={200} className="secondary">
+                  {t("Made on this device · nothing was sent anywhere.")}
+                </Text>
+              </>
             ) : (
               <Spinner size="small" />
             )}
           </DialogContent>
           <DialogActions>
-            <Button disabled={!transcript} onClick={() => transcript && api.copyText(transcript.text)}>
-              {t("Copy")}
+            <Button icon={<CopyRegular />} disabled={!transcript} onClick={() => transcript && api.copyText(cues.map((cue) => cue.text).join("\n"))}>
+              {t("Copy Text")}
             </Button>
             <Button
               disabled={!transcript || !recordId}

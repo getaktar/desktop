@@ -13,10 +13,14 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Menu,
+  MenuItemRadio,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarBody,
   ProgressBar,
-  Select,
   Text,
   ToggleButton,
   Tooltip,
@@ -27,6 +31,7 @@ import {
   ArrowUndoRegular,
   ArrowUploadRegular,
   CopyRegular,
+  ChevronDownRegular,
   CutRegular,
   GifRegular,
   PauseRegular,
@@ -86,8 +91,13 @@ function precise(seconds: number) {
   return `${videoLength(seconds)}.${tenths}`;
 }
 
+/** `1.5×`, with the locale's decimal separator. */
+function speedLabel(speed: number, locale: string) {
+  return `${speed.toLocaleString(locale)}×`;
+}
+
 export default function VideoEditor() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const params = useMemo(routeParams, []);
   const captureId = params.get("capture") ?? "";
   const [load, setLoad] = useState<VideoEditorLoad | null>(null);
@@ -453,8 +463,10 @@ export default function VideoEditor() {
         {iconButton(t("Undo"), <ArrowUndoRegular />, undo, history.past.length === 0)}
         {iconButton(t("Redo"), <ArrowRedoRegular />, redo, history.future.length === 0)}
         <span className="divider" />
-        {iconButton(t("Cut"), <CutRegular />, cutSelection, !selection)}
-        <Button appearance="subtle" onClick={muteSelection} disabled={!selection || busy || !load.hasAudio}>
+        <Button appearance="subtle" icon={<CutRegular />} onClick={cutSelection} disabled={!selection || busy}>
+          {t("Cut")}
+        </Button>
+        <Button appearance="subtle" icon={<SpeakerMuteRegular />} onClick={muteSelection} disabled={!selection || busy || !load.hasAudio}>
           {t("Mute Range")}
         </Button>
         {selectedGap && (
@@ -465,20 +477,26 @@ export default function VideoEditor() {
         <Tooltip content={t("Mute")} relationship="label">
           <ToggleButton appearance="subtle" checked={allMuted} disabled={!load.hasAudio || busy} icon={allMuted ? <SpeakerMuteRegular /> : <Speaker2Regular />} onClick={() => commit((current) => muteAll(current, !allMuted))} />
         </Tooltip>
-        <Select
-          size="small"
-          aria-label={t("Speed")}
-          value={String(edits.speed)}
-          disabled={busy}
-          onChange={(_, data) => commit((current) => withSpeed(current, Number(data.value)))}
-          style={{ width: 84 }}
+        <span className="divider" />
+        <Menu
+          checkedValues={{ speed: [String(edits.speed)] }}
+          onCheckedValueChange={(_, data) => commit((current) => withSpeed(current, Number(data.checkedItems[0])))}
         >
-          {SPEEDS.map((speed) => (
-            <option key={speed} value={String(speed)}>
-              {`${speed}x`}
-            </option>
-          ))}
-        </Select>
+          <MenuTrigger disableButtonEnhancement>
+            <Button disabled={busy} icon={<ChevronDownRegular />} iconPosition="after">
+              {t("Speed {0}", speedLabel(edits.speed, locale))}
+            </Button>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              {SPEEDS.map((speed) => (
+                <MenuItemRadio key={speed} name="speed" value={String(speed)}>
+                  {speedLabel(speed, locale)}
+                </MenuItemRadio>
+              ))}
+            </MenuList>
+          </MenuPopover>
+        </Menu>
         <span className="divider" />
         {iconButton(t("Zoom Out"), <ZoomOutRegular />, () => setZoom((current) => [...ZOOMS].reverse().find((value) => value < current) ?? current), zoom <= ZOOMS[0])}
         {iconButton(t("Zoom In"), <ZoomInRegular />, () => setZoom((current) => ZOOMS.find((value) => value > current) ?? current), zoom >= ZOOMS[ZOOMS.length - 1])}
@@ -511,10 +529,29 @@ export default function VideoEditor() {
         <video ref={videoRef} src={convertFileSrc(load.path)} preload="auto" onClick={togglePlay} onEnded={() => setPlaying(false)} />
       </div>
       <div className="video-editor-times">
-        <Text size={200}>{outputTime === null ? t("Cut") : `${precise(outputTime)} / ${precise(outputDuration(edits))}`}</Text>
-        {selection && <Text size={200}>{t("Selected: {0} to {1}", precise(selection[0]), precise(selection[1]))}</Text>}
+        <Text size={200} className="video-editor-clock">
+          {outputTime === null ? t("Cut") : `${precise(outputTime)} / ${precise(outputDuration(edits))}`}
+        </Text>
+        {selection ? (
+          <Text size={200}>{t("Selected: {0} to {1}", precise(selection[0]), precise(selection[1]))}</Text>
+        ) : (
+          <>
+            <span className="video-editor-legend">
+              <span className="video-editor-legend-cut" />
+              <Text size={200}>{t("Cut · click to bring it back")}</Text>
+            </span>
+            {load.hasAudio && (
+              <span className="video-editor-legend">
+                <span className="video-editor-legend-muted" />
+                <Text size={200}>{t("Muted")}</Text>
+              </span>
+            )}
+          </>
+        )}
         <span className="spacer" />
-        <Text size={200}>{t("Drag the ends to trim. Drag across the timeline to select, then Cut (Delete) or Mute Range. Click a cut part to restore it.")}</Text>
+        <Tooltip content={t("Drag the ends to trim. Drag across the timeline to select, then Cut (Delete) or Mute Range. Click a cut part to restore it.")} relationship="description">
+          <Text size={200}>{t("Drag the ends · select a range, then Cut or Mute Range")}</Text>
+        </Tooltip>
       </div>
       <div className="video-editor-timeline" ref={scrollerRef} onPointerDownCapture={onPointerDownCapture} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
         <div className="video-editor-track" style={{ width: timelineWidth }}>

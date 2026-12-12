@@ -23,8 +23,10 @@ export default function RecordingBar() {
   return (
     <div className="recording-bar">
       <div className="recording-time" data-tauri-drag-region>
-        <span className={paused ? "recording-dot paused" : "recording-dot"} data-tauri-drag-region />
-        <span data-tauri-drag-region>{status?.elapsed ?? "0:00"}</span>
+        <span className={paused ? "recording-pill paused" : "recording-pill"} data-tauri-drag-region>
+          <span className="recording-dot" data-tauri-drag-region />
+          <span data-tauri-drag-region>{status?.elapsed ?? "0:00"}</span>
+        </span>
       </div>
       {icon(paused ? t("Resume") : t("Pause"), paused ? <PlayRegular /> : <PauseRegular />, () => void recordingApi.action("pause"))}
       {status?.microphone &&

@@ -85,6 +85,7 @@ export default function Overlay() {
   const [busy, setBusy] = useState(false);
   const [recordMode, setRecordMode] = useState(false);
   const gesture = useRef<Gesture>({ kind: "none" });
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const shift = useRef(false);
   const focused = useRef(false);
 
@@ -442,7 +443,8 @@ export default function Overlay() {
     if (!area) return {};
     const below = css(area.y + area.height) + 8;
     const top = below + 48 > window.innerHeight ? Math.max(8, css(area.y) - 52) : below;
-    const left = Math.min(Math.max(8, css(area.x)), window.innerWidth - 300);
+    const width = toolbarRef.current?.offsetWidth ?? 640;
+    const left = Math.min(Math.max(8, css(area.x)), Math.max(8, window.innerWidth - width - 8));
     return { left, top };
   })();
 
@@ -467,10 +469,11 @@ export default function Overlay() {
       })()
     : null;
 
-  const button = (action: OverlayAction | "scroll", label: string, icon: React.ReactElement, primary: boolean) => (
-    <Tooltip content={label} relationship="label" key={action}>
-      <Button appearance={primary ? "primary" : "subtle"} icon={icon} onClick={() => area && finish(area, action)} aria-label={label}>
-        {primary ? label : undefined}
+  // Labelled buttons; `tooltip` adds the key or a longer name.
+  const button = (action: OverlayAction | "scroll", label: string, icon: React.ReactElement, primary: boolean, tooltip?: string) => (
+    <Tooltip content={tooltip ?? label} relationship="description" key={action}>
+      <Button appearance={primary ? "primary" : "subtle"} icon={icon} onClick={() => area && finish(area, action)}>
+        {label}
       </Button>
     </Tooltip>
   );
@@ -487,7 +490,7 @@ export default function Overlay() {
       <canvas ref={stillRef} className="overlay-still" />
       <canvas ref={marksRef} className="overlay-marks" />
       {area && (drawing || selected) && (
-        <div className="overlay-label" style={{ left: css(area.x), top: Math.max(0, css(area.y) - 24) }}>
+        <div className="overlay-label overlay-size" style={{ left: css(area.x), top: Math.max(0, css(area.y) - 30) }}>
           {area.width} × {area.height}
         </div>
       )}
@@ -497,7 +500,7 @@ export default function Overlay() {
         </div>
       )}
       {selected && (
-        <div className="overlay-toolbar" style={toolbarStyle} onPointerDown={(event) => event.stopPropagation()}>
+        <div ref={toolbarRef} className="overlay-toolbar" style={toolbarStyle} onPointerDown={(event) => event.stopPropagation()}>
           {recordMode ? (
             <>
               {button("record", t("Record"), <RecordRegular />, true)}
@@ -510,26 +513,29 @@ export default function Overlay() {
             button("scroll", t("Scrolling Capture"), <ArrowAutofitHeightRegular />, true)
           ) : (
             <>
-              {steps && button("addStep", t("Add to Steps"), <TextNumberListLtrRegular />, true)}
-              {defaultAction === "quickAccess" && button("quickAccess", t("Done"), <CheckmarkRegular />, true)}
-              {button("upload", t("Upload"), <ArrowUploadRegular />, defaultAction === "upload")}
-              {button("edit", t("Edit"), <EditRegular />, defaultAction === "editor")}
-              {button("copy", t("Copy"), <CopyRegular />, false)}
-              {button("save", t("Save…"), <SaveRegular />, false)}
-              {button("pin", t("Pin"), <PinRegular />, false)}
-              {!steps && button("steps", t("Steps"), <TextNumberListLtrRegular />, false)}
-              {info?.scrollingAvailable
-                ? button("scroll", t("Scrolling Capture (S)"), <ArrowAutofitHeightRegular />, false)
-                : (
-                  <Tooltip content={t("Scrolling Capture (Not available on Wayland)")} relationship="label">
-                    <Button appearance="subtle" icon={<ArrowAutofitHeightRegular />} disabled aria-label={t("Scrolling Capture (Not available on Wayland)")} />
-                  </Tooltip>
-                )}
               {info?.recordAvailable && !steps && (
                 <Tooltip content={t("Record screen")} relationship="label">
                   <Button appearance="subtle" icon={<RecordRegular />} onClick={() => setRecordMode(true)} aria-label={t("Record screen")} />
                 </Tooltip>
               )}
+              <span className="overlay-divider" />
+              {!steps && button("steps", t("Steps"), <TextNumberListLtrRegular />, false)}
+              {info?.scrollingAvailable
+                ? button("scroll", t("Scroll"), <ArrowAutofitHeightRegular />, false, t("Scrolling Capture (S)"))
+                : (
+                  <Tooltip content={t("Scrolling Capture (Not available on Wayland)")} relationship="description">
+                    <Button appearance="subtle" icon={<ArrowAutofitHeightRegular />} disabled>
+                      {t("Scroll")}
+                    </Button>
+                  </Tooltip>
+                )}
+              {button("pin", t("Pin"), <PinRegular />, false)}
+              {button("save", t("Save"), <SaveRegular />, false, t("Save…"))}
+              {button("copy", t("Copy"), <CopyRegular />, false)}
+              {button("edit", t("Edit"), <EditRegular />, defaultAction === "editor")}
+              {defaultAction === "quickAccess" && button("quickAccess", t("Done"), <CheckmarkRegular />, true)}
+              {steps && button("addStep", t("Add to Steps"), <TextNumberListLtrRegular />, true)}
+              {button("upload", t("Upload"), <ArrowUploadRegular />, defaultAction === "upload")}
             </>
           )}
           <Tooltip content={t("Cancel")} relationship="label">
@@ -540,18 +546,34 @@ export default function Overlay() {
       {cursor && !selected && (
         <div className="overlay-magnifier" style={magnifierStyle}>
           <canvas ref={magnifierRef} />
-          <div>
+          <div className="overlay-magnifier-text">
+            {color && <span className="swatch" style={{ background: color }} />}
+            {color ? `${color} · ` : ""}
             {cursor.x}, {cursor.y}
           </div>
-          {color && (
-            <div>
-              <span className="swatch" style={{ background: color }} />
-              {color}
-            </div>
-          )}
+          {color && <div className="overlay-magnifier-hint">{t("C copies the color")}</div>}
         </div>
       )}
       {toast && <div className="overlay-toast">{toast}</div>}
+      {!recordMode && !drawing && !(selected && "top" in toolbarStyle && (toolbarStyle.top ?? 0) > window.innerHeight - 120) && (
+        <div className="overlay-keys">
+          {(
+            [
+              ["Space", t("Move")],
+              ["⇧", t("Square")],
+              ["F", t("Full screen")],
+              ["C", t("Copy color")],
+              ["M", t("Measure")],
+              ["Esc", t("Cancel")],
+            ] as const
+          ).map(([key, label]) => (
+            <span key={key}>
+              <kbd>{key}</kbd>
+              {label}
+            </span>
+          ))}
+        </div>
+      )}
       {ruler.on && !ruler.from && <div className="overlay-toast">{t("Ruler: drag to measure. M to leave.")}</div>}
       {info?.scrolling && !area && !toast && !ruler.on && <div className="overlay-toast">{t("Select the area to scroll, then press Enter.")}</div>}
       {recordMode && !area && !toast && !ruler.on && (

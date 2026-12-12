@@ -23,12 +23,12 @@ import {
   Text,
 } from "@fluentui/react-components";
 import { MoreHorizontalRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { AlertDialog, MenuEntries, type MenuEntry } from "../../components/Dialogs";
 import { errorMessage } from "../../lib/api";
 import { formatBytes, formatDateTime } from "../../lib/format";
-import { useSettings, useTauriEvent } from "../../lib/hooks";
+import { useHistory, useSettings, useTauriEvent } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
 import {
   libraryApi,
@@ -63,6 +63,38 @@ function kindName(kind: FileKind, t: Translate) {
     case "other":
       return t("Other");
   }
+}
+
+const kindColors: Record<FileKind, string> = {
+  image: "#125EFE",
+  video: "#AF52DE",
+  audio: "#FF9500",
+  pdf: "#FF3B30",
+  text: "#34C759",
+  archive: "#8E8E93",
+  other: "#C7C7CC",
+};
+
+/** Uploads on each of the last 30 days, oldest first; the last is today. */
+function lastThirtyDays(createdAt: number[]) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Array.from({ length: 30 }, (_, index) => {
+    const day = new Date(today);
+    day.setDate(today.getDate() - 29 + index);
+    return { start: day.getTime(), count: 0 };
+  });
+  const first = days[0].start;
+  for (const time of createdAt) {
+    if (time < first) continue;
+    for (let index = days.length - 1; index >= 0; index -= 1) {
+      if (time >= days[index].start) {
+        days[index].count += 1;
+        break;
+      }
+    }
+  }
+  return days;
 }
 
 function sourceName(source: Statistics["sources"][number]["key"], t: Translate) {
@@ -134,6 +166,9 @@ export function StatisticsView({ active, onOpenUpload }: { active: boolean; onOp
     setCounting(null);
   };
 
+  const [history] = useHistory();
+  const daily = useMemo(() => lastThirtyDays(history.map((record) => record.createdAt)), [history]);
+  const dailyMax = Math.max(1, ...daily.map((day) => day.count));
   const rangeLabels: Record<StatsRange, string> = { allTime: t("All Time"), last12Months: t("Last 12 Months"), last30Days: t("Last 30 Days") };
   const maxMonth = Math.max(1, ...(statistics?.months.map((bar) => bar.uploads) ?? [1]));
 
@@ -201,6 +236,33 @@ export function StatisticsView({ active, onOpenUpload }: { active: boolean; onOp
                   </div>
                 ))}
               </div>
+
+              <section className="stats-section stats-card">
+                <div className="stats-section-head">
+                  <Text weight="semibold">{t("Uploads per day")}</Text>
+                  <Text size={200} className="secondary">
+                    {t("last 30 days · today highlighted")}
+                  </Text>
+                </div>
+                <svg className="stats-bars stats-daily" viewBox="0 0 600 90" preserveAspectRatio="none" role="img" aria-label={t("Uploads per day")}>
+                  {daily.map((day, index) => {
+                    const height = (day.count / dailyMax) * 84;
+                    return (
+                      <rect
+                        key={day.start}
+                        x={index * 20 + 3}
+                        y={88 - height}
+                        width={14}
+                        height={Math.max(height, day.count > 0 ? 2 : 1)}
+                        rx={2}
+                        className={index === daily.length - 1 ? "stats-bar stats-bar-today" : day.count > 0 ? "stats-bar" : "stats-bar stats-bar-empty"}
+                      >
+                        <title>{`${new Date(day.start).toLocaleDateString(locale)}: ${t("{0} uploads", day.count)}`}</title>
+                      </rect>
+                    );
+                  })}
+                </svg>
+              </section>
 
               <section className="stats-section">
                 <Text weight="semibold">{t("Destinations")}</Text>
@@ -295,9 +357,19 @@ export function StatisticsView({ active, onOpenUpload }: { active: boolean; onOp
               <div className="stats-columns">
                 <section className="stats-section">
                   <Text weight="semibold">{t("By type")}</Text>
+                  {statistics.kinds.length > 0 && (
+                    <div className="stats-type-bar">
+                      {statistics.kinds.map((share) => (
+                        <span key={share.key} title={kindName(share.key, t)} style={{ flexGrow: Math.max(share.bytes, 1), background: kindColors[share.key] }} />
+                      ))}
+                    </div>
+                  )}
                   {statistics.kinds.map((share) => (
                     <div key={share.key} className="stats-line">
-                      <Text>{kindName(share.key, t)}</Text>
+                      <Text>
+                        <span className="stats-type-dot" style={{ background: kindColors[share.key] }} />
+                        {kindName(share.key, t)}
+                      </Text>
                       <Text className="secondary">
                         {share.count.toLocaleString(locale)} · {formatBytes(share.bytes, locale)}
                       </Text>

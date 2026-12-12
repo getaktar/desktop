@@ -17,8 +17,11 @@ import {
   MessageBarBody,
   Select,
   Slider,
+  Tab,
+  TabList,
   Text,
 } from "@fluentui/react-components";
+import { InfoRegular } from "@fluentui/react-icons";
 import { useEffect, useState } from "react";
 
 import { capturesApi, COMBINE_MAX, COMBINE_MIN, imageUrl, useRecentCaptures, type CombineOptions, type CombineSource } from "../lib/captures";
@@ -75,7 +78,7 @@ export default function CombineDialog(props: {
     <Dialog open={props.open} onOpenChange={(_, data) => !data.open && !busy && props.onClose()}>
       <DialogSurface>
         <DialogBody>
-          <DialogTitle>{t("Combine Images")}</DialogTitle>
+          <DialogTitle>{t("Merge Images")}</DialogTitle>
           <DialogContent className="dialog-stack">
             {!props.sources && (
               <>
@@ -93,27 +96,46 @@ export default function CombineDialog(props: {
                 </div>
               </>
             )}
-            {props.sources && <Text>{t("{0} images", String(count))}</Text>}
-            <Field label={t("Layout")}>
-              <Select value={options.layout} onChange={(_, data) => setOptions({ ...options, layout: data.value as CombineOptions["layout"] })}>
-                <option value="horizontal">{t("Side by Side")}</option>
-                <option value="vertical">{t("Stacked")}</option>
-                <option value="grid">{t("Grid")}</option>
-              </Select>
+            {props.sources && <Text className="secondary">{t("{0} images", String(count))}</Text>}
+            <Field label={t("Direction")}>
+              <TabList
+                className="segmented"
+                size="small"
+                selectedValue={options.layout}
+                onTabSelect={(_, data) => setOptions({ ...options, layout: data.value as CombineOptions["layout"] })}
+              >
+                <Tab value="vertical">{t("Down")}</Tab>
+                <Tab value="horizontal">{t("Across")}</Tab>
+                <Tab value="grid">{t("Grid")}</Tab>
+              </TabList>
             </Field>
-            <Field label={t("Align")}>
-              <Select value={options.align} onChange={(_, data) => setOptions({ ...options, align: data.value as CombineOptions["align"] })}>
-                <option value="start">{alignLabels.start}</option>
-                <option value="center">{alignLabels.center}</option>
-                <option value="end">{alignLabels.end}</option>
-              </Select>
-            </Field>
-            <Field label={`${t("Gap")}: ${options.gap} px`}>
-              <Slider min={0} max={120} step={4} value={options.gap} onChange={(_, data) => setOptions({ ...options, gap: data.value })} />
-            </Field>
-            <Field label={t("Background")}>
-              <input type="color" value={options.background} onChange={(event) => setOptions({ ...options, background: event.target.value.toUpperCase() })} aria-label={t("Background")} />
-            </Field>
+            <div className="combine-card">
+              <div className="combine-row">
+                <Text>{t("Gap")}</Text>
+                <Slider min={0} max={120} step={4} value={options.gap} onChange={(_, data) => setOptions({ ...options, gap: data.value })} aria-label={t("Gap")} />
+                <Text className="secondary combine-value">{options.gap} px</Text>
+              </div>
+              <div className="combine-row">
+                <Text>{t("Background")}</Text>
+                <span className="spacer" />
+                <input type="color" value={options.background} onChange={(event) => setOptions({ ...options, background: event.target.value.toUpperCase() })} aria-label={t("Background")} />
+              </div>
+              <div className="combine-row">
+                <Text>{t("Align")}</Text>
+                <span className="spacer" />
+                <Select value={options.align} onChange={(_, data) => setOptions({ ...options, align: data.value as CombineOptions["align"] })} aria-label={t("Align")}>
+                  <option value="start">{alignLabels.start}</option>
+                  <option value="center">{alignLabels.center}</option>
+                  <option value="end">{alignLabels.end}</option>
+                </Select>
+              </div>
+            </div>
+            <div className="request-lock">
+              <InfoRegular />
+              <Text size={200} className="secondary">
+                {t("Smaller images are aligned, not stretched. Each one stays a layer you can move in the editor.")}
+              </Text>
+            </div>
             {error && (
               <MessageBar intent="error">
                 <MessageBarBody>{error}</MessageBarBody>

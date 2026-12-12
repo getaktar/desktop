@@ -15,7 +15,7 @@ import {
   Text,
   Textarea,
 } from "@fluentui/react-components";
-import { CheckmarkRegular, CopyRegular } from "@fluentui/react-icons";
+import { CheckmarkRegular, CopyRegular, LockClosedRegular } from "@fluentui/react-icons";
 import { useEffect, useState } from "react";
 
 import { api, canShareOnce, errorMessage, shareOnceDurations, type RequestError, type ShareOnceMade } from "../lib/api";
@@ -85,7 +85,12 @@ export function ShareOnceDialog({ open, onClose }: { open: boolean; onClose: () 
     <Dialog open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface className="request-surface">
         <DialogBody>
-          <DialogTitle>{t("Share Text Once")}</DialogTitle>
+          <DialogTitle>
+            {t("Share Text Once")}
+            <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle">
+              {t("For passwords and tokens. The page shows it once, then it’s gone.")}
+            </Text>
+          </DialogTitle>
           <DialogContent className="request-content">
             {made ? (
               <div className="request-link">
@@ -140,9 +145,12 @@ export function ShareOnceDialog({ open, onClose }: { open: boolean; onClose: () 
                     </MessageBarBody>
                   </MessageBar>
                 )}
-                <Text size={200} className="secondary">
-                  {t("The text is encrypted on this device. The link opens it once: after it’s shown, the page deletes the message and itself. A link preview can’t open it.")}
-                </Text>
+                <div className="request-lock">
+                  <LockClosedRegular />
+                  <Text size={200} className="secondary">
+                    {t("The text is encrypted on this device. The link opens it once: after it’s shown, the page deletes the message and itself. A link preview can’t open it.")}
+                  </Text>
+                </div>
               </>
             )}
           </DialogContent>

@@ -148,12 +148,25 @@ export function RequestFilesDialog({ open, onClose, template }: { open: boolean;
     <Dialog open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface className="request-surface">
         <DialogBody>
-          <DialogTitle>{t("Request Files")}</DialogTitle>
+          <DialogTitle>
+            {t("Request Files")}
+            <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle">
+              {t("People open the link and upload straight into your bucket. No account needed on either side.")}
+            </Text>
+          </DialogTitle>
           <DialogContent className="request-content">
             {made ? (
               <RequestLink request={made} copiedNote />
             ) : (
               <>
+                <Text weight="semibold" className="request-section">{t("Request")}</Text>
+                <Field label={t("Title")}>
+                  <Input value={title} maxLength={100} placeholder={t("Optional")} onChange={(_, data) => setTitle(data.value)} />
+                </Field>
+                <Field label={t("Message")}>
+                  <Textarea value={note} maxLength={1000} placeholder={t("Optional")} resize="vertical" onChange={(_, data) => setNote(data.value)} />
+                </Field>
+                <Text weight="semibold" className="request-section">{t("Where files go")}</Text>
                 <Field label={t("Destination")}>
                   <Select value={destinationId} onChange={(_, data) => setDestinationId(data.value)}>
                     {destinations.map((candidate) => (
@@ -168,14 +181,12 @@ export function RequestFilesDialog({ open, onClose, template }: { open: boolean;
                     {t("On this provider a request link is meant for one sender.")}
                   </Text>
                 )}
-                <Field label={t("Title")}>
-                  <Input value={title} maxLength={100} placeholder={t("Optional")} onChange={(_, data) => setTitle(data.value)} />
+                <Field label={t("File types")}>
+                  <Input value={accept} placeholder={t("Any type, or e.g. png, jpg, pdf")} onChange={(_, data) => setAccept(data.value)} />
                 </Field>
-                <Field label={t("Note")}>
-                  <Textarea value={note} maxLength={1000} placeholder={t("Optional")} resize="vertical" onChange={(_, data) => setNote(data.value)} />
-                </Field>
+                <Text weight="semibold" className="request-section">{t("Limits")}</Text>
                 <div className="request-row">
-                  <Field label={t("Valid for")}>
+                  <Field label={t("Open until")}>
                     <Select value={String(seconds)} onChange={(_, data) => setSeconds(Number(data.value))}>
                       {requestDurations.map((value) => (
                         <option key={value} value={value}>
@@ -193,7 +204,7 @@ export function RequestFilesDialog({ open, onClose, template }: { open: boolean;
                       ))}
                     </Select>
                   </Field>
-                  <Field label={t("Size limit per file")}>
+                  <Field label={t("Max size per file")}>
                     <Select value={String(maxBytes)} onChange={(_, data) => setMaxBytes(Number(data.value))}>
                       {requestSizeLimits.map((value) => (
                         <option key={value} value={value}>
@@ -203,9 +214,6 @@ export function RequestFilesDialog({ open, onClose, template }: { open: boolean;
                     </Select>
                   </Field>
                 </div>
-                <Field label={t("File types")}>
-                  <Input value={accept} placeholder={t("Any type, or e.g. png, jpg, pdf")} onChange={(_, data) => setAccept(data.value)} />
-                </Field>
                 <Field label={t("Notify URL")}>
                   <Input
                     type="url"

@@ -26,6 +26,7 @@ import {
   WarningRegular,
   AddRegular,
   BroomRegular,
+  DeleteRegular,
 } from "@fluentui/react-icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -55,6 +56,7 @@ import {
 import {
   deleteMessage,
   folderDisplayName,
+  extensionOf,
   formatBytes,
   formatDateTime,
   formatOutput,
@@ -652,7 +654,15 @@ function BucketObjectDetail({
             />
           )}
           <DetailRow label={t("Object key")} value={object.key} />
+          {extensionOf(name) && <DetailRow label={t("Type")} value={extensionOf(name).toUpperCase()} />}
         </section>
+        <div className="detail-actions">
+          <Button onClick={onMove}>{t("Rename or Move…")}</Button>
+          <span className="spacer" />
+          <Button className="destructive-outline" icon={<DeleteRegular />} onClick={onDelete}>
+            {t("Delete Remote File…")}
+          </Button>
+        </div>
       </div>
     </div>
   );

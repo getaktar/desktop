@@ -42,7 +42,7 @@ impl AppWindow {
             AppWindow::Library => format!("{} - Aktar", t!("Library")),
             AppWindow::Settings => format!("{} - Aktar", t!("Settings")),
             AppWindow::Onboarding => t!("Welcome to Aktar"),
-            AppWindow::Update => t!("Software Update"),
+            AppWindow::Update => format!("{} - Aktar", t!("Software Update")),
         }
     }
 }

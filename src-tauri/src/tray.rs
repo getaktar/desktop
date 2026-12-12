@@ -83,7 +83,7 @@ fn recording_items(app: &AppHandle, menu: &Menu<Wry>, status: &crate::recording:
 
 fn recording_title(status: &crate::recording::session::Status) -> String {
     let state = if status.state == crate::recording::session::State::Paused { t!("Paused") } else { t!("Recording") };
-    format!("\u{1F534} {state} {}", status.elapsed)
+    format!("\u{1F534} {state} \u{00B7} {}", status.elapsed)
 }
 
 /// A recording started, changed or ended (`None`): the menu (with `menu`,

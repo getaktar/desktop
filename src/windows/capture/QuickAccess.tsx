@@ -4,10 +4,11 @@
 // the stack; drag the thumbnail out to drop the PNG somewhere.
 
 import { Button, Tooltip } from "@fluentui/react-components";
-import { ArrowUploadRegular, CopyRegular, DismissRegular, EditRegular, GifRegular, LinkRegular, PinRegular, SaveRegular } from "@fluentui/react-icons";
+import { ArrowUploadRegular, CheckmarkCircleRegular, CopyRegular, DismissRegular, EditRegular, GifRegular, LinkRegular, PinRegular, SaveRegular } from "@fluentui/react-icons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { api, events } from "../../lib/api";
 import { captureEvents, capturesApi, imageUrl, type CaptureAction, type CaptureInfo } from "../../lib/captures";
 import { useI18n } from "../../lib/i18n";
 import { videoLength } from "../../lib/recording";
@@ -17,6 +18,7 @@ const HIDE_AFTER = 6000;
 function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: string) => void; onDragOut: () => void }) {
   const { t } = useI18n();
   const [thumbnail, setThumbnail] = useState<string | null>(null);
+  const [undoable, setUndoable] = useState(false);
   const press = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -30,6 +32,16 @@ function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: str
     };
   }, [info.id, info.edited]);
 
+  // After an upload: "Link copied", with Undo while it can be taken back.
+  useEffect(() => {
+    if (!info.recordId) return setUndoable(false);
+    const recordId = info.recordId;
+    const check = () => api.undoableUploads().then((ids) => setUndoable(ids.includes(recordId)));
+    void check();
+    const unlisten = listen(events.undoChanged, () => void check());
+    return () => void unlisten.then((stop) => stop());
+  }, [info.recordId]);
+
   const run = (action: CaptureAction, done: boolean) => async () => {
     try {
       await capturesApi.action(info.id, action);
@@ -38,9 +50,9 @@ function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: str
     }
   };
 
-  const action = (label: string, icon: React.ReactElement, onClick: () => void) => (
+  const corner = (position: string, label: string, icon: React.ReactElement, onClick: () => void) => (
     <Tooltip content={label} relationship="label" key={label}>
-      <Button size="small" appearance="subtle" icon={icon} aria-label={label} onClick={onClick} />
+      <Button className={`quick-corner quick-corner-${position}`} size="small" shape="circular" icon={icon} aria-label={label} onClick={onClick} />
     </Tooltip>
   );
 
@@ -48,38 +60,58 @@ function Card({ info, onDone, onDragOut }: { info: CaptureInfo; onDone: (id: str
   // Convert to GIF takes Pin's place.
   const recording = info.duration !== undefined && info.duration !== null;
   return (
-    <div className="quick-card">
+    <div
+      className={info.url ? "quick-card quick-card-uploaded" : "quick-card"}
+      onPointerDown={(event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        press.current = { x: event.clientX, y: event.clientY };
+      }}
+      onPointerMove={(event) => {
+        const start = press.current;
+        if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
+        press.current = null;
+        onDragOut();
+        capturesApi.drag(info.id);
+      }}
+      onPointerUp={() => (press.current = null)}
+      onDoubleClick={(event) => {
+        if (!(event.target as HTMLElement).closest("button")) void run("edit", true)();
+      }}
+    >
+      {thumbnail ? <img src={thumbnail} alt="" draggable={false} /> : <img alt="" />}
       {recording && <span className="duration-badge">{videoLength(info.duration ?? 0)}</span>}
-      {thumbnail ? (
-        <img
-          src={thumbnail}
-          alt=""
-          draggable={false}
-          onPointerDown={(event) => (press.current = { x: event.clientX, y: event.clientY })}
-          onPointerMove={(event) => {
-            const start = press.current;
-            if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
-            press.current = null;
-            onDragOut();
-            capturesApi.drag(info.id);
-          }}
-          onPointerUp={() => (press.current = null)}
-          onDoubleClick={run("edit", true)}
-        />
-      ) : (
-        <img alt="" />
-      )}
-      <div className="quick-actions">
-        {info.url
-          ? action(t("Copy Link"), <LinkRegular />, run("copyLink", false))
-          : action(t("Upload"), <ArrowUploadRegular />, run("upload", false))}
-        {action(t("Copy"), <CopyRegular />, run("copy", false))}
-        {action(t("Edit"), <EditRegular />, run("edit", true))}
-        {!recording && action(t("Pin"), <PinRegular />, run("pin", true))}
-        {recording && !info.gif && action(t("Convert to GIF"), <GifRegular />, run("gif", true))}
-        {action(t("Save…"), <SaveRegular />, run("save", false))}
-        {action(t("Close"), <DismissRegular />, () => onDone(info.id))}
+      <div className="quick-overlay">
+        <div className="quick-center">
+          {info.url ? (
+            <Button appearance="primary" icon={<LinkRegular />} onClick={run("copyLink", false)}>
+              {t("Copy Link")}
+            </Button>
+          ) : (
+            <Button appearance="primary" icon={<ArrowUploadRegular />} onClick={run("upload", false)}>
+              {t("Upload")}
+            </Button>
+          )}
+          <Button className="quick-secondary" icon={<CopyRegular />} onClick={run("copy", false)}>
+            {t("Copy")}
+          </Button>
+        </div>
+        {corner("top-left", t("Close"), <DismissRegular />, () => onDone(info.id))}
+        {corner("top-right", t("Edit"), <EditRegular />, run("edit", true))}
+        {corner("bottom-left", t("Save…"), <SaveRegular />, run("save", false))}
+        {!recording && corner("bottom-right", t("Pin"), <PinRegular />, run("pin", true))}
+        {recording && !info.gif && corner("bottom-right", t("Convert to GIF"), <GifRegular />, run("gif", true))}
       </div>
+      {info.url && (
+        <div className="quick-copied">
+          <CheckmarkCircleRegular className="text-success" />
+          <span>{t("Link copied")}</span>
+          {undoable && info.recordId && (
+            <Button size="small" className="quick-undo" onClick={() => void api.undoUpload(info.recordId ?? "")}>
+              {t("Undo")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

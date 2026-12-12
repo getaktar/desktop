@@ -4,8 +4,8 @@
 // opacity, a double-click opens the editor, Esc or the close button closes
 // it, right-click opens its menu.
 
-import { Button } from "@fluentui/react-components";
-import { DismissRegular } from "@fluentui/react-icons";
+import { Button, Slider, Tooltip } from "@fluentui/react-components";
+import { ArrowUploadRegular, CopyRegular, DismissRegular } from "@fluentui/react-icons";
 import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 
@@ -71,7 +71,7 @@ export default function Pin() {
       style={{ opacity }}
       onWheel={onWheel}
       onMouseDown={(event) => {
-        if (event.button !== 0 || (event.target as HTMLElement).closest(".pin-close")) return;
+        if (event.button !== 0 || (event.target as HTMLElement).closest(".pin-toolbar")) return;
         if (event.detail === 2) capturesApi.action(id, "edit");
         else getCurrentWindow().startDragging();
       }}
@@ -81,7 +81,27 @@ export default function Pin() {
       }}
     >
       {url && <img src={url} alt="" draggable={false} />}
-      <Button className="pin-close" size="small" shape="circular" icon={<DismissRegular />} aria-label={t("Close")} onClick={() => getCurrentWindow().destroy()} />
+      <div className="pin-toolbar" onWheel={(event) => event.stopPropagation()}>
+        <span className="pin-opacity-label">{t("Opacity")}</span>
+        <Slider
+          size="small"
+          min={20}
+          max={100}
+          step={5}
+          value={Math.round(opacity * 100)}
+          aria-label={t("Opacity")}
+          onChange={(_, data) => setOpacity(data.value / 100)}
+        />
+        <Tooltip content={t("Upload")} relationship="label">
+          <Button appearance="transparent" size="small" icon={<ArrowUploadRegular />} onClick={() => void capturesApi.action(id, "upload")} />
+        </Tooltip>
+        <Tooltip content={t("Copy")} relationship="label">
+          <Button appearance="transparent" size="small" icon={<CopyRegular />} onClick={() => void capturesApi.action(id, "copy")} />
+        </Tooltip>
+        <Tooltip content={t("Close")} relationship="label">
+          <Button appearance="transparent" size="small" icon={<DismissRegular />} onClick={() => getCurrentWindow().destroy()} />
+        </Tooltip>
+      </div>
     </div>
   );
 }

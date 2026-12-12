@@ -12,7 +12,7 @@ import {
   Spinner,
   Text,
 } from "@fluentui/react-components";
-import { ArrowDownRegular, ArrowUpRegular, DismissRegular, StarRegular } from "@fluentui/react-icons";
+import { AddRegular, ArrowLeftRegular, ArrowRightRegular, DismissRegular, StarRegular } from "@fluentui/react-icons";
 import { useEffect, useState } from "react";
 
 import { errorMessage, type UploadRecord } from "../lib/api";
@@ -87,10 +87,11 @@ export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget |
     }
   };
 
-  const row = (id: string, record: UploadRecord | undefined, index: number) => (
+  const tile = (id: string, record: UploadRecord | undefined, index: number) => (
     <div
       key={id}
-      className={`row record-row gallery-edit-row ${dragged === index ? "gallery-edit-dragged" : ""}`}
+      className={`gallery-tile ${dragged === index ? "gallery-edit-dragged" : ""}`}
+      title={record?.localFilename ?? t("Removed from history")}
       draggable
       onDragStart={(event) => {
         setDragged(index);
@@ -106,54 +107,48 @@ export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget |
       }}
       onDragEnd={() => setDragged(null)}
     >
-      {record ? <Thumbnail record={record} size={36} /> : <div className="thumb thumb-icon" style={{ width: 36, height: 36 }} />}
-      <span className="row-text">
-        <Text className="ellipsis">{record?.localFilename ?? t("Removed from history")}</Text>
-        <Text size={200} className="secondary ellipsis">
-          {index === 0 ? t("Cover") : record ? formatBytes(record.byteSize, locale) : ""}
-        </Text>
-      </span>
-      <Button
-        appearance="subtle"
-        size="small"
-        icon={<StarRegular />}
-        disabled={index === 0}
-        aria-label={t("Set as Cover")}
-        title={t("Set as Cover")}
-        onClick={() => setIds((current) => (current ? moved(current, index, 0) : current))}
-      />
-      <Button
-        appearance="subtle"
-        size="small"
-        icon={<ArrowUpRegular />}
-        disabled={index === 0}
-        aria-label={t("Move Up")}
-        title={t("Move Up")}
-        onClick={() => setIds((current) => (current ? moved(current, index, index - 1) : current))}
-      />
-      <Button
-        appearance="subtle"
-        size="small"
-        icon={<ArrowDownRegular />}
-        disabled={index === members.length - 1}
-        aria-label={t("Move Down")}
-        title={t("Move Down")}
-        onClick={() => setIds((current) => (current ? moved(current, index, index + 1) : current))}
-      />
-      <Button
-        appearance="subtle"
-        size="small"
-        icon={<DismissRegular />}
-        aria-label={t("Remove")}
-        title={t("Remove")}
-        onClick={() => setIds((current) => (current ? current.filter((other) => other !== id) : current))}
-      />
+      {record ? <Thumbnail record={record} size={104} /> : <div className="thumb thumb-icon" style={{ width: 104, height: 104 }} />}
+      <span className="gallery-tile-number">{index + 1}</span>
+      {index === 0 && <span className="gallery-tile-cover">{t("Cover")}</span>}
+      <div className="gallery-tile-actions">
+        <Button
+          size="small"
+          icon={<ArrowLeftRegular />}
+          disabled={index === 0}
+          aria-label={t("Move Left")}
+          title={t("Move Left")}
+          onClick={() => setIds((current) => (current ? moved(current, index, index - 1) : current))}
+        />
+        <Button
+          size="small"
+          icon={<StarRegular />}
+          disabled={index === 0}
+          aria-label={t("Set as Cover")}
+          title={t("Set as Cover")}
+          onClick={() => setIds((current) => (current ? moved(current, index, 0) : current))}
+        />
+        <Button
+          size="small"
+          icon={<DismissRegular />}
+          aria-label={t("Remove")}
+          title={t("Remove")}
+          onClick={() => setIds((current) => (current ? current.filter((other) => other !== id) : current))}
+        />
+        <Button
+          size="small"
+          icon={<ArrowRightRegular />}
+          disabled={index === members.length - 1}
+          aria-label={t("Move Right")}
+          title={t("Move Right")}
+          onClick={() => setIds((current) => (current ? moved(current, index, index + 1) : current))}
+        />
+      </div>
     </div>
   );
 
   return (
     <Dialog open={target !== null} onOpenChange={(_, data) => !data.open && onClose()}>
-      <DialogSurface className="request-surface">
+      <DialogSurface className={adding ? "request-surface" : "request-surface gallery-surface"}>
         <DialogBody>
           <DialogTitle>{adding ? t("Add Uploads") : t("Edit Gallery")}</DialogTitle>
           <DialogContent className="request-content">
@@ -180,7 +175,24 @@ export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget |
               </div>
             ) : (
               <>
-                <div className="list gallery-edit-list">{members.map(({ id, record }, index) => row(id, record, index))}</div>
+                <Text size={200} weight="semibold" className="secondary">
+                  {t("{0} items · drag to reorder", members.length)}
+                </Text>
+                <div className="gallery-grid">
+                  {members.map(({ id, record }, index) => tile(id, record, index))}
+                  <button
+                    type="button"
+                    className="gallery-add-tile"
+                    disabled={members.length >= maxGalleryFiles}
+                    onClick={() => {
+                      setPicked([]);
+                      setAdding(true);
+                    }}
+                  >
+                    <AddRegular fontSize={20} />
+                    {t("Add")}
+                  </button>
+                </div>
                 {members.length === 0 && (
                   <Text size={200} className="secondary">
                     {t("With no files left, saving closes the gallery’s link.")}

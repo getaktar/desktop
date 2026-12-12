@@ -49,7 +49,6 @@ import {
   SaveRegular,
   SplitVerticalRegular,
   TextTRegular,
-  ZoomFitRegular,
   ZoomInRegular,
   ZoomOutRegular,
 } from "@fluentui/react-icons";
@@ -934,6 +933,8 @@ export default function Editor() {
   return (
     <div className="editor">
       <div className="editor-toolbar">
+        <span className="spacer" />
+        <div className="editor-tool-group">
         {toolButton("select", t("Select"), "V", <CursorRegular />)}
         {toolButton("arrow", t("Arrow"), "A", <ArrowUpRightRegular />)}
         {toolButton("line", t("Line"), "L", <LineHorizontal1Regular />)}
@@ -950,26 +951,18 @@ export default function Editor() {
         <Tooltip content={t("Split…")} relationship="label">
           <ToggleButton appearance="subtle" checked={!!guides} icon={<SplitVerticalRegular />} aria-label={t("Split…")} disabled={readOnly || busy} onClick={() => (guides ? setGuides(null) : startSplit())} />
         </Tooltip>
+        </div>
+        <span className="spacer" />
+        {iconButton(t("Zoom Out"), <ZoomOutRegular />, () => stepZoom(-1))}
+        <Tooltip content={t("Fit")} relationship="description">
+          <Button appearance="subtle" onClick={() => setZoom(null)} className="editor-zoom">
+            {zoom === null ? `${t("Fit")} · ${Math.round(scale * 100)}%` : `${Math.round(scale * 100)}%`}
+          </Button>
+        </Tooltip>
+        {iconButton(t("Zoom In"), <ZoomInRegular />, () => stepZoom(1))}
         <span className="divider" />
         {iconButton(t("Undo"), <ArrowUndoRegular />, undo, !history || history.past.length === 0)}
         {iconButton(t("Redo"), <ArrowRedoRegular />, redo, !history || history.future.length === 0)}
-        <span className="divider" />
-        {iconButton(t("Zoom Out"), <ZoomOutRegular />, () => stepZoom(-1))}
-        <Text size={200} style={{ minWidth: 44, textAlign: "center" }}>
-          {Math.round(scale * 100)}%
-        </Text>
-        {iconButton(t("Zoom In"), <ZoomInRegular />, () => stepZoom(1))}
-        {iconButton(t("Fit"), <ZoomFitRegular />, () => setZoom(null))}
-        <span className="spacer" />
-        <Button onClick={close} disabled={busy}>
-          {t("Cancel")}
-        </Button>
-        {iconButton(t("Pin"), <PinRegular />, () => runExport("pin"), busy || readOnly)}
-        {iconButton(t("Save As…"), <SaveRegular />, () => runExport("saveAs"), busy || readOnly)}
-        {iconButton(t("Copy"), <CopyRegular />, () => runExport("copy"), busy || readOnly)}
-        <Button appearance="primary" icon={fromRecord ? <ArrowSyncRegular /> : <ArrowUploadRegular />} onClick={() => runExport(fromRecord ? "replace" : "upload")} disabled={busy || readOnly}>
-          {fromRecord ? t("Save and Replace") : t("Upload")}
-        </Button>
       </div>
       {readOnly && (
         <MessageBar intent="warning">
@@ -1251,11 +1244,42 @@ export default function Editor() {
               )}
             </>
           )}
-          <Text size={200} className="secondary" style={{ marginTop: "auto" }}>
-            {view.canvas.width} × {view.canvas.height}
-            {load?.recordName ? ` · ${load.recordName}` : ""}
-          </Text>
         </div>
+      </div>
+      <div className="editor-footer">
+        <Text size={200} className="secondary editor-summary">
+          {[
+            `${view.canvas.width} × ${view.canvas.height}`,
+            ...(() => {
+              const count = (type: string) => doc.items.filter((item) => item.type === type).length;
+              const steps = count("step");
+              const blurs = count("blur");
+              const pixelates = count("pixelate");
+              return [
+                steps === 0 ? null : steps === 1 ? t("1 step") : t("{0} steps", steps),
+                blurs === 0 ? null : blurs === 1 ? t("1 blur") : t("{0} blurs", blurs),
+                pixelates === 0 ? null : pixelates === 1 ? t("1 pixelate") : t("{0} pixelates", pixelates),
+              ].filter((part): part is string => part !== null);
+            })(),
+            ...(load?.recordName ? [load.recordName] : []),
+          ].join(" · ")}
+        </Text>
+        <span className="spacer" />
+        <Button onClick={close} disabled={busy}>
+          {t("Cancel")}
+        </Button>
+        <Button icon={<CopyRegular />} onClick={() => runExport("copy")} disabled={busy || readOnly}>
+          {t("Copy")}
+        </Button>
+        <Button icon={<SaveRegular />} onClick={() => runExport("saveAs")} disabled={busy || readOnly}>
+          {t("Save…")}
+        </Button>
+        <Button icon={<PinRegular />} onClick={() => runExport("pin")} disabled={busy || readOnly}>
+          {t("Pin")}
+        </Button>
+        <Button appearance="primary" icon={fromRecord ? <ArrowSyncRegular /> : <ArrowUploadRegular />} onClick={() => runExport(fromRecord ? "replace" : "upload")} disabled={busy || readOnly}>
+          {fromRecord ? t("Save and Replace") : t("Upload")}
+        </Button>
       </div>
       <CombineDialog
         open={dropped !== null}

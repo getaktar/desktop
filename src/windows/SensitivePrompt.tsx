@@ -6,8 +6,8 @@
 // (docs/checks-and-extras.md, part 1): Upload As Is, Cancel, and for a
 // folder Leave Out These Files.
 
-import { Button, Text } from "@fluentui/react-components";
-import { ShieldErrorRegular } from "@fluentui/react-icons";
+import { Button, Checkbox, Text } from "@fluentui/react-components";
+import { WarningRegular } from "@fluentui/react-icons";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
@@ -17,6 +17,8 @@ import { useI18n } from "../lib/i18n";
 interface FoundItem {
   label: string;
   excerpt: string;
+  /** Its boxes in an image (indexes into `boxes`), numbered on the preview. */
+  boxes: number[];
 }
 
 interface SensitiveRequest {
@@ -37,7 +39,8 @@ type Choice = "blur" | "review" | "mask" | "asIs" | "cancel" | "leaveOut";
 export const sensitiveApi = {
   request: (id: string) => invoke<SensitiveRequest | null>("sensitive_request", { id }),
   preview: (id: string) => invoke<ArrayBuffer>("sensitive_preview", { id }),
-  resolve: (id: string, choice: Choice) => invoke<void>("sensitive_resolve", { id, choice }),
+  /** `blur:1,2` blurs every item but those. */
+  resolve: (id: string, choice: Choice | `blur:${string}`) => invoke<void>("sensitive_resolve", { id, choice }),
 };
 
 export default function SensitivePrompt() {
@@ -46,6 +49,8 @@ export default function SensitivePrompt() {
   const [request, setRequest] = useState<SensitiveRequest | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Items whose Blur box is unticked: left as they are. */
+  const [skipped, setSkipped] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     let url: string | null = null;
@@ -73,7 +78,7 @@ export default function SensitivePrompt() {
   const choose = (choice: Choice) => {
     if (busy) return;
     setBusy(true);
-    sensitiveApi.resolve(id, choice);
+    sensitiveApi.resolve(id, choice === "blur" && skipped.size > 0 ? `blur:${[...skipped].join(",")}` : choice);
   };
 
   useEffect(() => {
@@ -85,58 +90,88 @@ export default function SensitivePrompt() {
   });
 
   if (!request) return null;
+  const numberOf = (box: number) => request.items.findIndex((item) => item.boxes.includes(box)) + 1;
+  const allSkipped = request.image && request.items.length > 0 && skipped.size === request.items.length;
   return (
     <div className="sensitive">
-      <div className="sensitive-head">
-        <ShieldErrorRegular fontSize={32} className="sensitive-icon" />
-        <div>
-          <Text as="h1" weight="semibold" size={400} block>
+      <div className="sensitive-body">
+        <div className="sensitive-head">
+          <span className="sensitive-tile">
+            <WarningRegular />
+          </span>
+          <Text as="h1" weight="semibold" size={500}>
             {request.message}
           </Text>
-          <Text size={200} className="secondary break" block>
-            {request.filename}
-          </Text>
         </div>
-      </div>
-      {request.image && preview && (
-        <div className="sensitive-preview">
-          <div className="sensitive-image">
-            <img src={preview} alt="" />
-            {request.boxes.map(([x, y, width, height], index) => (
-              <span key={index} style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` }} />
-            ))}
+        <Text className="secondary" block>
+          {t("Found on this device before uploading. Nothing has been sent yet.")}
+        </Text>
+        {request.image && preview && (
+          <div className="sensitive-preview">
+            <div className="sensitive-image">
+              <img src={preview} alt="" />
+              {request.boxes.map(([x, y, width, height], index) => {
+                const number = numberOf(index);
+                const off = number > 0 && skipped.has(number - 1);
+                return (
+                  <span key={index} className={off ? "off" : undefined} style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` }}>
+                    {number > 0 && request.items[number - 1].boxes[0] === index && <b>{number}</b>}
+                  </span>
+                );
+              })}
+            </div>
           </div>
+        )}
+        <div className="sensitive-items">
+          {request.items.map((item, index) => (
+            <div key={index} className="sensitive-item">
+              {request.image && <b className="sensitive-number">{index + 1}</b>}
+              <Text className="sensitive-label">{item.label}</Text>
+              <code className="selectable">{item.excerpt}</code>
+              {request.image && (
+                <Checkbox
+                  label={t("Blur")}
+                  checked={!skipped.has(index)}
+                  onChange={(_, data) =>
+                    setSkipped((current) => {
+                      const next = new Set(current);
+                      if (data.checked) next.delete(index);
+                      else next.add(index);
+                      return next;
+                    })
+                  }
+                />
+              )}
+            </div>
+          ))}
         </div>
-      )}
-      <ul className="sensitive-items">
-        {request.items.map((item, index) => (
-          <li key={index}>
-            <Text size={200} weight="semibold">
-              {item.label}
-            </Text>{" "}
-            <code>{item.excerpt}</code>
-          </li>
-        ))}
-      </ul>
-      <Text size={200} className="secondary" block>
-        {request.image
-          ? t("Blur and Upload pixelates what was found and keeps the blur as layers you can change in the editor.")
-          : request.leaveOut
-            ? t("Leave Out These Files makes the ZIP without them.")
-            : request.file
-              ? t("Check the file before you share it: Aktar can’t hide what’s inside a PDF or a ZIP.")
-              : t("Mask and Upload keeps the first 4 characters of each and replaces the rest with dots.")}
-      </Text>
+        <Text size={200} className="secondary" block>
+          {request.image
+            ? t("Blur and Upload pixelates what was found and keeps the blur as layers you can change in the editor.")
+            : request.leaveOut
+              ? t("Leave Out These Files makes the ZIP without them.")
+              : request.file
+                ? t("Check the file before you share it: Aktar can’t hide what’s inside a PDF or a ZIP.")
+                : t("Mask and Upload keeps the first 4 characters of each and replaces the rest with dots.")}
+        </Text>
+      </div>
       <div className="sensitive-buttons">
+        <Button disabled={busy} onClick={() => choose("asIs")}>
+          {t("Upload Anyway")}
+        </Button>
+        {request.image && (
+          <Button appearance="subtle" disabled={busy} onClick={() => choose("review")}>
+            {t("Review in Editor")}
+          </Button>
+        )}
+        <span className="spacer" />
+        <Button disabled={busy} onClick={() => choose("cancel")}>
+          {t("Cancel")}
+        </Button>
         {request.image ? (
-          <>
-            <Button appearance="primary" disabled={busy} onClick={() => choose("blur")}>
-              {t("Blur and Upload")}
-            </Button>
-            <Button disabled={busy} onClick={() => choose("review")}>
-              {t("Review in Editor")}
-            </Button>
-          </>
+          <Button appearance="primary" disabled={busy || allSkipped} onClick={() => choose("blur")}>
+            {t("Blur and Upload")}
+          </Button>
         ) : request.leaveOut ? (
           <Button appearance="primary" disabled={busy} onClick={() => choose("leaveOut")}>
             {t("Leave Out These Files")}
@@ -146,13 +181,6 @@ export default function SensitivePrompt() {
             {t("Mask and Upload")}
           </Button>
         )}
-        <Button disabled={busy} onClick={() => choose("asIs")}>
-          {t("Upload As Is")}
-        </Button>
-        <span className="spacer" />
-        <Button appearance="subtle" disabled={busy} onClick={() => choose("cancel")}>
-          {t("Cancel")}
-        </Button>
       </div>
     </div>
   );

@@ -537,9 +537,11 @@ pub fn mask(text: &str, matches: &[Match], filename: &str) -> Result<PathBuf, St
 // MARK: - The prompt
 
 /// What the prompt's buttons answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    Blur,
+    /// Blurs every found item but these (indexes into `Request::items`,
+    /// whose Blur box the user unticked).
+    Blur(Vec<usize>),
     Review,
     Mask,
     AsIs,
@@ -550,7 +552,8 @@ pub enum Choice {
 impl Choice {
     fn parse(value: &str) -> Option<Self> {
         match value {
-            "blur" => Some(Choice::Blur),
+            "blur" => Some(Choice::Blur(Vec::new())),
+            other if other.starts_with("blur:") => Some(Choice::Blur(other["blur:".len()..].split(',').filter_map(|index| index.trim().parse().ok()).collect())),
             "review" => Some(Choice::Review),
             "mask" => Some(Choice::Mask),
             "asIs" => Some(Choice::AsIs),
@@ -568,6 +571,9 @@ pub struct FoundItem {
     pub label: String,
     /// Its first 4 characters, the rest as bullets.
     pub excerpt: String,
+    /// Its boxes in an image (indexes into `Request::boxes`), numbered on
+    /// the preview.
+    pub boxes: Vec<usize>,
 }
 
 /// What the prompt shows.
@@ -594,23 +600,41 @@ struct Pending {
 
 static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
 
+/// For each found box of an image, the index of the item the prompt lists
+/// it under (one secret may cover several boxes; the same one twice is
+/// listed once).
+fn image_items(found: &[Boxed]) -> (Vec<FoundItem>, Vec<usize>) {
+    let mut items: Vec<FoundItem> = Vec::new();
+    let mut of_box = Vec::new();
+    for item in found {
+        let listed = FoundItem { label: group_name(item.kind.group()), excerpt: item.excerpt.clone(), boxes: Vec::new() };
+        let index = match items.iter().position(|other| other.label == listed.label && other.excerpt == listed.excerpt) {
+            Some(index) => index,
+            None => {
+                items.push(listed);
+                items.len() - 1
+            }
+        };
+        items[index].boxes.push(of_box.len());
+        of_box.push(index);
+    }
+    (items, of_box)
+}
+
 fn request_for(findings: &Findings, filename: &str) -> Request {
     let mut items: Vec<FoundItem> = Vec::new();
     let mut boxes = Vec::new();
     match findings {
         Findings::Image { width, height, found } => {
             let (width, height) = (f64::from((*width).max(1)), f64::from((*height).max(1)));
+            items = image_items(found).0;
             for item in found {
-                let listed = FoundItem { label: group_name(item.kind.group()), excerpt: item.excerpt.clone() };
-                if !items.iter().any(|other| other.label == listed.label && other.excerpt == listed.excerpt) {
-                    items.push(listed);
-                }
                 boxes.push([item.rect[0] / width, item.rect[1] / height, item.rect[2] / width, item.rect[3] / height]);
             }
         }
         Findings::Text { text, matches } => {
             for found in matches {
-                items.push(FoundItem { label: group_name(found.kind.group()), excerpt: patterns::mask_one(&text[found.start..found.end]) });
+                items.push(FoundItem { label: group_name(found.kind.group()), excerpt: patterns::mask_one(&text[found.start..found.end]), boxes: Vec::new() });
             }
         }
         Findings::File { found, .. } => {
@@ -621,12 +645,12 @@ fn request_for(findings: &Findings, filename: &str) -> Request {
                     files::Place::Metadata(_) => t!("Document info"),
                 };
                 if finding.by_name {
-                    items.push(FoundItem { label: t!("Secret file"), excerpt: place });
+                    items.push(FoundItem { label: t!("Secret file"), excerpt: place, boxes: Vec::new() });
                     continue;
                 }
                 for (index, kind) in finding.kinds.iter().enumerate() {
                     let detail = finding.value.clone().or_else(|| finding.excerpts.get(index).cloned()).unwrap_or_default();
-                    items.push(FoundItem { label: format!("{} ({place})", group_name(kind.group())), excerpt: detail });
+                    items.push(FoundItem { label: format!("{} ({place})", group_name(kind.group())), excerpt: detail, boxes: Vec::new() });
                 }
             }
         }
@@ -751,11 +775,16 @@ pub async fn check(core: &SharedCore, input: &UploadInput, path: &Path, filename
         Findings::Text { .. } | Findings::File { .. } => None,
     };
     let choice = ask(core, request_for(&findings, filename), preview).await;
-    match (choice, &findings) {
+    match (&choice, &findings) {
         (Choice::AsIs, _) => Verdict::Go,
         (Choice::Cancel, _) => Verdict::Stop,
-        (Choice::Blur | Choice::Review, Findings::Image { found, .. }) => {
-            let boxes: Vec<[f64; 4]> = found.iter().map(|item| item.rect).collect();
+        (Choice::Blur(_) | Choice::Review, Findings::Image { found, .. }) => {
+            let skipped: &[usize] = if let Choice::Blur(skipped) = &choice { skipped } else { &[] };
+            let of_box = image_items(found).1;
+            let boxes: Vec<[f64; 4]> = found.iter().zip(&of_box).filter(|(_, item)| !skipped.contains(item)).map(|(item, _)| item.rect).collect();
+            if boxes.is_empty() {
+                return Verdict::Go;
+            }
             let (core_for_blur, input, path, filename_owned) = (core.clone(), input.clone(), path.to_path_buf(), filename.to_string());
             let blurred = tauri::async_runtime::spawn_blocking(move || blur(&core_for_blur, &input, &path, &filename_owned, &boxes)).await.map_err(|error| error.to_string()).and_then(|result| result);
             match blurred {
@@ -788,6 +817,15 @@ pub async fn check(core: &SharedCore, input: &UploadInput, path: &Path, filename
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_blur_with_unticked_items() {
+        assert_eq!(Choice::parse("blur"), Some(Choice::Blur(Vec::new())));
+        assert_eq!(Choice::parse("blur:1,3"), Some(Choice::Blur(vec![1, 3])));
+        assert_eq!(Choice::parse("blur:"), Some(Choice::Blur(Vec::new())));
+        assert_eq!(Choice::parse("asIs"), Some(Choice::AsIs));
+        assert_eq!(Choice::parse("nope"), None);
+    }
 
     fn word(text: &str, left: f64, top: f64, width: f64) -> Word {
         Word { text: text.into(), left, top, width, height: 20.0 }
