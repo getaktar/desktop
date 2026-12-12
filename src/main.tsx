@@ -21,6 +21,7 @@ import RecordingWebcam from "./windows/capture/RecordingWebcam";
 import Scrolling from "./windows/capture/Scrolling";
 import Steps from "./windows/capture/Steps";
 import VideoEditor from "./windows/capture/VideoEditor";
+import ScreenRead from "./windows/ScreenRead";
 import SensitivePrompt from "./windows/SensitivePrompt";
 import "./styles.css";
 
@@ -28,7 +29,7 @@ import "./styles.css";
 // its own query after "?": #/editor?capture=...).
 const route = window.location.hash.replace(/^#\/?/, "").split("?")[0] || "panel";
 // Pins, the quick access card and the countdown are see-through windows.
-if (route === "pin" || route === "quick-access" || route === "countdown" || route === "recording-border" || route === "recording-webcam" || route === "recording-effects") document.documentElement.classList.add("see-through");
+if (route === "pin" || route === "quick-access" || route === "countdown" || route === "recording-border" || route === "recording-webcam" || route === "recording-effects" || route === "screen-read") document.documentElement.classList.add("see-through");
 if (route === "overlay") document.documentElement.classList.add("overlay");
 // Platform proportions for the --aktar-radius-* tokens in styles.css.
 document.documentElement.dataset.platform = isLinux ? "linux" : "windows";
@@ -88,6 +89,8 @@ function Root() {
         return <RecordingEffects />;
       case "sensitive":
         return <SensitivePrompt />;
+      case "screen-read":
+        return <ScreenRead />;
       default:
         return <Panel />;
     }

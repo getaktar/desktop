@@ -228,7 +228,7 @@ fn pin_menu_action(app: &AppHandle, label: &str, id: &str) {
 
 /// The monitor at `point` (physical), else the one with the pointer, else
 /// the primary one: its work area's left, top, width and height.
-fn monitor_area(app: &AppHandle, point: Option<(i32, i32)>) -> (i32, i32, u32, u32) {
+pub(crate) fn monitor_area(app: &AppHandle, point: Option<(i32, i32)>) -> (i32, i32, u32, u32) {
     let point = point.or_else(|| app.cursor_position().ok().map(|cursor| (cursor.x as i32, cursor.y as i32)));
     let monitor = point
         .and_then(|(x, y)| app.monitor_from_point(f64::from(x), f64::from(y)).ok().flatten())

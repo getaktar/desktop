@@ -5,14 +5,8 @@
 
 use std::path::Path;
 
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
-use tauri_plugin_opener::OpenerExt;
-
 use crate::core::SharedCore;
 use crate::t;
-
-/// Longer payloads are cut in the dialog; Copy takes all of it.
-const SHOWN_CHARACTERS: usize = 600;
 
 /// What the codes in the image say, in reading order (top to bottom, then
 /// left to right), without repeats. Empty when there are none.
@@ -58,65 +52,18 @@ pub fn start(core: &SharedCore) {
         if input.temporary {
             let _ = std::fs::remove_file(&input.path);
         }
-        let copied = show(&core, &codes).await;
+        let result = if codes.is_empty() {
+            crate::screen_read::Result::Nothing { title: t!("No QR code found"), hint: t!("Select an area with the whole code in it, then try again.") }
+        } else {
+            let link = if codes.len() == 1 { web_link(&codes[0]) } else { None };
+            let host = link.as_deref().and_then(crate::screen_read::host);
+            crate::screen_read::Result::Qr { codes, link, host }
+        };
         // The snipping bar put the snip on the clipboard: what was there
-        // before goes back, unless the codes were copied.
-        if !copied {
-            if let crate::win32::Snapshot::Kept(kept) = &snapshot {
-                crate::win32::restore(kept);
-            }
-        }
+        // before goes back when the card closes, unless the codes were
+        // copied.
+        crate::screen_read::show(&core, result, snapshot);
     });
-}
-
-/// The dialog with the result. True when the text was copied.
-async fn show(core: &SharedCore, codes: &[String]) -> bool {
-    if codes.is_empty() {
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        core.app
-            .dialog()
-            .message(t!("Select an area with the whole code in it, then try again."))
-            .title(t!("No QR code found"))
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::Ok)
-            .show(move |_| {
-                let _ = sender.send(());
-            });
-        let _ = receiver.await;
-        return false;
-    }
-    let text = codes.join("\n");
-    let shown = if text.chars().count() > SHOWN_CHARACTERS {
-        format!("{}…", text.chars().take(SHOWN_CHARACTERS).collect::<String>())
-    } else {
-        text.clone()
-    };
-    let link = if codes.len() == 1 { web_link(&codes[0]) } else { None };
-    let title = if codes.len() == 1 { t!("QR code") } else { t!("{0} QR codes", codes.len()) };
-    let open = t!("Open Link");
-    let copy = t!("Copy");
-    let buttons = match link {
-        Some(_) => MessageDialogButtons::YesNoCancelCustom(open.clone(), copy.clone(), t!("Cancel")),
-        None => MessageDialogButtons::OkCancelCustom(copy.clone(), t!("Cancel")),
-    };
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    core.app.dialog().message(shown).title(title).kind(MessageDialogKind::Info).buttons(buttons).show_with_result(move |result| {
-        let _ = sender.send(result);
-    });
-    let result = receiver.await.unwrap_or(MessageDialogResult::Cancel);
-    let picked = |label: &str, plain: MessageDialogResult| result == plain || matches!(&result, MessageDialogResult::Custom(text) if text == label);
-    if let Some(link) = link.filter(|_| picked(&open, MessageDialogResult::Yes)) {
-        if let Err(error) = core.app.opener().open_url(link, None::<&str>) {
-            log::warn!("Could not open the QR code's link: {error}");
-        }
-        return false;
-    }
-    let copy_result = if codes.len() == 1 && web_link(&codes[0]).is_some() { MessageDialogResult::No } else { MessageDialogResult::Ok };
-    if picked(&copy, copy_result) {
-        crate::clipboard::copy(&text);
-        return true;
-    }
-    false
 }
 
 #[cfg(test)]

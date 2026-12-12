@@ -9,8 +9,6 @@
 
 use std::path::Path;
 
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-
 use crate::core::SharedCore;
 use crate::t;
 
@@ -36,45 +34,57 @@ pub fn start(core: &SharedCore) {
         let Some((input, snapshot)) = crate::capture::screenshot_for_reading(&core).await else { return };
         let path = input.path.clone();
         let format = core.settings.get().text_format;
-        let reading = tauri::async_runtime::spawn_blocking(move || read_as(&path, format)).await.unwrap_or(Reading::Nothing);
+        let (reading, formats) = tauri::async_runtime::spawn_blocking(move || {
+            let reading = read_as(&path, format);
+            let formats = matches!(reading, Reading::Text(_) | Reading::Formatted { .. }).then(|| other_formats(&path, format, &reading));
+            (reading, formats)
+        })
+        .await
+        .unwrap_or((Reading::Nothing, None));
         if input.temporary {
             let _ = std::fs::remove_file(&input.path);
         }
-        match reading {
+        let (text, lines) = match reading {
             Reading::Text(text) => {
-                crate::clipboard::copy(&text);
-                notify_copied(&core, text.lines().count());
+                let lines = text.lines().count();
+                (text, lines)
             }
-            Reading::Formatted { text, lines } => {
-                crate::clipboard::copy(&text);
-                notify_copied(&core, lines);
-            }
+            Reading::Formatted { text, lines } => (text, lines),
             other => {
                 // The snipping bar put the snip on the clipboard; what was
-                // there before goes back.
-                if let crate::win32::Snapshot::Kept(kept) = &snapshot {
-                    crate::win32::restore(kept);
-                }
-                let message = match other {
+                // there before goes back (when the card closes).
+                let hint = match other {
                     Reading::Unavailable(message) => message,
                     _ => t!("Select an area with the text in it, then try again."),
                 };
-                let (sender, receiver) = tokio::sync::oneshot::channel();
-                core.app.dialog().message(message).title(t!("No text found")).kind(MessageDialogKind::Info).buttons(MessageDialogButtons::Ok).show(move |_| {
-                    let _ = sender.send(());
-                });
-                let _ = receiver.await;
+                crate::screen_read::show(&core, crate::screen_read::Result::Nothing { title: t!("No text found"), hint }, snapshot);
+                return;
             }
+        };
+        crate::clipboard::copy(&text);
+        // The card says how many lines (never the text in a notification:
+        // it may hold a secret and would stay in the notification center).
+        let mut formats = formats.unwrap_or_default();
+        match format {
+            crate::text_format::TextFormat::Plain => formats.plain = Some(text),
+            crate::text_format::TextFormat::Markdown => formats.markdown = Some(text),
+            crate::text_format::TextFormat::Json => formats.json = Some(text),
         }
+        crate::screen_read::show(&core, crate::screen_read::Result::Text { lines, format, formats }, snapshot);
     });
 }
 
-/// Never the text itself: it may hold a secret and would stay in the
-/// notification center. `lines` are the lines read from the screen, not of
-/// the Markdown or JSON written.
-fn notify_copied(core: &SharedCore, lines: usize) {
-    let body = if lines == 1 { t!("1 line from the screen is on the clipboard.") } else { t!("{0} lines from the screen are on the clipboard.", lines) };
-    crate::uploads::show_notification(core, &t!("Text copied"), &body);
+/// The card's other formats: Markdown and JSON from each word's place, and
+/// plain text from the same rows when the setting isn't plain. A format
+/// that can't be made stays None.
+fn other_formats(path: &Path, chosen: crate::text_format::TextFormat, reading: &Reading) -> crate::screen_read::Formats {
+    use crate::text_format::TextFormat;
+    let rows = match reading {
+        Reading::Formatted { .. } | Reading::Text(_) => read_pieces(path).ok().map(|pieces| crate::text_format::rows(&pieces)).filter(|rows| !rows.is_empty()),
+        _ => None,
+    };
+    let make = |format: TextFormat| (format != chosen).then(|| rows.as_ref().map(|rows| crate::text_format::format(rows, format))).flatten();
+    crate::screen_read::Formats { plain: make(TextFormat::Plain), markdown: make(TextFormat::Markdown), json: make(TextFormat::Json) }
 }
 
 /// Reads for Copy Text from Screen in the chosen format. Plain text is read

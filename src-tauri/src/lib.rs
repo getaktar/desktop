@@ -53,6 +53,7 @@ mod remote_download;
 mod request_webhook;
 mod routing;
 mod s3_providers;
+mod screen_read;
 mod upload_providers;
 mod sensitive;
 mod settings;
@@ -293,6 +294,11 @@ pub fn run() {
             library::commands::bulk_delete_after,
             library::commands::bulk_delete,
             library::commands::library_copy_to,
+            screen_read::commands::screen_read_current,
+            screen_read::commands::screen_read_copy,
+            screen_read::commands::screen_read_open_link,
+            screen_read::commands::screen_read_close,
+            screen_read::commands::screen_read_place,
             library::commands::bulk_undo,
             library::commands::bulk_cancel,
             library::commands::bulk_zip,
