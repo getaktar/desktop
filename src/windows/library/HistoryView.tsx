@@ -88,6 +88,7 @@ import { ShortLinkSection } from "./ShortLinkSection";
 import { HistoryLayouts } from "./HistoryLayouts";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 import { BrokenLinksPage, brokenRowLabel } from "./BrokenLinksPage";
+import { MiddleText } from "../../components/MiddleText";
 
 /** What the History list is narrowed to from the Library sidebar. */
 export type LibraryFilter = { kind: "starred" } | { kind: "broken" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
@@ -957,8 +958,8 @@ function RecordRow(props: {
       <Thumbnail record={props.record} size={44} />
       <span className="row-text">
         <span className="row-title">
-          <Text className="ellipsis" title={props.record.localFilename}>
-            {props.record.localFilename}
+          <Text className="middle-host">
+            <MiddleText text={props.record.localFilename} />
           </Text>
           {props.record.starredAt ? <StarGlyph /> : null}
           {props.health?.broken ? (
@@ -999,7 +1000,9 @@ function ActiveUploadRow({ job }: { job: Job }) {
         <FileIcon filename={job.filename} size={20} />
       </div>
       <span className="row-text">
-        <Text className="ellipsis">{job.filename}</Text>
+        <Text className="middle-host">
+          <MiddleText text={job.filename} />
+        </Text>
         {job.source && (
           <Text size={200} className="secondary ellipsis">
             {t("Watched: {0}", job.source)}

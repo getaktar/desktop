@@ -189,3 +189,24 @@ export function useShortLinkProviders(): ShortLinkDefinition[] | null {
   }, [providers]);
   return providers;
 }
+
+/** The system's "reduce motion" (Windows: Animation effects off; Linux:
+ * GTK animations off), which the webview reports as
+ * `prefers-reduced-motion`. */
+export function useReducedMotion(): boolean {
+  const query = "(prefers-reduced-motion: reduce)";
+  const [reduced, setReduced] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const change = () => setReduced(list.matches);
+    list.addEventListener("change", change);
+    return () => list.removeEventListener("change", change);
+  }, []);
+  return reduced;
+}
+
+/** A progress fraction in 4% steps when motion is reduced, so the bar
+ * jumps less often instead of gliding. */
+export function steppedProgress(fraction: number, reduced: boolean): number {
+  return reduced ? Math.floor(fraction * 25) / 25 : fraction;
+}

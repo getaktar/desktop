@@ -26,6 +26,7 @@ import type { LinkHealthOverview } from "../../lib/linkHealth";
 import { BucketCleanupDialog, cleanupAvailable, type CleanupFilters } from "./BucketCleanup";
 import { kindGroup, kindGroupLabel, LayoutEmpty, LayoutHeader, startOfWeek, totalBytes, Visual, whenText, type KindGroup } from "./LayoutBits";
 import type { LibraryLayout } from "./layouts";
+import { MiddleText } from "../../components/MiddleText";
 
 export interface GlobalLayoutProps {
   layout: LibraryLayout;
@@ -154,7 +155,9 @@ function BoardLayout(props: GlobalLayoutProps) {
                       </div>
                     </span>
                     <span className="board-card-text">
-                      <Text className="ellipsis">{job.filename}</Text>
+                      <Text className="middle-host">
+                  <MiddleText text={job.filename} />
+                </Text>
                       <Text size={200} className="text-error ellipsis">
                         {t("Failed")} · {job.state.kind === "failed" ? job.state.message : ""}
                       </Text>
@@ -241,7 +244,9 @@ function BoardLayout(props: GlobalLayoutProps) {
                   </div>
                 </span>
                 <span className="board-card-text">
-                  <Text className="ellipsis">{job.filename}</Text>
+                  <Text className="middle-host">
+                  <MiddleText text={job.filename} />
+                </Text>
                   <Text size={200} className="secondary ellipsis">
                     {job.destinationName} · {t("waiting")}
                   </Text>
@@ -639,7 +644,9 @@ function OverviewLayout(props: GlobalLayoutProps) {
               <div key={job.id} className="attention-row">
                 <FileIcon filename={job.filename} size={20} />
                 <span className="attention-text">
-                  <Text className="ellipsis">{job.filename}</Text>
+                  <Text className="middle-host">
+                  <MiddleText text={job.filename} />
+                </Text>
                   <Text size={200} className="text-error ellipsis">
                     {t("Failed")} · {job.state.kind === "failed" ? job.state.message : ""}
                   </Text>

@@ -131,13 +131,14 @@ body {
   color: var(--colorPaletteDarkOrangeForeground1);
 }
 
-/* !important: Fluent's Text sets its own display and white-space. */
+/* !important: Fluent's Text sets its own display, white-space, overflow
+   and text-overflow, which would let a long line run out of its box. */
 .ellipsis {
   display: block !important;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
   white-space: nowrap !important;
 }
 
@@ -377,7 +378,7 @@ body {
   background: var(--colorSubtleBackgroundHover);
 }
 
-.provider-tile {
+.destination-card-tile {
   flex: none;
   display: flex;
   align-items: center;
@@ -5953,4 +5954,69 @@ html.overlay .app {
 .uploader-json textarea {
   min-height: 320px;
   font-size: 12px;
+}
+
+/* Panel pickers: the long label measured off-screen, the short one when it doesn't fit. */
+.fit-label {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.fit-label-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* MiddleText: the start shrinks with "…", the end stays. */
+.middle-text {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.middle-text-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.middle-text-end {
+  flex: none;
+}
+.middle-host {
+  display: flex;
+  min-width: 0;
+}
+.middle-host {
+  display: flex;
+  min-width: 0;
+}
+
+/* Reduce motion (Windows "Animation effects" off, GTK animations off):
+   no sliding or scaling; things appear or fade. The undo ring goes, its
+   number stays; skeletons stop shimmering. Spinners and indeterminate bars
+   keep moving, since they're the only sign of work. The click rings and key
+   pills of a recording are part of the video, not the interface. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *:not(.effects-ring):not(.effects-pill):not([class*="fui-Spinner"]):not([class*="fui-ProgressBar"]),
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: opacity, background-color, border-color, color !important;
+    transition-duration: 150ms !important;
+  }
+  .undo-link svg {
+    display: none;
+  }
+}
+
+.dropzone-tile span.tile-label-tight {
+  font-size: var(--fontSizeBase100);
+  letter-spacing: -0.1px;
 }

@@ -49,6 +49,7 @@ import {
 } from "./LayoutBits";
 import { tagColorValue } from "./LibraryBits";
 import type { LibraryLayout } from "./layouts";
+import { MiddleText } from "../../components/MiddleText";
 
 export interface HistoryLayoutProps {
   layout: LibraryLayout;
@@ -490,7 +491,7 @@ function TableLayout(props: HistoryLayoutProps) {
                   <td className="table-name">
                     <span className="table-name-cell">
                       <FileIcon filename={job.filename} size={18} />
-                      <span className="ellipsis">{job.filename}</span>
+                      <MiddleText text={job.filename} />
                     </span>
                   </td>
                   <td className="secondary">{job.destinationName}</td>
@@ -529,9 +530,7 @@ function TableLayout(props: HistoryLayoutProps) {
                         <span className="table-thumb">
                           <Visual record={record} showPlay={false} />
                         </span>
-                        <span className="ellipsis" title={record.localFilename}>
-                          {record.localFilename}
-                        </span>
+                        <MiddleText text={record.localFilename} />
                         {record.starredAt ? <StarFilled className="star-glyph" /> : null}
                       </span>
                     </td>
@@ -964,8 +963,8 @@ function CalendarLayout(props: HistoryLayoutProps) {
                 <Visual record={record} />
               </span>
               <span className="day-row-text">
-                <Text className="ellipsis" title={record.localFilename}>
-                  {record.localFilename}
+                <Text className="middle-host">
+                  <MiddleText text={record.localFilename} />
                 </Text>
                 <Text size={200} className="secondary ellipsis">
                   {record.destinationName} · {formatTime(record.createdAt, locale)}

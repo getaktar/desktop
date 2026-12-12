@@ -95,7 +95,7 @@ import {
   withoutScheme,
   deleteMessage,
 } from "../lib/format";
-import { useDestinations, useHistory, useJobs, useLive, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
+import { steppedProgress, useDestinations, useHistory, useJobs, useLive, useReducedMotion, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
 import { sharex, type ShareXStatus } from "../lib/sharex";
 import { useI18n } from "../lib/i18n";
 import { LargeBatchBanners, PauseControl, watchingStatus } from "./settings/WatchedFolders";
@@ -104,6 +104,7 @@ import CombineDialog from "../components/CombineDialog";
 import { capturesApi, imageUrl, stepsApi, useRecentCaptures, useSteps, type CaptureAction, type CaptureInfo } from "../lib/captures";
 import { recordingApi, useRecordingStatus, videoLength } from "../lib/recording";
 import aktarMark from "../assets/aktar-mark.png";
+import { MiddleText } from "../components/MiddleText";
 
 export default function Panel() {
   const { t } = useI18n();
@@ -393,11 +394,11 @@ export default function Panel() {
                 <div className="dropzone-tiles">
                   <button type="button" className="dropzone-tile" onClick={(event) => uploadClipboard(event.shiftKey)}>
                     <ClipboardPasteRegular fontSize={18} />
-                    <span>{t("Paste")}</span>
+                    <TileLabel text={t("Paste")} />
                   </button>
                   <button type="button" className="dropzone-tile" onClick={(event) => browse(event.altKey, event.shiftKey)}>
                     <FolderOpenRegular fontSize={18} />
-                    <span>{t("Browse")}</span>
+                    <TileLabel text={t("Browse")} />
                   </button>
                   <button
                     type="button"
@@ -412,7 +413,7 @@ export default function Panel() {
                     onClick={() => api.captureScreen()}
                   >
                     <ScreenshotRegular fontSize={18} />
-                    <span>{t("Capture")}</span>
+                    <TileLabel text={t("Capture")} />
                   </button>
                   <RecordTile />
                 </div>
@@ -594,6 +595,33 @@ function RecentCaptures() {
 
 /** Record (the Mac repo's docs/screen-recording.md): the overlay in
  * record mode, or Stop while a recording runs. */
+/** A dropzone tile's label: a size smaller when it doesn't fit in its
+ * language (measured with the real font), cut with "…" only after that;
+ * the whole word stays in the tooltip. */
+function TileLabel({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [tight, setTight] = useState(false);
+  useLayoutEffect(() => {
+    const label = ref.current;
+    if (!label) return;
+    const check = () => {
+      label.classList.remove("tile-label-tight");
+      const overflows = label.scrollWidth > label.clientWidth + 0.5;
+      label.classList.toggle("tile-label-tight", overflows);
+      setTight(overflows);
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(label.parentElement ?? label);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <span ref={ref} title={tight ? text : undefined}>
+      {text}
+    </span>
+  );
+}
+
 function RecordTile() {
   const { t } = useI18n();
   const status = useRecordingStatus();
@@ -605,7 +633,7 @@ function RecordTile() {
       onClick={() => void (status ? recordingApi.action("stop") : recordingApi.toggle())}
     >
       {status ? <StopRegular fontSize={18} className="record-icon" /> : <RecordRegular fontSize={18} className="record-icon" />}
-      <span>{status ? t("Stop") : t("Record")}</span>
+      <TileLabel text={status ? t("Stop") : t("Record")} />
     </button>
   );
 }
@@ -911,7 +939,7 @@ function DestinationPicker({ destinations }: { destinations: DestinationConfig[]
     >
       <MenuTrigger disableButtonEnhancement>
         <button type="button" className="destination-card-main" aria-label={t("Destination")}>
-          <span className="provider-tile">{current ? <ProviderIcon destination={current} /> : <CloudRegular fontSize={18} />}</span>
+          <span className="destination-card-tile">{current ? <ProviderIcon destination={current} /> : <CloudRegular fontSize={18} />}</span>
           <span className="destination-card-text">
             <Text weight="semibold" className="ellipsis">
               {current ? current.name : t("No destination")}
@@ -953,16 +981,44 @@ function ProviderIcon({ destination }: { destination: DestinationConfig }) {
 /** One half of the card's lower row: an icon, the choice and a chevron. */
 const ChoiceButton = forwardRef<
   HTMLButtonElement,
-  { icon: ReactElement; label: string; warning?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>
->(function ChoiceButton({ icon, label, warning = false, className, ...props }, ref) {
+  { icon: ReactElement; label: string; shortLabel?: string; warning?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>
+>(function ChoiceButton({ icon, label, shortLabel, warning = false, className, ...props }, ref) {
   return (
     <button ref={ref} type="button" className={`choice-button ${warning ? "choice-warning" : ""} ${className ?? ""}`} {...props}>
       <span className="choice-icon">{icon}</span>
-      <span className="ellipsis grow">{label}</span>
+      <FitLabel label={label} shortLabel={shortLabel ?? label} />
       <ChevronDownRegular fontSize={12} className="secondary" />
     </button>
   );
 });
+
+/** The long label where it fits in its language, else the short one
+ * ("Keep 7 days" / "7 days"), measured with the real font as the panel
+ * resizes. Never two lines; the short one is cut with "…" if even it
+ * doesn't fit. */
+function FitLabel({ label, shortLabel }: { label: string; shortLabel: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const probe = useRef<HTMLSpanElement>(null);
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const container = box.current;
+    const measure = probe.current;
+    if (!container || !measure) return;
+    const check = () => setFits(measure.offsetWidth <= container.clientWidth);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [label]);
+  return (
+    <span ref={box} className="fit-label grow">
+      <span ref={probe} className="fit-label-probe" aria-hidden>
+        {label}
+      </span>
+      <span className="ellipsis">{fits ? label : shortLabel}</span>
+    </span>
+  );
+}
 
 /** "Delete after", kept for the selected destination: it applies to every
  * upload from the panel, the shortcut, and the tray, not to ones into a
@@ -999,6 +1055,7 @@ function DeleteAfterPicker({
         <ChoiceButton
           icon={<TimerRegular fontSize={14} />}
           label={days > 0 ? t("Keep {0}", durationLabel(days, t)) : t("Keep forever")}
+          shortLabel={days > 0 ? durationLabel(days, t) : t("Forever")}
           warning={days > 0}
           aria-label={t("Delete after")}
           title={t("Delete after")}
@@ -1046,6 +1103,7 @@ function LinkPicker({ destination }: { destination: DestinationConfig | undefine
         <ChoiceButton
           icon={<LinkRegular fontSize={14} />}
           label={current === null ? t("Public link") : t("Link: {0}", temporaryLinkLabel(current, t))}
+          shortLabel={current === null ? t("Public") : temporaryLinkLabel(current, t)}
           disabled={!destination}
           aria-label={t("Link")}
           title={t(
@@ -1071,6 +1129,7 @@ function LinkPicker({ destination }: { destination: DestinationConfig | undefine
 
 function JobRow({ job }: { job: Job }) {
   const { t } = useI18n();
+  const reducedMotion = useReducedMotion();
   const state = job.state;
   const cancelLabel = job.linkCopied ? t("Cancel and take back the copied link") : t("Cancel");
   const busy = state.kind === "uploading" || state.kind === "converting";
@@ -1107,10 +1166,10 @@ function JobRow({ job }: { job: Job }) {
         <FileIcon filename={job.filename} size={16} />
       </div>
       <div className="recent-text">
-        <span className="ellipsis recent-name">{job.filename}</span>
+        <MiddleText className="recent-name" text={job.filename} />
         {status}
         {(busy || state.kind === "waiting") && (
-          <ProgressBar thickness="medium" className="row-progress" value={busy && state.progress > 0 ? state.progress : undefined} />
+          <ProgressBar thickness="medium" className="row-progress" value={busy && state.progress > 0 ? steppedProgress(state.progress, reducedMotion) : undefined} />
         )}
       </div>
       {(state.kind === "failed" || state.kind === "offline") && (
@@ -1241,7 +1300,7 @@ function RecentRow({
       <Thumbnail record={record} size={36} />
       <div className="recent-text">
         <button type="button" className="plain-button recent-name-button" onClick={() => copy("url")} title={t("Copy URL")}>
-          <span className="ellipsis recent-name">{record.localFilename}</span>
+          <MiddleText className="recent-name" text={record.localFilename} />
         </button>
         {undoable ? (
           // Under the name, never in Copy's place: a click meant for Copy
