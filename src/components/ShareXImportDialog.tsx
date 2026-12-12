@@ -28,6 +28,19 @@ function withBold(text: string) {
   return text.split("**").map((part, index) => (index % 2 === 1 ? <strong key={index}>{part}</strong> : part));
 }
 
+/** "Found 4 · 2 ready · 1 needs a key · 1 can’t be imported". */
+function reviewSummary(review: ShareXReview, t: Translate) {
+  const fresh = review.destinations.filter((destination) => !destination.alreadyInAktar);
+  const needKey = fresh.filter((destination) => destination.needsSecret).length;
+  const ready = fresh.length - needKey + review.uploaders.length + review.shorteners.length;
+  const skipped = review.skipped.length;
+  const parts = [t("Found {0}", String(ready + needKey + skipped)), t("{0} ready", String(ready))];
+  if (needKey === 1) parts.push(t("1 needs a key"));
+  if (needKey > 1) parts.push(t("{0} need a key", String(needKey)));
+  if (skipped > 0) parts.push(t("{0} can’t be imported", String(skipped)));
+  return parts.join(" · ");
+}
+
 /** Where a shortener goes: "" is not imported. */
 type ShortenerTarget = string;
 
@@ -318,6 +331,7 @@ export function ShareXImportDialog({
                   <Text size={200} className="secondary break">
                     {t("Read from {0}", review.source)}
                   </Text>
+                  {!nothingFound && <Text weight="semibold">{reviewSummary(review, t)}</Text>}
                   {nothingFound &&
                     (fromShareX ? (
                       <Text>{t("ShareX has no S3, Backblaze B2, SFTP or ownCloud uploaders set up.")}</Text>

@@ -1,7 +1,7 @@
 import { Text } from "@fluentui/react-components";
-import { ArrowSyncRegular } from "@fluentui/react-icons";
+import { ArrowSyncRegular, CheckmarkRegular, SubtractRegular } from "@fluentui/react-icons";
 
-import type { ConnectionResult, PublicLinkCheck, StorageKind } from "../lib/api";
+import type { ConnectionResult, PublicLinkCheck, StorageCapabilities, StorageKind } from "../lib/api";
 import { useI18n, type Translate } from "../lib/i18n";
 
 /** What Test Connection found, in the destination form and after an
@@ -16,12 +16,15 @@ export function ConnectionTestResult({
   error,
   kind = "s3",
   showsUntested = false,
+  capabilities = null,
 }: {
   result: ConnectionResult | null;
   error: string | null;
   kind?: StorageKind;
   /** "Not tested yet" before a test has run. */
   showsUntested?: boolean;
+  /** What the destination can do, shown under a working upload. */
+  capabilities?: StorageCapabilities | null;
 }) {
   const { t } = useI18n();
   const s3 = kind === "s3";
@@ -121,7 +124,37 @@ export function ConnectionTestResult({
           {hint}
         </Text>
       )}
+      {capabilities && result.writable && <CapabilityGrid capabilities={capabilities} t={t} />}
     </div>
+  );
+}
+
+/** What this destination can do after the test: deleting, auto-delete
+ * rules, temporary links and listing its folder. */
+function CapabilityGrid({ capabilities, t }: { capabilities: StorageCapabilities; t: Translate }) {
+  const items: [string, boolean][] = [
+    [t("Delete"), capabilities.delete],
+    [t("Auto-delete rules"), capabilities.expiryRules],
+    [t("Temporary links"), capabilities.temporaryLinks],
+    [t("Folder listing"), capabilities.list],
+  ];
+  return (
+    <>
+      <div className="capability-grid">
+        {items.map(([title, available]) => (
+          <Text key={title} size={200} className={available ? "capability" : "capability secondary"}>
+            {available ? <CheckmarkRegular className="text-success" aria-hidden /> : <SubtractRegular aria-hidden />}
+            {title}
+            <span className="visually-hidden">{available ? t("Yes") : t("No")}</span>
+          </Text>
+        ))}
+      </div>
+      {!capabilities.expiryRules && !capabilities.temporaryLinks && (
+        <Text size={200} className="secondary">
+          {t("No auto-delete or temporary links here, so the panel says links on this destination are permanent.")}
+        </Text>
+      )}
+    </>
   );
 }
 

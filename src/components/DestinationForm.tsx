@@ -1257,6 +1257,13 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
                   }}
                   hasSavedToken={existing?.preset === "customHTTP"}
                   problem={httpProblem}
+                  onImported={(filled) => {
+                    if (filled.config.httpUploader) setHttpUploader(filled.config.httpUploader);
+                    setEndpoint(filled.config.endpoint);
+                    if (filled.token) setHttpToken(filled.token);
+                    if (!name.trim()) setName(filled.config.name);
+                    connectionEdited();
+                  }}
                 />
               ) : (
               <>
@@ -1457,7 +1464,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
               )}
 
               <Text weight="semibold" className="form-heading">
-                {t("Credentials")}
+                {isSsh ? t("Sign In") : t("Credentials")}
               </Text>
               <div className="form-group">
                 <Field label={isS3 ? t("Access Key ID") : t("User Name")} required={!existing}>
@@ -1546,7 +1553,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
               </div>
 
               <Text weight="semibold" className="form-heading">
-                {isS3 ? t("Bucket") : t("Public Base URL")}
+                {isS3 ? t("Bucket") : t("Public Link")}
               </Text>
               <div className="form-group">
                 {isS3 && (
@@ -2245,7 +2252,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
 
               <div className="form-pane" hidden={!showsPane("essentials")}>
               <div ref={testOutcome}>
-                <ConnectionTestResult result={testResult} error={testError} kind={kind} showsUntested={!isTesting} />
+                <ConnectionTestResult result={testResult} error={testError} kind={kind} showsUntested={!isTesting} capabilities={capabilities} />
                 {offersBucketCheck && testResult && isS3 && (
                   <div className="bucket-check-offer">
                     <Text size={200}>{t("Check the bucket for public listing, open CORS rules and missing cleanup rules?")}</Text>

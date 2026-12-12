@@ -5927,3 +5927,30 @@ html.overlay .app {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* Test Connection: what the destination can do. */
+.capability-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  column-gap: 18px;
+  row-gap: 6px;
+  margin-top: 6px;
+}
+.capability {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Custom uploader: Import… and Edit as JSON. */
+.uploader-import-row {
+  align-items: center;
+}
+.uploader-json-dialog {
+  max-width: 640px;
+  width: 92vw;
+}
+.uploader-json textarea {
+  min-height: 320px;
+  font-size: 12px;
+}
