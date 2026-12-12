@@ -26,6 +26,7 @@ pub fn register() {
     let (Some(data), Some(command)) = (crate::linux::data_home(), crate::linux::launch_command()) else { return };
     let command = command.to_string_lossy().into_owned();
     let (upload, watch) = (t!("Upload with Aktar"), t!("Watch with Aktar"));
+    let (upload_tip, watch_tip) = (t!("Uploads the selected files and copies their links."), t!("Uploads new files in this folder as they appear."));
     if installed("nautilus") {
         write_nautilus_scripts(&data.join("nautilus/scripts"), &command, &upload, &watch);
     }
@@ -38,8 +39,8 @@ pub fn register() {
     if installed("nemo") {
         let actions = data.join("nemo/actions");
         // Nemo's own keywords: "any" is files and folders, "dir" folders.
-        write(&actions.join("aktar-upload.nemo_action"), &nemo_action(&upload, &command, UPLOAD_FLAG, "any", "notnone"), false);
-        write(&actions.join("aktar-watch.nemo_action"), &nemo_action(&watch, &command, WATCH_FLAG, "dir", "s"), false);
+        write(&actions.join("aktar-upload.nemo_action"), &nemo_action(&upload, &upload_tip, &command, UPLOAD_FLAG, "any", "notnone"), false);
+        write(&actions.join("aktar-watch.nemo_action"), &nemo_action(&watch, &watch_tip, &command, WATCH_FLAG, "dir", "s"), false);
     }
 }
 
@@ -130,10 +131,12 @@ fn dolphin_menu(name: &str, command: &str, flag: &str, mime_types: &str, files: 
     )
 }
 
-fn nemo_action(name: &str, command: &str, flag: &str, extensions: &str, selection: &str) -> String {
+/// A Nemo action; `comment` shows in the status bar while it's pointed at.
+fn nemo_action(name: &str, comment: &str, command: &str, flag: &str, extensions: &str, selection: &str) -> String {
     format!(
         "[Nemo Action]\n\
          Name={name}\n\
+         Comment={comment}\n\
          Icon-Name=aktar\n\
          Exec={} {flag} %F\n\
          Selection={selection}\n\
@@ -152,5 +155,11 @@ mod tests {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
         assert_eq!(exec_quote("/home/me/Aktar 100%.AppImage"), "\"/home/me/Aktar 100%%.AppImage\"");
         assert_eq!(exec_quote("/a/$b"), "\"/a/\\$b\"");
+    }
+
+    #[test]
+    fn nemo_actions_carry_their_comment() {
+        let action = nemo_action("Upload with Aktar", "Uploads it.", "/usr/bin/aktar", UPLOAD_FLAG, "any", "notnone");
+        assert!(action.contains("\nName=Upload with Aktar\nComment=Uploads it.\nIcon-Name=aktar\n"));
     }
 }

@@ -49,6 +49,14 @@ impl Verb {
         }
     }
 
+    /// The menu item's tooltip: what it does.
+    fn tooltip(self) -> String {
+        match self {
+            Verb::Upload => crate::t!("Uploads the selected files and copies their links."),
+            Verb::Watch => crate::t!("Uploads new files in this folder as they appear."),
+        }
+    }
+
     fn clsid(self) -> GUID {
         match self {
             Verb::Upload => UPLOAD_CLSID,
@@ -98,7 +106,7 @@ impl IExplorerCommand_Impl for Command_Impl {
     }
 
     fn GetToolTip(&self, _items: Ref<'_, IShellItemArray>) -> windows::core::Result<PWSTR> {
-        Err(E_NOTIMPL.into())
+        duplicate(&self.verb.tooltip())
     }
 
     fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
