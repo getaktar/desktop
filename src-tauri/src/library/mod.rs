@@ -11,6 +11,7 @@
 
 pub mod bulk;
 pub mod commands;
+pub mod copy_to;
 pub mod fold;
 pub mod gallery_edit;
 pub mod search;

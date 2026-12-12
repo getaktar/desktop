@@ -292,6 +292,7 @@ pub fn run() {
             library::commands::bulk_move,
             library::commands::bulk_delete_after,
             library::commands::bulk_delete,
+            library::commands::library_copy_to,
             library::commands::bulk_undo,
             library::commands::bulk_cancel,
             library::commands::bulk_zip,

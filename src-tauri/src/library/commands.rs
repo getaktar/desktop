@@ -607,3 +607,13 @@ pub fn text_index_rebuild(core: Core) -> usize {
 pub fn text_index_clear(core: Core) {
     text_index::clear(&core);
 }
+
+// MARK: - Copy and move to another destination
+
+/// The Board's drag to another column (`moving` false) and the Storage
+/// map's Move to (`moving` true).
+#[tauri::command]
+pub async fn library_copy_to(core: Core<'_>, ids: Vec<String>, destination_id: String, moving: bool) -> Result<super::copy_to::CopyReport, String> {
+    check_count(&ids)?;
+    super::copy_to::copy_to(&core, ids, &destination_id, moving).await
+}

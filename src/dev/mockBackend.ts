@@ -723,6 +723,8 @@ export function installMockBackend(route: string) {
           return { ...mockReport((args.items as { id?: string; key?: string }[]).map((item) => item.id ?? item.key ?? "")), output: "C:\\Users\\you\\Downloads\\Aktar.zip" };
         case "bulk_cancel":
           return null;
+        case "library_copy_to":
+          return { queued: (args.ids as string[]).length, failed: [] };
         case "bulk_gallery_hosts":
           return [["D1", "Screenshots", (args.ids as string[]).length]];
         case "bulk_share_gallery":

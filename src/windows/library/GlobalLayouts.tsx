@@ -1,7 +1,8 @@
-import { Button, Text } from "@fluentui/react-components";
+import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Text } from "@fluentui/react-components";
 import {
   AddRegular,
   ArrowClockwiseRegular,
+  ArrowExportRegular,
   ArrowUpRegular,
   BroomRegular,
   ChevronRightRegular,
@@ -15,13 +16,14 @@ import {
   TrayItemAddRegular,
   WifiOffRegular,
 } from "@fluentui/react-icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { FileIcon, ObjectThumbnail, ProviderIcon } from "../../components/FileVisuals";
 import { api, errorMessage, hasKeys, type BucketListing, type BucketObject, type DestinationConfig, type FileRequest, type Job, type UploadRecord } from "../../lib/api";
 import { destinationProviderName, folderDisplayName, formatBytes, formatDateTime, nameOfKey, resolvePublicUrl, shortDay, storageRootName } from "../../lib/format";
 import { useI18n, type Translate } from "../../lib/i18n";
-import type { Group, LibraryOverview } from "../../lib/library";
+import { libraryApi, type Group, type LibraryOverview } from "../../lib/library";
+import { AlertDialog, ConfirmDialog } from "../../components/Dialogs";
 import type { LinkHealthOverview } from "../../lib/linkHealth";
 import { BucketCleanupDialog, cleanupAvailable, type CleanupFilters } from "./BucketCleanup";
 import { kindGroup, kindGroupLabel, LayoutEmpty, LayoutHeader, startOfWeek, totalBytes, Visual, whenText, type KindGroup } from "./LayoutBits";
@@ -106,6 +108,104 @@ function useByDestination(records: UploadRecord[]) {
   }, [records]);
 }
 
+// MARK: - Copy and move to another destination
+
+interface PendingCopy {
+  records: UploadRecord[];
+  destination: DestinationConfig;
+  moving: boolean;
+}
+
+/** The Board's drag to another column and the Storage map's Move to:
+ * asks first (links change), then reports what couldn't go. */
+function useCopyTo(): { ask: (pending: PendingCopy) => void; dialogs: ReactNode } {
+  const { t } = useI18n();
+  const [pending, setPending] = useState<PendingCopy | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = (request: PendingCopy) => {
+    libraryApi
+      .copyTo(
+        request.records.map((record) => record.id),
+        request.destination.id,
+        request.moving,
+      )
+      .then((report) => {
+        if (report.failed.length > 0) setProblem(report.failed.map((failure) => `${failure.name}: ${failure.message}`).join("\n"));
+      })
+      .catch((error) => setProblem(errorMessage(error)));
+  };
+  const count = pending?.records.length ?? 0;
+  const name = pending?.destination.name ?? "";
+  const title = pending
+    ? pending.moving
+      ? count === 1
+        ? t("Move “{0}” to {1}?", pending.records[0].localFilename, name)
+        : t("Move {0} files to {1}?", count, name)
+      : count === 1
+        ? t("Copy “{0}” to {1}?", pending.records[0].localFilename, name)
+        : t("Copy {0} files to {1}?", count, name)
+    : "";
+  const message = pending?.moving
+    ? t("Aktar downloads each file, uploads it to {0}, then deletes the original once the new upload is done. Their links change.", name)
+    : t("Aktar downloads the file and uploads it to {0} as a new upload with its own link. The original stays where it is.", name);
+  return {
+    ask: setPending,
+    dialogs: (
+      <>
+        <ConfirmDialog
+          open={pending !== null}
+          title={title}
+          message={message}
+          confirmLabel={pending?.moving ? t("Move") : t("Copy")}
+          onCancel={() => setPending(null)}
+          onConfirm={() => {
+            if (pending) run(pending);
+            setPending(null);
+          }}
+        />
+        <AlertDialog open={problem !== null} title={t("Some files couldn’t be copied")} message={problem ?? ""} onClose={() => setProblem(null)} />
+      </>
+    ),
+  };
+}
+
+/** Starts dragging a Board card; dropped on another column, it asks to copy. */
+function startBoardDrag(event: React.MouseEvent, record: UploadRecord, onDrop: (destinationId: string) => void) {
+  if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+  const origin = { x: event.clientX, y: event.clientY };
+  let ghost: HTMLDivElement | null = null;
+  const clear = () => document.querySelectorAll(".board-drop-target").forEach((element) => element.classList.remove("board-drop-target"));
+  const columnAt = (x: number, y: number) => {
+    const column = document.elementFromPoint(x, y)?.closest("[data-board-drop]") as HTMLElement | null;
+    return column && column.dataset.boardDrop !== record.destinationId ? column : null;
+  };
+  const move = (moveEvent: MouseEvent) => {
+    if (!ghost && Math.hypot(moveEvent.clientX - origin.x, moveEvent.clientY - origin.y) > 6) {
+      ghost = document.createElement("div");
+      ghost.className = "drag-ghost";
+      ghost.textContent = record.localFilename;
+      document.body.appendChild(ghost);
+    }
+    if (ghost) {
+      ghost.style.left = `${moveEvent.clientX + 12}px`;
+      ghost.style.top = `${moveEvent.clientY + 12}px`;
+      clear();
+      columnAt(moveEvent.clientX, moveEvent.clientY)?.classList.add("board-drop-target");
+    }
+  };
+  const up = (upEvent: MouseEvent) => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    clear();
+    if (!ghost) return;
+    ghost.remove();
+    const target = columnAt(upEvent.clientX, upEvent.clientY)?.dataset.boardDrop;
+    if (target) onDrop(target);
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+}
+
 // MARK: - Board
 
 function BoardLayout(props: GlobalLayoutProps) {
@@ -114,16 +214,27 @@ function BoardLayout(props: GlobalLayoutProps) {
   const outbox = props.jobs.filter((job) => job.state.kind === "offline" || job.state.kind === "waiting");
   const largest = Math.max(1, ...props.destinations.map((destination) => totalBytes(byDestination.get(destination.id) ?? [])));
   const offline = props.jobs.some((job) => job.state.kind === "offline");
+  const copying = useCopyTo();
+  const dropOn = (record: UploadRecord) => (destinationId: string) => {
+    const destination = props.destinations.find((item) => item.id === destinationId);
+    if (destination) copying.ask({ records: [record], destination, moving: false });
+  };
   return (
     <div className="layout-main">
-      <LayoutHeader title={t("Destinations")} subtitle={t("Uploads in each destination")} layout={props.layout} onLayout={props.onLayout} />
+      <LayoutHeader
+        title={t("Destinations")}
+        subtitle={props.destinations.length > 1 ? t("Drag a file to another destination to copy it there") : t("Uploads in each destination")}
+        layout={props.layout}
+        onLayout={props.onLayout}
+      />
+      {copying.dialogs}
       <div className="board">
         {props.destinations.map((destination) => {
           const records = byDestination.get(destination.id) ?? [];
           const failed = props.jobs.filter((job) => job.destinationId === destination.id && job.state.kind === "failed");
           const bytes = totalBytes(records);
           return (
-            <section key={destination.id} className="board-column">
+            <section key={destination.id} className="board-column" data-board-drop={destination.id}>
               <header className="board-column-header">
                 <DestinationBadge destination={destination} />
                 <span className="board-column-title">
@@ -174,8 +285,9 @@ function BoardLayout(props: GlobalLayoutProps) {
                     className="board-card"
                     role="button"
                     tabIndex={0}
-                    title={t("Double-click to show it in History")}
+                    title={record.encrypted ? t("Double-click to show it in History") : `${t("Double-click to show it in History")}\n${t("Drag to another destination to copy it there")}`}
                     onDoubleClick={() => props.openUploads([record.id])}
+                    onMouseDown={record.encrypted ? undefined : (event) => startBoardDrag(event, record, dropOn(record))}
                   >
                     <span className="board-thumb">
                       <Visual record={record} />
@@ -823,6 +935,10 @@ function StorageLayout(props: GlobalLayoutProps) {
   const old = selected ? selected.records.filter((record) => record.createdAt < Date.now() - 90 * 86_400_000) : [];
   const canClean = selected ? cleanupAvailable(selected.destination) : false;
   const usedDestinations = new Set(blocks.map((block) => block.destination.id)).size;
+  const copying = useCopyTo();
+  const movable = old.filter((record) => !record.encrypted);
+  const moveTargets = selected ? props.destinations.filter((destination) => destination.id !== selected.destination.id) : [];
+  const moveTo = (destination: DestinationConfig) => copying.ask({ records: movable, destination, moving: true });
 
   return (
     <div className="layout-split layout-split-wide">
@@ -903,10 +1019,38 @@ function StorageLayout(props: GlobalLayoutProps) {
                 <Text size={200} className="secondary">
                   {t("{0} files here are older than 90 days. Clean Up finds them in the bucket and deletes the ones you pick.", old.length)}
                 </Text>
-                {canClean && (
-                  <Button appearance="primary" icon={<BroomRegular />} onClick={() => setCleaning({ destination: selected.destination, filters: { kind: selected.group, olderThanDays: 90 } })}>
-                    {t("Clean Up…")}
-                  </Button>
+                <span className="free-up-actions">
+                  {canClean && (
+                    <Button appearance="primary" icon={<BroomRegular />} onClick={() => setCleaning({ destination: selected.destination, filters: { kind: selected.group, olderThanDays: 90 } })}>
+                      {t("Clean Up…")}
+                    </Button>
+                  )}
+                  {movable.length > 0 && moveTargets.length === 1 && (
+                    <Button icon={<ArrowExportRegular />} onClick={() => moveTo(moveTargets[0])}>
+                      {t("Move to {0}", moveTargets[0].name)}
+                    </Button>
+                  )}
+                  {movable.length > 0 && moveTargets.length > 1 && (
+                    <Menu>
+                      <MenuTrigger disableButtonEnhancement>
+                        <Button icon={<ArrowExportRegular />}>{t("Move To")}</Button>
+                      </MenuTrigger>
+                      <MenuPopover>
+                        <MenuList>
+                          {moveTargets.map((destination) => (
+                            <MenuItem key={destination.id} icon={<ProviderIcon preset={destination.preset} size={16} />} onClick={() => moveTo(destination)}>
+                              {destination.name}
+                            </MenuItem>
+                          ))}
+                        </MenuList>
+                      </MenuPopover>
+                    </Menu>
+                  )}
+                </span>
+                {movable.length > 0 && moveTargets.length > 0 && (
+                  <Text size={200} className="secondary">
+                    {t("Moving them to another destination frees this space; their links change.")}
+                  </Text>
                 )}
               </div>
             )}
@@ -930,6 +1074,7 @@ function StorageLayout(props: GlobalLayoutProps) {
           </>
         )}
       </aside>
+      {copying.dialogs}
       {cleaning && (
         <BucketCleanupDialog
           destination={cleaning.destination}

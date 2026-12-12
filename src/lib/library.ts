@@ -231,6 +231,12 @@ export function libraryErrorMessage(error: unknown): string {
   return String(error);
 }
 
+/** What `copyTo` queued, and what it couldn't, by name. */
+export interface CopyReport {
+  queued: number;
+  failed: { name: string; message: string }[];
+}
+
 export const libraryApi = {
   overview: () => invoke<LibraryOverview>("library_overview"),
   createGroup: (kind: GroupKind, name: string, color: TagColor | null = null, uploadIds: string[] = []) =>
@@ -268,6 +274,10 @@ export const libraryApi = {
   galleryEditLoad: (target: GalleryTarget) => invoke<GalleryEdit>("gallery_edit_load", { target }),
   /** Writes the page again at its key with `ids`, in order. */
   galleryEditSave: (target: GalleryTarget, ids: string[]) => invoke<void>("gallery_edit_save", { target, ids }),
+
+  /** Downloads each upload and queues it to `destinationId`; with `moving`,
+   * the original is deleted once its new upload is done. */
+  copyTo: (ids: string[], destinationId: string, moving: boolean) => invoke<CopyReport>("library_copy_to", { ids, destinationId, moving }),
 
   bucketMoveSplit: (destinationId: string, keys: string[]) => invoke<Split>("bucket_move_split", { destinationId, keys }),
   bucketMoveMany: (operationId: string, destinationId: string, keys: string[], folder: string) =>

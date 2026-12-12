@@ -105,6 +105,9 @@ pub struct UploadInput {
     /// A GIF is made from this video and goes up instead (Record as GIF,
     /// Convert to GIF; the Mac repo's docs/recording-tools.md part 1).
     pub make_gif: Option<crate::gif_maker::GifSettings>,
+    /// Move to another destination (`library::copy_to`): the history entry
+    /// this file came from, deleted once this upload is done.
+    pub moving_from: Option<String>,
 }
 
 /// A typed password, never printed.
@@ -199,6 +202,7 @@ impl UploadInput {
             capture_id: None,
             live_session: None,
             make_gif: None,
+            moving_from: None,
         }
     }
 
@@ -2658,6 +2662,17 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         }
     }
     let record_id = record.map(|record| record.id).unwrap_or_default();
+    // Moved here from another destination: the original goes now that its
+    // file is in its new place.
+    if let Some(original) = input.moving_from.clone().filter(|original| !record_id.is_empty() && *original != record_id) {
+        let core = core.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = delete_remote_with_copies(&core, &original, false).await {
+                log::warn!("Could not delete the moved file's original: {error}");
+            }
+            core.notify(events::HISTORY_CHANGED);
+        });
+    }
     // For Undo: the history entry this upload made (not a reused or
     // replaced one). It's done, so it leaves the outbox.
     let (action_id, in_outbox, link_changed) = core
@@ -2672,7 +2687,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
     if let Some(action_id) = &action_id {
         if was_reused {
             quick_share::note_reused(core, action_id, &filename);
-        } else if !replaced && !record_id.is_empty() && can_take_back {
+        } else if !replaced && !record_id.is_empty() && can_take_back && input.moving_from.is_none() {
             quick_share::note_record(core, action_id, &record_id);
         }
     }

@@ -5045,6 +5045,19 @@ html.overlay .app {
 .board-card:hover .board-copy {
   opacity: 1;
 }
+.board-column.board-drop-target {
+  outline: 2px solid var(--colorBrandStroke1);
+  outline-offset: -2px;
+  background: var(--colorSubtleBackgroundHover);
+}
+.board-card[role="button"] {
+  cursor: grab;
+}
+.free-up-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .board .layout-empty {
   padding: 24px 8px;
 }
