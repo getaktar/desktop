@@ -964,6 +964,32 @@ export default function Editor() {
         {iconButton(t("Undo"), <ArrowUndoRegular />, undo, !history || history.past.length === 0)}
         {iconButton(t("Redo"), <ArrowRedoRegular />, redo, !history || history.future.length === 0)}
       </div>
+      <div className="editor-stylebar" role="toolbar" aria-label={t("Color")}>
+        <div className="editor-swatches">
+          {COLORS.map((value) => (
+            <Tooltip key={value} content={value} relationship="label">
+              <button type="button" className={`editor-swatch${color.toUpperCase() === value ? " selected" : ""}`} style={{ background: value }} onClick={() => restyle({ color: value })} />
+            </Tooltip>
+          ))}
+          <Tooltip content={t("Custom color")} relationship="label">
+            <input type="color" value={color} onChange={(event) => restyle({ color: event.target.value.toUpperCase() })} aria-label={t("Custom color")} />
+          </Tooltip>
+        </div>
+        {showsWidth && (
+          <>
+            <span className="divider" />
+            <div className="editor-widths" role="radiogroup" aria-label={t("Width")}>
+              {WIDTHS.map((value) => (
+                <Tooltip key={value} content={`${t("Width")} ${value}`} relationship="label">
+                  <ToggleButton appearance="subtle" role="radio" aria-checked={width === value} checked={width === value} onClick={() => restyle({ width: value })}>
+                    <span className="editor-width-line" style={{ height: Math.min(8, value + 1) }} />
+                  </ToggleButton>
+                </Tooltip>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
       {readOnly && (
         <MessageBar intent="warning">
           <MessageBarBody>{t("This capture was edited with a newer version of Aktar. Update Aktar to change it.")}</MessageBarBody>
@@ -1062,27 +1088,6 @@ export default function Editor() {
                 {t("Done")}
               </Button>
               <span className="divider-horizontal" />
-            </>
-          )}
-          <Label weight="semibold">{t("Color")}</Label>
-          <div className="editor-swatches">
-            {COLORS.map((value) => (
-              <button key={value} type="button" className={`editor-swatch${color.toUpperCase() === value ? " selected" : ""}`} style={{ background: value }} aria-label={value} onClick={() => restyle({ color: value })} />
-            ))}
-            <Tooltip content={t("Custom color")} relationship="label">
-              <input type="color" value={color} onChange={(event) => restyle({ color: event.target.value.toUpperCase() })} aria-label={t("Custom color")} />
-            </Tooltip>
-          </div>
-          {showsWidth && (
-            <>
-              <Label weight="semibold">{t("Width")}</Label>
-              <div className="editor-swatches">
-                {WIDTHS.map((value) => (
-                  <ToggleButton key={value} size="small" checked={width === value} onClick={() => restyle({ width: value })}>
-                    {value}
-                  </ToggleButton>
-                ))}
-              </div>
             </>
           )}
           {showsFill && <Switch label={t("Fill")} checked={selected && "fill" in selected ? selected.fill !== null : fill} onChange={(_, data) => restyle({ fill: data.checked })} />}

@@ -3178,6 +3178,39 @@ html.overlay .app {
   background: var(--colorNeutralStroke2);
   margin: 0 4px;
 }
+.editor-stylebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--colorNeutralStroke2);
+  background: var(--colorNeutralBackground1);
+  flex-wrap: wrap;
+}
+.editor-stylebar .divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--colorNeutralStroke2);
+  margin: 4px 4px;
+}
+.editor-stylebar .editor-swatches {
+  flex-wrap: nowrap;
+}
+.editor-widths {
+  display: flex;
+  gap: 2px;
+}
+.editor-widths .fui-ToggleButton {
+  min-width: 36px;
+  padding: 0 6px;
+}
+.editor-width-line {
+  display: block;
+  width: 18px;
+  border-radius: 4px;
+  background: currentColor;
+}
 .editor-body {
   flex: 1;
   display: flex;
