@@ -243,8 +243,11 @@ pub async fn combine(core: &SharedCore, sources: &[Source], options: &CombineOpt
 pub const PREVIEW_SIDE: u32 = 720;
 const PREVIEW_CACHE: usize = 24;
 
-/// Each source read once for the preview: its real size and a small copy.
-static PREVIEW_IMAGES: std::sync::Mutex<Vec<(String, (u32, u32), image::RgbaImage)>> = std::sync::Mutex::new(Vec::new());
+/// A source read for the preview: its key, real size and a small copy.
+type PreviewImage = (String, (u32, u32), image::RgbaImage);
+
+/// Each source read once for the preview.
+static PREVIEW_IMAGES: std::sync::Mutex<Vec<PreviewImage>> = std::sync::Mutex::new(Vec::new());
 
 /// The combined canvas's size and a small picture of it, drawn the way
 /// `build` lays it out. `fresh` forgets the sources read before (the
