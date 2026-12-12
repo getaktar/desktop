@@ -16,7 +16,7 @@ import {
   Text,
   Textarea,
 } from "@fluentui/react-components";
-import { AddRegular, DismissRegular, NoteRegular, QuestionCircleRegular, StarFilled, StarRegular } from "@fluentui/react-icons";
+import { AddRegular, DismissRegular, NoteRegular, QuestionCircleRegular, SearchRegular, StarFilled, StarRegular } from "@fluentui/react-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { errorMessage, type UploadRecord } from "../../lib/api";
@@ -357,45 +357,105 @@ export function CollectionsEditor(props: { record: UploadRecord; collections: Gr
 }
 
 /** The `?` in the search field: the search terms (not translated) with
- * what they do. */
-export function SearchHelpButton() {
+ * what they do, grouped; a filter or date chip adds itself to the search. */
+export function SearchHelpButton(props: { onInsert?: (term: string) => void }) {
   const { t } = useI18n();
-  const rows: [string, string][] = [
-    ["tag:bug  tag:\"bug report\"", t("Has that tag")],
-    ["-tag:bug", t("Doesn’t have that tag")],
-    ["in:design  in:\"Q4 launch\"", t("In that collection")],
-    ["is:starred", t("Starred")],
-    ["has:note", t("Has a note")],
-    ["has:tag  -has:tag", t("Has any tag, or none")],
-    ["has:text", t("Text was found in the image")],
-    ["type:image", t("By kind: image, video, audio, pdf, text, archive, other")],
-    ["dest:r2  dest:\"Work S3\"", t("Destination name starts with")],
-    ["after:2026-11-01  before:2026-12-01", t("Uploaded on or after, or before, a day")],
-    ["-word", t("Doesn’t contain the word")],
-    ["\"build failed\"", t("Matches as one piece")],
+  const [open, setOpen] = useState(false);
+  const groups: { title: string; insertable: boolean; rows: [string[], string][] }[] = [
+    {
+      title: t("Words"),
+      insertable: false,
+      rows: [
+        [["invoice 4471"], t("Words, in any order: names, links, notes, tags, collections and text in images")],
+        [["\"build failed\""], t("A phrase, as one piece")],
+        [["-word"], t("Leaves out uploads with that word")],
+      ],
+    },
+    {
+      title: t("Filters"),
+      insertable: true,
+      rows: [
+        [["tag:bug", "tag:\"bug report\""], t("Has that tag; -tag:bug doesn’t")],
+        [["in:design", "in:\"Q4 launch\""], t("In that collection")],
+        [["is:starred"], t("Starred")],
+        [["has:note"], t("Has a note")],
+        [["has:tag", "-has:tag"], t("Has any tag, or none")],
+        [["has:text"], t("Text was found in the image")],
+        [["type:image"], t("By kind: image, video, audio, pdf, text, archive, other")],
+        [["dest:r2", "dest:\"Work S3\""], t("Destination name starts with")],
+      ],
+    },
+    {
+      title: t("Dates"),
+      insertable: true,
+      rows: [
+        [["after:2026-11-01"], t("Uploaded on that day or later")],
+        [["before:2026-12-01"], t("Uploaded before that day")],
+      ],
+    },
   ];
   return (
-    <Popover withArrow positioning="below-end">
+    <Popover withArrow positioning="below-end" open={open} onOpenChange={(_, data) => setOpen(data.open)}>
       <PopoverTrigger disableButtonEnhancement>
         <Button appearance="subtle" size="small" icon={<QuestionCircleRegular />} aria-label={t("Search Help")} title={t("Search Help")} />
       </PopoverTrigger>
       <PopoverSurface className="search-help">
-        <Text weight="semibold">{t("Search Help")}</Text>
-        <Text size={200} className="secondary">
-          {t("Words match names, links, notes, tags, collections and text in images. Combine words and filters:")}
-        </Text>
-        <table>
-          <tbody>
-            {rows.map(([term, meaning]) => (
-              <tr key={term}>
-                <td>
-                  <code>{term}</code>
-                </td>
-                <td>{meaning}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="search-help-header">
+          <span className="search-help-icon">
+            <SearchRegular />
+          </span>
+          <span>
+            <Text weight="semibold" block>
+              {t("Search")}
+            </Text>
+            <Text size={200} className="secondary">
+              {t("Everything you type is combined: all terms must match.")}
+            </Text>
+          </span>
+        </div>
+        {groups.map((group) => (
+          <section key={group.title} className="search-help-group">
+            <Text size={200} weight="semibold" className="secondary search-help-title">
+              {group.title}
+            </Text>
+            <div className="search-help-card">
+              {group.rows.map(([terms, meaning]) => (
+                <div key={terms[0]} className="search-help-row">
+                  <span className="search-help-terms">
+                    {terms.map((term) =>
+                      group.insertable && props.onInsert ? (
+                        <button
+                          type="button"
+                          key={term}
+                          className="search-chip"
+                          title={term}
+                          onClick={() => {
+                            props.onInsert?.(term);
+                            setOpen(false);
+                          }}
+                        >
+                          {term}
+                        </button>
+                      ) : (
+                        <code key={term} className="search-chip">
+                          {term}
+                        </code>
+                      ),
+                    )}
+                  </span>
+                  <Text size={200} className="secondary">
+                    {meaning}
+                  </Text>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+        {props.onInsert && (
+          <Text size={200} className="secondary">
+            {t("Click a filter or date to add it to the search.")}
+          </Text>
+        )}
       </PopoverSurface>
     </Popover>
   );

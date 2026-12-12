@@ -635,7 +635,7 @@ export function HistoryView({
                   event.preventDefault();
                 }}
               />
-              <SearchHelpButton />
+              <SearchHelpButton onInsert={(term) => setSearchText((current) => (current.trim() ? `${current.trimEnd()} ${term}` : term))} />
               {completion && completions.length > 0 && (
                 <div className="search-completions" role="listbox">
                   {completions.map((group, index) => (
