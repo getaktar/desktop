@@ -314,18 +314,20 @@ function AccessLogDialog({ open, state, onClose }: { open: boolean; state: Local
             </Button>
           </DialogActions>
         </DialogBody>
+        {/* Inside the surface: as a second child of Dialog, Fluent would take
+            the surface for a trigger and show it while the dialog is closed. */}
+        <ConfirmDialog
+          open={confirmingClear}
+          title={t("Clear the access log?")}
+          confirmLabel={t("Clear")}
+          destructive
+          onCancel={() => setConfirmingClear(false)}
+          onConfirm={() => {
+            setConfirmingClear(false);
+            api.clearApiAccessLog().then(() => setEntries([]));
+          }}
+        />
       </DialogSurface>
-      <ConfirmDialog
-        open={confirmingClear}
-        title={t("Clear the access log?")}
-        confirmLabel={t("Clear")}
-        destructive
-        onCancel={() => setConfirmingClear(false)}
-        onConfirm={() => {
-          setConfirmingClear(false);
-          api.clearApiAccessLog().then(() => setEntries([]));
-        }}
-      />
     </Dialog>
   );
 }
