@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { BucketCheckDialog } from "../../components/BucketCheckDialog";
 import { Thumbnail } from "../../components/FileVisuals";
+import { MiddleText } from "../../components/MiddleText";
 import { api, type DestinationConfig, type Settings, type UploadRecord } from "../../lib/api";
 import { formatDateTime, recordLink, shortDay } from "../../lib/format";
 import { useI18n, type Translate } from "../../lib/i18n";
@@ -150,8 +151,8 @@ export function BrokenLinksPage({
       >
         <Thumbnail record={record} size={44} />
         <div className="broken-row-name">
-          <Text className="ellipsis" title={record.localFilename}>
-            {record.localFilename}
+          <Text>
+            <MiddleText text={record.localFilename} />
           </Text>
           <Text size={200} className="secondary ellipsis mono">
             {(recordLink(record) ?? "").replace(/^https:\/\//, "")}
