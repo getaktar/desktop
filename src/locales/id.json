@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "Bucket ini tidak mengizinkan browser menghapus file. Izinkan DELETE dari {0} di pengaturan CORS-nya, lalu coba lagi.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "Bucket ini tidak mengizinkan browser mengunggah ke sana. Izinkan PUT dari {0} di pengaturan CORS-nya, lalu coba lagi.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "Bucket ini tidak mengizinkan halaman menghapus pesan setelah dibaca. Izinkan DELETE dari {0} di pengaturan CORS-nya, lalu coba lagi.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "Worker bucket ini sudah melayani {0}. Hapus Edge di sana terlebih dahulu.",
   "This can't be undone.": "Tindakan ini tidak dapat dibatalkan.",
   "This capture is no longer on this PC.": "Tangkapan ini sudah tidak ada di PC ini.",
   "This capture isn’t uploaded yet.": "Tangkapan ini belum diunggah.",

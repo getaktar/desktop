@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "このバケットはブラウザからの削除を許可していません。CORS設定で {0} からのDELETEを許可してから、もう一度お試しください。",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "このバケットはブラウザからのアップロードを許可していません。CORS設定で{0}からのPUTを許可してから、もう一度試してください。",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "このバケットでは、ページが読まれた後にメッセージを削除できません。CORS 設定で {0} からの DELETE を許可してから、もう一度お試しください。",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "このバケットのWorkerはすでに{0}で使われています。先にそちらでEdgeを削除してください。",
   "This can't be undone.": "この操作は取り消せません。",
   "This capture is no longer on this PC.": "このキャプチャはもうこの PC にありません。",
   "This capture isn’t uploaded yet.": "このキャプチャはまだアップロードされていません。",

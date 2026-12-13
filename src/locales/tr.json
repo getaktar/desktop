@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "Bu bucket tarayıcıların silmesine izin vermiyor. CORS ayarlarında {0} için DELETE iznini ver, sonra tekrar dene.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "Bu bucket tarayıcıların yükleme yapmasına izin vermiyor. CORS ayarlarında {0} kaynağından PUT'a izin verip yeniden deneyin.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "Bu bucket, sayfanın mesajı okunduktan sonra silmesine izin vermiyor. CORS ayarlarında {0} kaynağından DELETE’e izin ver, sonra yeniden dene.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "Bu bucket’ın Worker’ı zaten {0} için çalışıyor. Önce orada Edge’i kaldır.",
   "This can't be undone.": "Bu geri alınamaz.",
   "This capture is no longer on this PC.": "Bu yakalama artık bu bilgisayarda değil.",
   "This capture isn’t uploaded yet.": "Bu yakalama henüz yüklenmedi.",

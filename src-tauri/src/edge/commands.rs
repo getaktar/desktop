@@ -54,10 +54,20 @@ pub fn edge_open_workers_dashboard(app: tauri::AppHandle) -> Result<(), String> 
 #[tauri::command]
 pub async fn edge_plan(core: Core<'_>, destination_id: String, token: String, account_id: Option<String>) -> Result<Plan, String> {
     let destination = destination(&core, &destination_id)?;
-    if !super::can_set_up(&destination) {
-        return Err(super::cannot_set_up_message(&destination));
-    }
+    check_setup(&core, &destination)?;
     installer::plan(&installer::Cloudflare::new(&token)?, &destination, account_id.as_deref()).await
+}
+
+/// The setup is offered for this destination, and no other destination's
+/// Edge uses the Worker it would make. Checked before any request.
+fn check_setup(core: &SharedCore, destination: &DestinationConfig) -> Result<(), String> {
+    if !super::can_set_up(destination) {
+        return Err(super::cannot_set_up_message(destination));
+    }
+    match moving::worker_conflict(destination, &core.destinations.all()) {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
 }
 
 /// What a finished setup shows.
@@ -76,9 +86,7 @@ pub struct SetupResult {
 pub async fn edge_install(core: Core<'_>, destination_id: String, token: String, account_id: Option<String>) -> Result<SetupResult, String> {
     let core = core.inner().clone();
     let destination = destination(&core, &destination_id)?;
-    if !super::can_set_up(&destination) {
-        return Err(super::cannot_set_up_message(&destination));
-    }
+    check_setup(&core, &destination)?;
     let installer = Installer::new(&token)?;
     let plan = installer::plan(&installer.cloudflare, &destination, account_id.as_deref()).await?;
     // A non-R2 destination is the Worker's only origin, read with its
@@ -468,7 +476,8 @@ fn move_state(core: &SharedCore, destinations: &[DestinationConfig]) -> Option<M
 /// destination, or why not; none for kinds without the section.
 #[tauri::command]
 pub fn edge_setup_option(core: Core, destination_id: String) -> Option<moving::SetupOption> {
-    core.destinations.all().into_iter().find(|destination| destination.id == destination_id).and_then(|destination| moving::setup_option(&destination))
+    let destinations = core.destinations.all();
+    destinations.iter().find(|destination| destination.id == destination_id).and_then(|destination| moving::setup_option_among(destination, &destinations))
 }
 
 /// A destination the move's picker lists, disabled with why.

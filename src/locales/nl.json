@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "Deze bucket laat browsers er niets uit verwijderen. Sta DELETE vanaf {0} toe in de CORS-instellingen en probeer het opnieuw.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "Deze bucket laat browsers er niet naar uploaden. Sta PUT vanaf {0} toe in de CORS-instellingen en probeer het opnieuw.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "Deze bucket laat de pagina het bericht na het lezen niet verwijderen. Sta DELETE vanaf {0} toe in de CORS-instellingen en probeer het opnieuw.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "De Worker van deze bucket bedient al {0}. Verwijder Edge daar eerst.",
   "This can't be undone.": "Dit kan niet ongedaan worden gemaakt.",
   "This capture is no longer on this PC.": "Deze schermafbeelding staat niet meer op deze pc.",
   "This capture isn’t uploaded yet.": "Deze schermafbeelding is nog niet geüpload.",

@@ -400,7 +400,9 @@ export interface EdgePlan {
 /** Whether the Aktar Edge section offers Set Up Aktar Edge (O4): on R2, on
  * another S3-compatible destination with a domain of its own, or not with
  * why. Null for kinds without the section. */
-export type EdgeSetupOption = { kind: "r2" } | { kind: "s3" } | { kind: "unavailable"; reason: string };
+/** `blocked`: another destination's Edge uses the Worker this setup would
+ * make (one destination per Worker); the button shows disabled with why. */
+export type EdgeSetupOption = { kind: "r2" } | { kind: "s3" } | { kind: "unavailable"; reason: string } | { kind: "blocked"; reason: string };
 
 /** A destination Move and Keep Links' picker lists; `problem` says why it
  * can't take the files. */

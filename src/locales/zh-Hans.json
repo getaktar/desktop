@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "此存储桶不允许浏览器删除文件。请在其 CORS 设置中允许来自 {0} 的 DELETE，然后重试。",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "此存储桶不允许浏览器上传。请在其 CORS 设置中允许来自 {0} 的 PUT，然后重试。",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "此存储桶不允许页面在消息被阅读后将其删除。请在其 CORS 设置中允许来自 {0} 的 DELETE，然后重试。",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "此存储桶的 Worker 已在服务 {0}。请先在那里移除 Edge。",
   "This can't be undone.": "此操作无法撤销。",
   "This capture is no longer on this PC.": "这张截图已不在这台电脑上。",
   "This capture isn’t uploaded yet.": "这张截图还没有上传。",

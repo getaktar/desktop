@@ -260,6 +260,9 @@ pub enum SetupOption {
     S3,
     /// Shown with why, without the button.
     Unavailable(String),
+    /// Another destination's Edge uses the Worker this setup would make:
+    /// the button is shown disabled, with why.
+    Blocked(String),
 }
 
 /// None for kinds without the section (not S3-compatible).
@@ -281,6 +284,32 @@ pub fn setup_option(destination: &DestinationConfig) -> Option<SetupOption> {
         return Some(SetupOption::Unavailable(no_zone_message()));
     }
     Some(SetupOption::S3)
+}
+
+/// One destination per Worker (docs/aktar-edge.md, "Where it runs"): the
+/// Worker this destination's setup would make already serves another
+/// destination on this PC (the old bucket after a move, or a bucket of the
+/// same name at another service). Why, or None. Its own Edge (a
+/// reinstall) doesn't count.
+pub fn worker_conflict(destination: &DestinationConfig, destinations: &[DestinationConfig]) -> Option<String> {
+    let worker = super::worker_name(&destination.bucket);
+    destinations
+        .iter()
+        .filter(|other| other.id != destination.id)
+        .find(|other| other.edge.as_ref().is_some_and(|edge| edge.worker == worker))
+        .map(|other| t!("This bucket’s Worker already serves {0}. Remove Edge there first.", other.name))
+}
+
+/// `setup_option`, with the setup refused while another destination's
+/// Edge uses the same Worker.
+pub fn setup_option_among(destination: &DestinationConfig, destinations: &[DestinationConfig]) -> Option<SetupOption> {
+    match setup_option(destination) {
+        Some(SetupOption::R2 | SetupOption::S3) => match worker_conflict(destination, destinations) {
+            Some(reason) => Some(SetupOption::Blocked(reason)),
+            None => setup_option(destination),
+        },
+        other => other,
+    }
 }
 
 pub fn no_zone_message() -> String {
@@ -769,6 +798,29 @@ mod tests {
         assert!(has_own_public_domain("files.example.org", "https://s3.wasabisys.com"));
         assert_eq!(serde_json::to_value(SetupOption::Unavailable("why".into())).unwrap(), serde_json::json!({ "kind": "unavailable", "reason": "why" }));
         assert_eq!(serde_json::to_value(SetupOption::S3).unwrap(), serde_json::json!({ "kind": "s3" }));
+    }
+
+    #[test]
+    fn one_destination_per_worker() {
+        // After a move: the target has the old bucket's Worker.
+        let source = r2_source();
+        let mut target = s3("B2", "https://s3.eu-central-003.backblazeb2.com");
+        target.edge = Some(EdgeSettings { worker: crate::edge::worker_name(&source.bucket), ..sample() });
+        let all = vec![source.clone(), target.clone()];
+        let reason = t!("This bucket’s Worker already serves {0}. Remove Edge there first.", "Dest B2");
+        assert_eq!(worker_conflict(&source, &all), Some(reason.clone()));
+        assert_eq!(setup_option_among(&source, &all), Some(SetupOption::Blocked(reason.clone())));
+        assert_eq!(serde_json::to_value(SetupOption::Blocked(reason.clone())).unwrap(), serde_json::json!({ "kind": "blocked", "reason": reason }));
+        // Setting up again where it is stays allowed.
+        let mut reinstall = source.clone();
+        reinstall.edge = Some(EdgeSettings { worker: crate::edge::worker_name(&source.bucket), ..sample() });
+        let all = vec![reinstall.clone()];
+        assert_eq!(setup_option_among(&reinstall, &all), Some(SetupOption::R2));
+        // Another Worker name, or no Edge elsewhere: nothing in the way.
+        target.edge = Some(EdgeSettings { worker: "aktar-edge-other".into(), ..sample() });
+        assert_eq!(setup_option_among(&source, &[source.clone(), target.clone()]), Some(SetupOption::R2));
+        target.edge = None;
+        assert_eq!(worker_conflict(&source, &[source.clone(), target]), None);
     }
 
     #[test]

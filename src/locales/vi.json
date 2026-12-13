@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "Bucket này không cho trình duyệt xóa tệp. Hãy cho phép DELETE từ {0} trong cài đặt CORS rồi thử lại.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "Bucket này không cho trình duyệt tải lên. Hãy cho phép PUT từ {0} trong cài đặt CORS rồi thử lại.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "Bucket này không cho trang xóa tin nhắn sau khi đã đọc. Hãy cho phép DELETE từ {0} trong cài đặt CORS rồi thử lại.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "Worker của bucket này đã phục vụ {0}. Hãy gỡ Edge ở đó trước.",
   "This can't be undone.": "Không thể hoàn tác thao tác này.",
   "This capture is no longer on this PC.": "Ảnh chụp này không còn trên máy tính này.",
   "This capture isn’t uploaded yet.": "Ảnh chụp này chưa được tải lên.",

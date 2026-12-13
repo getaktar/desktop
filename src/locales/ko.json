@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "이 버킷은 브라우저에서 삭제할 수 없게 되어 있습니다. CORS 설정에서 {0}의 DELETE를 허용한 다음 다시 시도하세요.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "이 버킷은 브라우저에서 업로드하는 것을 허용하지 않습니다. CORS 설정에서 {0}의 PUT을 허용한 후 다시 시도하세요.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "이 버킷은 페이지가 읽힌 뒤 메시지를 삭제하도록 허용하지 않습니다. CORS 설정에서 {0}의 DELETE를 허용한 다음 다시 시도하세요.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "이 버킷의 Worker는 이미 {0}에서 사용 중입니다. 먼저 그곳에서 Edge를 제거하세요.",
   "This can't be undone.": "이 작업은 되돌릴 수 없습니다.",
   "This capture is no longer on this PC.": "이 캡처는 더 이상 이 PC에 없습니다.",
   "This capture isn’t uploaded yet.": "이 캡처는 아직 업로드되지 않았습니다.",

@@ -73,11 +73,18 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
                 {setupOption.reason}
               </Text>
             ) : (
-              <div>
-                <Button disabled={!destination} onClick={() => setAction("setup")}>
-                  {t("Set Up Aktar Edge…")}
-                </Button>
-              </div>
+              <>
+                <div>
+                  <Button disabled={!destination || setupOption?.kind === "blocked"} onClick={() => setAction("setup")}>
+                    {t("Set Up Aktar Edge…")}
+                  </Button>
+                </div>
+                {setupOption?.kind === "blocked" && (
+                  <Text size={200} className="secondary">
+                    {setupOption.reason}
+                  </Text>
+                )}
+              </>
             )}
             {!destination && (
               <Text size={200} className="secondary">

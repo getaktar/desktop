@@ -28389,5 +28389,23 @@
     "zh-Hans": "没有可导出的旧链接。",
     "zh-Hant": "沒有可匯出的舊連結。",
     "ko": "내보낼 이전 링크가 없습니다."
+  },
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": {
+    "tr": "Bu bucket’ın Worker’ı zaten {0} için çalışıyor. Önce orada Edge’i kaldır.",
+    "de": "Der Worker dieses Buckets bedient bereits {0}. Entferne Edge zuerst dort.",
+    "fr": "Le Worker de ce bucket sert déjà {0}. Supprimez d’abord Edge là-bas.",
+    "es": "El Worker de este bucket ya sirve a {0}. Quita Edge allí primero.",
+    "pt-BR": "O Worker deste bucket já atende {0}. Remova o Edge de lá primeiro.",
+    "it": "Il Worker di questo bucket serve già {0}. Rimuovi prima Edge da lì.",
+    "nl": "De Worker van deze bucket bedient al {0}. Verwijder Edge daar eerst.",
+    "pl": "Worker tego bucketu obsługuje już {0}. Najpierw usuń tam Edge.",
+    "ru": "Worker этого бакета уже обслуживает {0}. Сначала удалите Edge там.",
+    "uk": "Worker цього бакета вже обслуговує {0}. Спочатку вилучіть Edge там.",
+    "id": "Worker bucket ini sudah melayani {0}. Hapus Edge di sana terlebih dahulu.",
+    "vi": "Worker của bucket này đã phục vụ {0}. Hãy gỡ Edge ở đó trước.",
+    "ja": "このバケットのWorkerはすでに{0}で使われています。先にそちらでEdgeを削除してください。",
+    "zh-Hans": "此存储桶的 Worker 已在服务 {0}。请先在那里移除 Edge。",
+    "zh-Hant": "此儲存貯體的 Worker 已在服務 {0}。請先在那裡移除 Edge。",
+    "ko": "이 버킷의 Worker는 이미 {0}에서 사용 중입니다. 먼저 그곳에서 Edge를 제거하세요."
   }
 }

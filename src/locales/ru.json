@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "Этот бакет не разрешает браузерам удалять файлы. Разрешите DELETE с {0} в настройках CORS и попробуйте снова.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "Этот бакет не разрешает загрузку из браузера. Разрешите PUT с {0} в настройках CORS и попробуйте снова.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "Этот бакет не позволяет странице удалить сообщение после прочтения. Разрешите DELETE с {0} в его настройках CORS и попробуйте снова.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "Worker этого бакета уже обслуживает {0}. Сначала удалите Edge там.",
   "This can't be undone.": "Это действие нельзя отменить.",
   "This capture is no longer on this PC.": "Этого снимка больше нет на этом ПК.",
   "This capture isn’t uploaded yet.": "Этот снимок ещё не загружен.",

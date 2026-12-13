@@ -2646,6 +2646,7 @@
   "This bucket doesn’t let browsers delete from it. Allow DELETE from {0} in its CORS settings, then try again.": "Ce bucket ne permet pas aux navigateurs d’y supprimer des fichiers. Autorisez DELETE depuis {0} dans ses réglages CORS, puis réessayez.",
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": "Ce bucket n’accepte pas les envois depuis un navigateur. Autorisez PUT depuis {0} dans ses réglages CORS, puis réessayez.",
   "This bucket doesn’t let the page delete the message after it’s read. Allow DELETE from {0} in its CORS settings, then try again.": "Ce bucket ne laisse pas la page supprimer le message une fois lu. Autorisez DELETE depuis {0} dans ses réglages CORS, puis réessayez.",
+  "This bucket’s Worker already serves {0}. Remove Edge there first.": "Le Worker de ce bucket sert déjà {0}. Supprimez d’abord Edge là-bas.",
   "This can't be undone.": "Cette action est irréversible.",
   "This capture is no longer on this PC.": "Cette capture n’est plus sur ce PC.",
   "This capture isn’t uploaded yet.": "Cette capture n’est pas encore envoyée.",
