@@ -1,4 +1,4 @@
-import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Text } from "@fluentui/react-components";
+import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, ProgressBar, Text } from "@fluentui/react-components";
 import {
   AddRegular,
   ArrowClockwiseRegular,
@@ -29,6 +29,7 @@ import { BucketCleanupDialog, cleanupAvailable, type CleanupFilters } from "./Bu
 import { kindGroup, kindGroupLabel, LayoutEmpty, LayoutHeader, startOfWeek, totalBytes, Visual, whenText, type KindGroup } from "./LayoutBits";
 import type { LibraryLayout } from "./layouts";
 import { MiddleText } from "../../components/MiddleText";
+import { JobStatusLine } from "../../components/JobStatus";
 
 export interface GlobalLayoutProps {
   layout: LibraryLayout;
@@ -116,23 +117,46 @@ interface PendingCopy {
   moving: boolean;
 }
 
+/** A copy or move reading its files back, one at a time; each one then
+ * goes up as an upload job of its own (with its own progress). */
+interface CopyProgress {
+  destinationId: string;
+  recordIds: string[];
+  current: UploadRecord;
+  done: number;
+  total: number;
+  moving: boolean;
+}
+
+/** "Copying…", or "Copying 2 of 3…" / "Moving 2 of 3…". */
+function copyProgressText(progress: CopyProgress, t: Translate) {
+  const position = progress.done + 1;
+  if (progress.moving) return t("Moving {0} of {1}…", position, progress.total);
+  return progress.total === 1 ? t("Copying…") : t("Copying {0} of {1}…", position, progress.total);
+}
+
 /** The Board's drag to another column and the Storage map's Move to:
- * asks first (links change), then reports what couldn't go. */
-function useCopyTo(): { ask: (pending: PendingCopy) => void; dialogs: ReactNode } {
+ * asks first (links change), shows which file is being read back, then
+ * reports what couldn't go. */
+function useCopyTo(): { ask: (pending: PendingCopy) => void; dialogs: ReactNode; progress: CopyProgress | null } {
   const { t } = useI18n();
   const [pending, setPending] = useState<PendingCopy | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const run = (request: PendingCopy) => {
-    libraryApi
-      .copyTo(
-        request.records.map((record) => record.id),
-        request.destination.id,
-        request.moving,
-      )
-      .then((report) => {
-        if (report.failed.length > 0) setProblem(report.failed.map((failure) => `${failure.name}: ${failure.message}`).join("\n"));
-      })
-      .catch((error) => setProblem(errorMessage(error)));
+  const [progress, setProgress] = useState<CopyProgress | null>(null);
+  const run = async (request: PendingCopy) => {
+    const recordIds = request.records.map((record) => record.id);
+    const failures: string[] = [];
+    for (const [at, record] of request.records.entries()) {
+      setProgress({ destinationId: request.destination.id, recordIds, current: record, done: at, total: request.records.length, moving: request.moving });
+      try {
+        const report = await libraryApi.copyTo([record.id], request.destination.id, request.moving);
+        failures.push(...report.failed.map((failure) => `${failure.name}: ${failure.message}`));
+      } catch (error) {
+        failures.push(`${record.localFilename}: ${errorMessage(error)}`);
+      }
+    }
+    setProgress(null);
+    if (failures.length > 0) setProblem(failures.join("\n"));
   };
   const count = pending?.records.length ?? 0;
   const name = pending?.destination.name ?? "";
@@ -150,6 +174,7 @@ function useCopyTo(): { ask: (pending: PendingCopy) => void; dialogs: ReactNode 
     : t("Aktar downloads the file and uploads it to {0} as a new upload with its own link. The original stays where it is.", name);
   return {
     ask: setPending,
+    progress,
     dialogs: (
       <>
         <ConfirmDialog
@@ -159,7 +184,7 @@ function useCopyTo(): { ask: (pending: PendingCopy) => void; dialogs: ReactNode 
           confirmLabel={pending?.moving ? t("Move") : t("Copy")}
           onCancel={() => setPending(null)}
           onConfirm={() => {
-            if (pending) run(pending);
+            if (pending) void run(pending);
             setPending(null);
           }}
         />
@@ -232,6 +257,8 @@ function BoardLayout(props: GlobalLayoutProps) {
         {props.destinations.map((destination) => {
           const records = byDestination.get(destination.id) ?? [];
           const failed = props.jobs.filter((job) => job.destinationId === destination.id && job.state.kind === "failed");
+          const sending = props.jobs.filter((job) => job.destinationId === destination.id && (job.state.kind === "uploading" || job.state.kind === "converting"));
+          const reading = copying.progress?.destinationId === destination.id ? copying.progress : null;
           const bytes = totalBytes(records);
           return (
             <section key={destination.id} className="board-column" data-board-drop={destination.id}>
@@ -256,6 +283,45 @@ function BoardLayout(props: GlobalLayoutProps) {
                 {t("{0} in history", formatBytes(bytes, locale))}
               </Text>
               <div className="board-cards">
+                {reading && (
+                  <div className="board-card board-card-busy" aria-live="polite">
+                    <span className="board-thumb">
+                      <Visual record={reading.current} />
+                    </span>
+                    <span className="board-card-text">
+                      <Text className="middle-host">
+                        <MiddleText text={reading.current.localFilename} />
+                      </Text>
+                      <ProgressBar thickness="medium" />
+                      <Text size={200} className="secondary ellipsis">
+                        {copyProgressText(reading, t)}
+                      </Text>
+                    </span>
+                  </div>
+                )}
+                {sending.map((job) => (
+                  <div key={job.id} className="board-card board-card-busy">
+                    <span className="board-thumb">
+                      <div className="visual">
+                        <div className="visual-file">
+                          <FileIcon filename={job.filename} size={22} />
+                        </div>
+                      </div>
+                    </span>
+                    <span className="board-card-text">
+                      <Text className="middle-host">
+                        <MiddleText text={job.filename} />
+                      </Text>
+                      <ProgressBar thickness="medium" value={job.state.kind === "uploading" || job.state.kind === "converting" ? job.state.progress || undefined : undefined} />
+                      <JobStatusLine job={job} size={200} />
+                      {!job.downloading && job.state.kind === "uploading" && !job.state.resuming && !job.linkCopied && (
+                        <Text size={200} className="secondary">
+                          {t("Uploading…")}
+                        </Text>
+                      )}
+                    </span>
+                  </div>
+                ))}
                 {failed.map((job) => (
                   <div key={job.id} className="board-card">
                     <span className="board-thumb">
@@ -276,13 +342,13 @@ function BoardLayout(props: GlobalLayoutProps) {
                     <Button size="small" appearance="subtle" icon={<ArrowClockwiseRegular />} aria-label={t("Retry")} title={t("Retry")} onClick={() => api.retryJob(job.id)} />
                   </div>
                 ))}
-                {records.length === 0 && failed.length === 0 && (
+                {records.length === 0 && failed.length === 0 && sending.length === 0 && !reading && (
                   <LayoutEmpty icon={<TrayItemAddRegular fontSize={24} />} title={t("{0} is empty", destination.name)} text={t("Nothing uploaded here from this device yet")} />
                 )}
                 {records.slice(0, 60).map((record) => (
                   <div
                     key={record.id}
-                    className="board-card"
+                    className={copying.progress?.recordIds.includes(record.id) ? "board-card board-card-source" : "board-card"}
                     role="button"
                     tabIndex={0}
                     title={record.encrypted ? t("Double-click to show it in History") : `${t("Double-click to show it in History")}\n${t("Drag to another destination to copy it there")}`}
@@ -1019,34 +1085,43 @@ function StorageLayout(props: GlobalLayoutProps) {
                 <Text size={200} className="secondary">
                   {t("{0} files here are older than 90 days. Clean Up finds them in the bucket and deletes the ones you pick.", old.length)}
                 </Text>
-                <span className="free-up-actions">
-                  {canClean && (
-                    <Button appearance="primary" icon={<BroomRegular />} onClick={() => setCleaning({ destination: selected.destination, filters: { kind: selected.group, olderThanDays: 90 } })}>
-                      {t("Clean Up…")}
-                    </Button>
-                  )}
-                  {movable.length > 0 && moveTargets.length === 1 && (
-                    <Button icon={<ArrowExportRegular />} onClick={() => moveTo(moveTargets[0])}>
-                      {t("Move to {0}", moveTargets[0].name)}
-                    </Button>
-                  )}
-                  {movable.length > 0 && moveTargets.length > 1 && (
-                    <Menu>
-                      <MenuTrigger disableButtonEnhancement>
-                        <Button icon={<ArrowExportRegular />}>{t("Move To")}</Button>
-                      </MenuTrigger>
-                      <MenuPopover>
-                        <MenuList>
-                          {moveTargets.map((destination) => (
-                            <MenuItem key={destination.id} icon={<ProviderIcon preset={destination.preset} size={16} />} onClick={() => moveTo(destination)}>
-                              {destination.name}
-                            </MenuItem>
-                          ))}
-                        </MenuList>
-                      </MenuPopover>
-                    </Menu>
-                  )}
-                </span>
+                {copying.progress ? (
+                  <span className="free-up-progress" aria-live="polite">
+                    <ProgressBar thickness="medium" value={copying.progress.done / copying.progress.total || undefined} />
+                    <Text size={200} className="secondary">
+                      {copyProgressText(copying.progress, t)}
+                    </Text>
+                  </span>
+                ) : (
+                  <span className="free-up-actions">
+                    {canClean && (
+                      <Button appearance="primary" icon={<BroomRegular />} onClick={() => setCleaning({ destination: selected.destination, filters: { kind: selected.group, olderThanDays: 90 } })}>
+                        {t("Clean Up…")}
+                      </Button>
+                    )}
+                    {movable.length > 0 && moveTargets.length === 1 && (
+                      <Button icon={<ArrowExportRegular />} onClick={() => moveTo(moveTargets[0])}>
+                        {t("Move to {0}", moveTargets[0].name)}
+                      </Button>
+                    )}
+                    {movable.length > 0 && moveTargets.length > 1 && (
+                      <Menu>
+                        <MenuTrigger disableButtonEnhancement>
+                          <Button icon={<ArrowExportRegular />}>{t("Move To")}</Button>
+                        </MenuTrigger>
+                        <MenuPopover>
+                          <MenuList>
+                            {moveTargets.map((destination) => (
+                              <MenuItem key={destination.id} icon={<ProviderIcon preset={destination.preset} size={16} />} onClick={() => moveTo(destination)}>
+                                {destination.name}
+                              </MenuItem>
+                            ))}
+                          </MenuList>
+                        </MenuPopover>
+                      </Menu>
+                    )}
+                  </span>
+                )}
                 {movable.length > 0 && moveTargets.length > 0 && (
                   <Text size={200} className="secondary">
                     {t("Moving them to another destination frees this space; their links change.")}

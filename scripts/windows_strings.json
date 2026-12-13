@@ -25166,5 +25166,41 @@
     "vi": "{0}% tổng dung lượng",
     "zh-Hans": "占全部存储的 {0}%",
     "zh-Hant": "占全部儲存空間的 {0}%"
+  },
+  "Copying {0} of {1}…": {
+    "de": "{0} von {1} wird kopiert…",
+    "es": "Copiando {0} de {1}…",
+    "fr": "Copie de {0} sur {1}…",
+    "id": "Menyalin {0} dari {1}…",
+    "it": "Copia di {0} di {1}…",
+    "ja": "{1} 件中 {0} 件をコピー中…",
+    "ko": "{1}개 중 {0}개 복사 중…",
+    "nl": "{0} van {1} kopiëren…",
+    "pl": "Kopiowanie {0} z {1}…",
+    "pt-BR": "Copiando {0} de {1}…",
+    "ru": "Копирование {0} из {1}…",
+    "tr": "{0}/{1} kopyalanıyor…",
+    "uk": "Копіювання {0} з {1}…",
+    "vi": "Đang sao chép {0}/{1}…",
+    "zh-Hans": "正在复制第 {0} 个，共 {1} 个…",
+    "zh-Hant": "正在複製第 {0} 個，共 {1} 個…"
+  },
+  "Moving {0} of {1}…": {
+    "de": "{0} von {1} wird verschoben…",
+    "es": "Moviendo {0} de {1}…",
+    "fr": "Déplacement de {0} sur {1}…",
+    "id": "Memindahkan {0} dari {1}…",
+    "it": "Spostamento di {0} di {1}…",
+    "ja": "{1} 件中 {0} 件を移動中…",
+    "ko": "{1}개 중 {0}개 이동 중…",
+    "nl": "{0} van {1} verplaatsen…",
+    "pl": "Przenoszenie {0} z {1}…",
+    "pt-BR": "Movendo {0} de {1}…",
+    "ru": "Перемещение {0} из {1}…",
+    "tr": "{0}/{1} taşınıyor…",
+    "uk": "Переміщення {0} з {1}…",
+    "vi": "Đang di chuyển {0}/{1}…",
+    "zh-Hans": "正在移动第 {0} 个，共 {1} 个…",
+    "zh-Hant": "正在移動第 {0} 個，共 {1} 個…"
   }
 }

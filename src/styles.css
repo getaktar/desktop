@@ -5337,6 +5337,23 @@ html.overlay .app {
 .board-card[role="button"] {
   cursor: grab;
 }
+/* A copy under way: the card being read back stays dimmed in its column,
+   and the target column shows it with a bar until its upload is done. */
+.board-card-source {
+  opacity: 0.55;
+}
+.board-card-busy {
+  border-color: var(--colorBrandStroke2);
+}
+.board-card-busy .fui-ProgressBar {
+  margin: 4px 0 2px;
+}
+.free-up-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-self: stretch;
+}
 .free-up-actions {
   display: flex;
   flex-wrap: wrap;
