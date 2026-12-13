@@ -70,9 +70,12 @@ export function EdgeLinksSection({ record, destinations, version }: { record: Up
           <div key={link.id} className="copy-row">
             <DetailRow label={link.kind === "limit" ? t("Limited Link") : t("Temporary link")} value={linkStatus(link, t, locale)} tooltip={link.url} />
             <div className="button-row">
-              <Button size="small" icon={<CopyRegular />} disabled={link.state === "usedUp" || link.state === "expired"} onClick={() => api.copyText(link.url)}>
-                {t("Copy")}
-              </Button>
+              {/* A used-up or expired link no longer opens: nothing to copy. */}
+              {link.state !== "usedUp" && link.state !== "expired" && (
+                <Button size="small" icon={<CopyRegular />} onClick={() => api.copyText(link.url)}>
+                  {t("Copy")}
+                </Button>
+              )}
               <Button size="small" disabled={busy !== null} icon={busy === link.id ? <Spinner size="extra-tiny" /> : undefined} onClick={() => setClosing(link)}>
                 {t("Close")}
               </Button>
