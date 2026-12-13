@@ -969,7 +969,7 @@ function StorageLayout(props: GlobalLayoutProps) {
                   <button
                     type="button"
                     key={block.key}
-                    className={`treemap-block ${block.key === selected?.key ? "treemap-block-selected" : ""} ${dark ? "treemap-dark" : ""}`}
+                    className={`treemap-block ${block.key === selected?.key ? "treemap-block-selected" : ""} ${dark ? "treemap-dark" : ""} ${roomy ? "" : "treemap-block-tight"}`}
                     style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, background: block.color }}
                     onClick={() => setSelectedKey(block.key)}
                     title={`${kindGroupLabel(block.group, t)} · ${block.destination.name}: ${formatBytes(block.bytes, locale)}`}

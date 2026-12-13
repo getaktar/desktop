@@ -804,8 +804,10 @@ body {
   padding: 0 12px 8px;
 }
 
-.settings-nav-footer {
-  text-align: center;
+/* The version, in line with the page names above it. */
+.settings-nav .settings-nav-footer {
+  display: block;
+  padding: 0 12px;
 }
 
 .settings-main {
@@ -975,7 +977,9 @@ body {
 
 /* Destination form */
 
-.destination-form {
+/* Dialog widths are written as .fui-DialogSurface.<name>: Fluent's own
+   max-width (600px) comes later in the page and wins over a single class. */
+.fui-DialogSurface.destination-form {
   max-width: 640px;
 }
 
@@ -1117,7 +1121,7 @@ body {
 
 /* Provider picker */
 
-.provider-picker {
+.fui-DialogSurface.provider-picker {
   max-width: 560px;
 }
 
@@ -1986,7 +1990,7 @@ body {
   gap: 6px;
 }
 
-.zoom-surface {
+.fui-DialogSurface.zoom-surface {
   max-width: min(92vw, 1100px);
   width: 92vw;
 }
@@ -2039,7 +2043,7 @@ body {
 }
 
 /* QR code */
-.qr-surface {
+.fui-DialogSurface.qr-surface {
   max-width: 400px;
 }
 
@@ -2077,6 +2081,11 @@ body {
 .qr-actions {
   flex-wrap: wrap;
 }
+/* In the 400 px card a row that wraps fills the width instead of leaving
+   Done alone at the start. */
+.qr-actions > .fui-Button {
+  flex: 1 1 auto;
+}
 
 /* Share to Another Device / Import from Another Device */
 .transfer-code {
@@ -2092,7 +2101,7 @@ body {
   letter-spacing: 0.08em;
 }
 
-.import-surface {
+.fui-DialogSurface.import-surface {
   max-width: 460px;
 }
 
@@ -2127,7 +2136,7 @@ body {
 }
 
 /* Set Up Cloudflare R2 */
-.cloudflare-surface {
+.fui-DialogSurface.cloudflare-surface {
   max-width: 480px;
 }
 
@@ -2144,7 +2153,7 @@ body {
 }
 
 /* Name This Upload */
-.name-surface {
+.fui-DialogSurface.name-surface {
   max-width: 380px;
 }
 
@@ -2240,7 +2249,7 @@ body {
 }
 
 /* File requests: the "Request Files" dialog and Library > Requests. */
-.request-surface {
+.fui-DialogSurface.request-surface {
   max-width: 520px;
 }
 
@@ -2780,7 +2789,7 @@ button.search-chip:focus-visible {
 }
 
 /* Settings > Integrations > Access Log (docs/api-tokens.md). */
-.access-log-dialog {
+.fui-DialogSurface.access-log-dialog {
   max-width: 760px;
   width: 90vw;
 }
@@ -2816,7 +2825,7 @@ button.search-chip:focus-visible {
   user-select: text;
 }
 
-.cleanup-dialog {
+.fui-DialogSurface.cleanup-dialog {
   max-width: 860px;
   width: 92vw;
 }
@@ -5657,9 +5666,26 @@ html.overlay .app {
   overflow: hidden;
   color: #1b1b1f;
   cursor: default;
+  container-type: size;
+}
+/* A short block keeps its title and drops the size line, then the label. */
+@container (max-height: 62px) {
+  .treemap-label > span {
+    display: none;
+  }
+}
+@container (max-height: 40px) {
+  .treemap-label {
+    display: none;
+  }
 }
 .treemap-dark {
   color: #fff;
+}
+/* A sliver too small for a label keeps no padding, so it stays inside its share of the map. */
+.treemap-block-tight {
+  padding: 0;
+  border-width: 1px;
 }
 .treemap-block-selected {
   box-shadow: inset 0 0 0 3px var(--colorNeutralForeground1);
@@ -5975,7 +6001,10 @@ html.overlay .app {
 }
 
 /* Request Files and Share Text Once: subtitle, sections, the lock line. */
-.dialog-subtitle {
+/* Under the dialog title (Fluent's Text is inline, and its class wins over
+   a single one). */
+.fui-DialogTitle .dialog-subtitle {
+  display: block;
   margin: 4px 0 0;
 }
 .request-section {
@@ -5994,7 +6023,7 @@ html.overlay .app {
 }
 
 /* Edit Gallery: numbered tiles, drag to reorder. */
-.gallery-surface {
+.fui-DialogSurface.gallery-surface {
   max-width: 640px;
 }
 .gallery-grid {
@@ -6138,7 +6167,7 @@ html.overlay .app {
 
 /* Show Transcript: the file playing next to its timed lines, each one
    editable; a time jumps there. */
-.transcript-dialog {
+.fui-DialogSurface.transcript-dialog {
   max-width: min(1000px, calc(100vw - 48px));
   width: 1000px;
 }
@@ -6263,6 +6292,12 @@ html.overlay .app {
   flex: 1;
   min-width: 0;
 }
+/* A line takes the height of its text where the webview can size a field to
+   its content; elsewhere the rows estimate stays. */
+.transcript-line textarea {
+  field-sizing: content;
+  min-height: 0;
+}
 .transcript-footer {
   display: flex;
   align-items: center;
@@ -6304,7 +6339,7 @@ html.overlay .app {
 .segmented .fui-Tab::before {
   display: none;
 }
-.combine-dialog {
+.fui-DialogSurface.combine-dialog {
   max-width: min(980px, calc(100vw - 48px));
   width: 980px;
 }
@@ -6397,7 +6432,7 @@ html.overlay .app {
 .uploader-import-row {
   align-items: center;
 }
-.uploader-json-dialog {
+.fui-DialogSurface.uploader-json-dialog {
   max-width: 640px;
   width: 92vw;
 }
