@@ -25439,7 +25439,7 @@
     "ko": "Aktar Edge를 제거하겠습니까?"
   },
   "Normal links keep working. Links with a download limit and private links longer than 7 days stop working. Counts and comments stay in your Cloudflare account unless you delete them.": {
-    "tr": "Normal bağlantılar çalışmaya devam eder. İndirme sınırı olan bağlantılar ve 7 günden uzun özel bağlantılar çalışmaz. Sayılar ve yorumlar, sen silmedikçe Cloudflare hesabında kalır.",
+    "tr": "Normal bağlantılar çalışmaya devam eder. İndirme sınırı olan bağlantılar ve 7 günden uzun özel bağlantılar çalışmaz. Sayımlar ve yorumlar sen silmedikçe Cloudflare hesabında kalır.",
     "de": "Normale Links funktionieren weiter. Links mit Download-Limit und private Links, die länger als 7 Tage gelten, funktionieren nicht mehr. Zähler und Kommentare bleiben in deinem Cloudflare-Konto, bis du sie löschst.",
     "fr": "Les liens normaux continuent de fonctionner. Les liens avec une limite de téléchargements et les liens privés de plus de 7 jours cessent de fonctionner. Les compteurs et les commentaires restent dans votre compte Cloudflare, sauf si vous les supprimez.",
     "es": "Los enlaces normales siguen funcionando. Los enlaces con límite de descargas y los enlaces privados de más de 7 días dejan de funcionar. Los contadores y los comentarios se quedan en tu cuenta de Cloudflare, salvo que los elimines.",
@@ -25871,7 +25871,7 @@
     "ko": "댓글은 속도 제한으로만 확인됩니다."
   },
   "Delete counts and comments": {
-    "tr": "Sayıları ve yorumları sil",
+    "tr": "Sayımları ve yorumları sil",
     "de": "Zähler und Kommentare löschen",
     "fr": "Supprimer les compteurs et les commentaires",
     "es": "Eliminar contadores y comentarios",
