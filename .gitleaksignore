@@ -20,3 +20,8 @@ docs/sensitive-info-vectors.json:jwt:236
 docs/sensitive-info-vectors.json:stripe-access-token:154
 # A made-up token id in the browser dev mock.
 def7d6849584cbe2f88d9b37e249c5a2706d4a2c:src/dev/mockBackend.ts:generic-api-key:828
+# Aktar Edge test vectors: a made-up edge key and link tokens.
+docs/edge-vectors.json:generic-api-key:11
+docs/edge-vectors.json:generic-api-key:19
+docs/edge-vectors.json:generic-api-key:28
+docs/edge-vectors.json:generic-api-key:37

@@ -20,6 +20,7 @@ mod custom_uploader;
 mod deeplink;
 mod destination_hooks;
 mod destinations;
+mod edge;
 mod expiry;
 mod file_requests;
 #[cfg(windows)]
@@ -352,6 +353,14 @@ pub fn run() {
             commands::cloudflare_create_bucket,
             commands::cloudflare_enable_public_links,
             commands::cloudflare_save_destination,
+            edge::commands::edge_open_token_page,
+            edge::commands::edge_open_workers_dashboard,
+            edge::commands::edge_plan,
+            edge::commands::edge_install,
+            edge::commands::edge_update,
+            edge::commands::edge_remove,
+            edge::commands::edge_forget,
+            edge::commands::edge_health,
             commands::set_destination_expiry,
             commands::set_destination_link,
             commands::record_temporary_link,

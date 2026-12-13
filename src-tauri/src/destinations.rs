@@ -525,6 +525,12 @@ pub struct DestinationConfig {
     /// upload this one couldn't. None is none.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
+    /// Aktar Edge (the Mac repo's docs/aktar-edge.md): the Worker in front
+    /// of this bucket, when it's set up. Its key is in Credential Manager
+    /// (`credentials::load_edge_key`). Only on S3-compatible destinations;
+    /// one this version can't read is left out.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub edge: Option<crate::edge::EdgeSettings>,
 }
 
 /// A destination as the windows get it: its settings, plus its kind and
@@ -808,6 +814,7 @@ impl DestinationConfig {
         if kind != StorageKind::Scp {
             self.scp_commands = None;
         }
+        self.edge = self.edge.take().filter(|_| kind == StorageKind::S3).and_then(crate::edge::EdgeSettings::sanitized);
         if self.preset == ProviderPreset::Nextcloud {
             if let Some(settings) = &mut self.nextcloud {
                 settings.server = settings.server.trim().trim_end_matches('/').to_string();
@@ -1125,6 +1132,8 @@ impl DestinationStore {
             }
         });
         let _ = crate::credentials::delete(id);
+        // The Worker keeps running in the account, as with Forget Edge.
+        let _ = crate::credentials::delete_edge_key(id);
     }
 
     /// Changes one destination in place, e.g. the panel's "Delete after"
@@ -1599,6 +1608,37 @@ mod tests {
         assert!(DestinationStore::load(&directory).all().is_empty());
         assert_eq!(std::fs::read(directory.join("destinations.unreadable.json")).unwrap(), b"{not json");
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn edge_round_trips_and_older_files_still_read() {
+        let edge = serde_json::json!({
+            "url": "https://files.example.com/", "mode": "route", "accountId": "acc", "worker": "aktar-edge-b",
+            "databaseId": "db-1", "zoneId": "z1", "routeId": "r1", "version": "1.0.0",
+            "notify": { "firstView": false }, "comments": true, "linkDays": 30, "newerField": [1, 2]
+        });
+        let r2 = destination("cloudflareR2", serde_json::json!({ "edge": edge }));
+        let saved = r2.edge.clone().unwrap();
+        assert_eq!(saved.url, "https://files.example.com");
+        assert_eq!(saved.mode, crate::edge::EdgeMode::Route);
+        assert!(!saved.notify().first_view() && saved.notify().limit());
+        // Written back with every field, the unknown one included, and read
+        // the same again.
+        let written = serde_json::to_value(&r2).unwrap();
+        assert_eq!(written["edge"]["newerField"], serde_json::json!([1, 2]));
+        assert_eq!(written["edge"]["databaseId"], "db-1");
+        let again: DestinationConfig = serde_json::from_value(written).unwrap();
+        assert_eq!(again.edge, r2.edge);
+        // Without it (an older file), none, and nothing is written.
+        let plain = destination("cloudflareR2", serde_json::json!({}));
+        assert_eq!(plain.edge, None);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("\"edge\""));
+        // One that can't be read leaves the destination readable, without Edge.
+        assert_eq!(destination("cloudflareR2", serde_json::json!({ "edge": "on" })).edge, None);
+        assert_eq!(destination("cloudflareR2", serde_json::json!({ "edge": { "url": "https://x.example.com" } })).edge, None);
+        // Only S3-compatible destinations have it.
+        assert_eq!(destination("webdav", serde_json::json!({ "edge": edge })).edge, None);
+        assert!(destination("backblazeB2", serde_json::json!({ "edge": edge })).edge.is_some());
     }
 
     #[test]

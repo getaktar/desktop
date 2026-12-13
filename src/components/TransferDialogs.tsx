@@ -602,7 +602,7 @@ export function ImportDestinationDialog({
     };
     const config =
       mode === "copy" ? { ...reviewed, id: crypto.randomUUID().toUpperCase(), name: t("{0} Copy", opened.destination.name) } : reviewed;
-    const destination = await api.importDestination(config, opened.credentials, opened.customTemplate);
+    const destination = await api.importDestination(config, opened.credentials, opened.customTemplate, opened.edgeKey ?? null);
     setSaved({ destination, updated: mode === "update" });
     setStage("result");
     testConnection(destination);

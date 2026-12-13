@@ -47,6 +47,15 @@ const destinations: DestinationConfig[] = [
     objectPathTemplate: "{year}/{month}/{uuid}.{ext}",
     forcePathStyle: false,
     isDefault: true,
+    // Aktar Edge in route mode, an update available (`edge_health`).
+    edge: {
+      url: "https://img.example.com",
+      mode: "route",
+      accountId: "0123456789abcdef",
+      worker: "aktar-edge-screenshots",
+      databaseId: "11111111-2222-3333-4444-555555555555",
+      version: "0.9.0",
+    },
   },
   {
     id: "D2",
@@ -1127,7 +1136,76 @@ export function installMockBackend(route: string) {
         // "Set Up Cloudflare R2": a token with "bad" in it is refused;
         // ?onecf shows a single account.
         case "open_cloudflare_token_page":
+        case "edge_open_token_page":
+        case "edge_open_workers_dashboard":
           return null;
+        // Aktar Edge (docs/aktar-edge.md): a plan, a setup that runs its
+        // steps, update, remove and forget.
+        case "edge_health": {
+          const edge = destinations.find((d) => d.id === args.destinationId)?.edge;
+          return {
+            version: edge?.version ?? null,
+            bundledVersion: "1.0.0",
+            state: edge?.version === "1.0.0" ? "upToDate" : "updateAvailable",
+            error: null,
+            features: ["stats", "events", "notify"],
+            hasKey: true,
+          };
+        }
+        case "edge_plan":
+          return new Promise((resolve) =>
+            window.setTimeout(
+              () =>
+                resolve({
+                  accounts: [{ id: "0123456789abcdef", name: "Mert's Account" }],
+                  accountId: "0123456789abcdef",
+                  mode: "workersDev",
+                  reason: "notOnCloudflare",
+                  host: "files.example.com",
+                  zone: null,
+                  worker: "aktar-edge-team-backups",
+                }),
+              500,
+            ),
+          );
+        case "edge_install":
+        case "edge_update":
+        case "edge_remove": {
+          const stages =
+            cmd === "edge_install"
+              ? ["database", "worker", "reach", "turnstile", "check", "save"]
+              : cmd === "edge_update"
+                ? ["worker", "check"]
+                : ["reach", "worker", "turnstile", "database"];
+          return (async () => {
+            for (const stage of stages) {
+              await emit("edge-progress", { stage, state: "running" });
+              await new Promise((resolve) => window.setTimeout(resolve, 400));
+              await emit("edge-progress", { stage, state: stage === "turnstile" && cmd !== "edge_remove" ? "skipped" : "done" });
+            }
+            const destination = destinations.find((d) => d.id === args.destinationId);
+            if (destination && cmd === "edge_remove") destination.edge = null;
+            if (destination && cmd !== "edge_remove") {
+              destination.edge = {
+                url: destination.edge?.url ?? "https://aktar-edge-team-backups.mert.workers.dev",
+                mode: destination.edge?.mode ?? "workersDev",
+                accountId: "0123456789abcdef",
+                worker: "aktar-edge-team-backups",
+                databaseId: "11111111-2222-3333-4444-555555555555",
+                version: "1.0.0",
+              };
+            }
+            await emit("destinations-changed");
+            if (cmd === "edge_remove") return null;
+            return { url: destination?.edge?.url ?? "", version: "1.0.0", mode: destination?.edge?.mode ?? "workersDev", turnstile: false };
+          })();
+        }
+        case "edge_forget": {
+          const destination = destinations.find((d) => d.id === args.destinationId);
+          if (destination) destination.edge = null;
+          emit("destinations-changed");
+          return null;
+        }
         case "cloudflare_check_token":
           return new Promise((resolve, reject) =>
             window.setTimeout(

@@ -1,0 +1,101 @@
+{
+  "comment": "Aktar Edge test vectors. Written by scripts/vectors.mjs in the edge repository; copy as is.",
+  "worker": {
+    "version": "1.0.0",
+    "schema": 1,
+    "sha256": "cbe4b79f23b48ed2818b9437b6c48c6b1e1bbfe3b7b532684051d1d579674555",
+    "bytes": 73557,
+    "compatibilityDate": "2026-12-01"
+  },
+  "edgeKey": "edge_test-vector-key-0000000000000000000000000000",
+  "linkKeyHex": "42f7dccc426fac6cc37cb4d6aa8440bb956d54458a4e01b447f954626b016003",
+  "links": [
+    {
+      "key": "2026/12/x7Kp2.png",
+      "expires": 1798761600,
+      "json": "{\"k\":\"2026/12/x7Kp2.png\",\"x\":1798761600}",
+      "payload": "eyJrIjoiMjAyNi8xMi94N0twMi5wbmciLCJ4IjoxNzk4NzYxNjAwfQ",
+      "sig": "qdQ9JwACCnyOqkqADlQEBA",
+      "token": "eyJrIjoiMjAyNi8xMi94N0twMi5wbmciLCJ4IjoxNzk4NzYxNjAwfQ.qdQ9JwACCnyOqkqADlQEBA",
+      "url": "https://files.example.com/_aktar/s/eyJrIjoiMjAyNi8xMi94N0twMi5wbmciLCJ4IjoxNzk4NzYxNjAwfQ.qdQ9JwACCnyOqkqADlQEBA/x7Kp2.png"
+    },
+    {
+      "key": "docs/Rapor Ekim 2026.pdf",
+      "expires": 1830297600,
+      "json": "{\"k\":\"docs/Rapor Ekim 2026.pdf\",\"x\":1830297600}",
+      "payload": "eyJrIjoiZG9jcy9SYXBvciBFa2ltIDIwMjYucGRmIiwieCI6MTgzMDI5NzYwMH0",
+      "sig": "5vysYWt3_GrutpsorD4wVg",
+      "token": "eyJrIjoiZG9jcy9SYXBvciBFa2ltIDIwMjYucGRmIiwieCI6MTgzMDI5NzYwMH0.5vysYWt3_GrutpsorD4wVg",
+      "url": "https://files.example.com/_aktar/s/eyJrIjoiZG9jcy9SYXBvciBFa2ltIDIwMjYucGRmIiwieCI6MTgzMDI5NzYwMH0.5vysYWt3_GrutpsorD4wVg/Rapor%20Ekim%202026.pdf"
+    },
+    {
+      "key": "tmp/30d/ğüşİöç/日本語 file.txt",
+      "expires": 4102444800,
+      "json": "{\"k\":\"tmp/30d/ğüşİöç/日本語 file.txt\",\"x\":4102444800}",
+      "payload": "eyJrIjoidG1wLzMwZC_En8O8xZ_EsMO2w6cv5pel5pys6KqeIGZpbGUudHh0IiwieCI6NDEwMjQ0NDgwMH0",
+      "sig": "79o_FONIUJTEEIID_aeKeg",
+      "token": "eyJrIjoidG1wLzMwZC_En8O8xZ_EsMO2w6cv5pel5pys6KqeIGZpbGUudHh0IiwieCI6NDEwMjQ0NDgwMH0.79o_FONIUJTEEIID_aeKeg",
+      "url": "https://files.example.com/_aktar/s/eyJrIjoidG1wLzMwZC_En8O8xZ_EsMO2w6cv5pel5pys6KqeIGZpbGUudHh0IiwieCI6NDEwMjQ0NDgwMH0.79o_FONIUJTEEIID_aeKeg/%E6%97%A5%E6%9C%AC%E8%AA%9E%20file.txt"
+    }
+  ],
+  "upload": {
+    "boundary": "aktar-edge-boundary-7d1f9c",
+    "metadata": {
+      "main_module": "aktar-edge.mjs",
+      "compatibility_date": "2026-12-01",
+      "bindings": [
+        {
+          "type": "d1",
+          "name": "DB",
+          "id": "11111111-2222-3333-4444-555555555555"
+        },
+        {
+          "type": "r2_bucket",
+          "name": "BUCKET",
+          "bucket_name": "aktar"
+        },
+        {
+          "type": "secret_text",
+          "name": "EDGE_KEY",
+          "text": "edge_test-vector-key-0000000000000000000000000000"
+        }
+      ]
+    },
+    "script": "export default { fetch() { return new Response(\"ok\"); } };\n",
+    "bodySha256": "aabe85dc7f687b2511429a3f7bf18c00845f7b553c5586debd116954eff6c52e"
+  },
+  "names": [
+    {
+      "bucket": "aktar",
+      "worker": "aktar-edge-aktar",
+      "database": "aktar-edge-aktar"
+    },
+    {
+      "bucket": "my.files-2026",
+      "worker": "aktar-edge-my-files-2026",
+      "database": "aktar-edge-my-files-2026"
+    },
+    {
+      "bucket": "a-very-long-bucket-name-that-goes-on-and-on-for-sixty-chars",
+      "worker": "aktar-edge-a-very-long-bucket-name-that-goes-on-and-on-for-sixt",
+      "database": "aktar-edge-a-very-long-bucket-name-that-goes-on-and-on-for-sixt"
+    },
+    {
+      "bucket": "x--y",
+      "worker": "aktar-edge-x-y",
+      "database": "aktar-edge-x-y"
+    }
+  ],
+  "limitedKeys": [
+    {
+      "random": "Q2xd8LmP0aZk3VbN7rT1yW",
+      "name": "report.pdf",
+      "key": "aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/report.pdf"
+    },
+    {
+      "random": "b7Hc2Jk9LmN4pQ6rS8tU0v",
+      "name": "Ekran Görüntüsü 1.png",
+      "key": "aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/Ekran Görüntüsü 1.png"
+    }
+  ]
+}

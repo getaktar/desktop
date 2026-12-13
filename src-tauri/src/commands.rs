@@ -320,6 +320,9 @@ pub fn save_destination(
         config.id = crate::util::new_id();
     }
     check_destination_hooks(&core, &config)?;
+    // Aktar Edge is set up, changed and removed by its own commands
+    // (`edge::commands`), never by the form.
+    config.edge = if is_new { None } else { core.destinations.find(Some(&config.id)).filter(|saved| saved.id == config.id).and_then(|saved| saved.edge) };
     config.sanitize();
     let saved_provider = (!is_new).then(|| short_link_provider_with_token(&core, &config.id)).flatten();
     // Read before saving replaces them: the old folder may be in another
@@ -576,6 +579,8 @@ pub fn duplicate_destination(core: Core, id: String) -> Result<DestinationConfig
         id: crate::util::new_id(),
         name: t!("{0} Copy", original.name),
         is_default: false,
+        // Its edge key is the original's; the copy sets up its own.
+        edge: None,
         ..original.clone()
     };
     credentials::save(&credentials, &copy.id).map_err(|error| error.to_string())?;
@@ -614,7 +619,8 @@ pub async fn create_transfer(core: Core<'_>, destination_id: String, include_syn
     let sync = include_sync.unwrap_or(false).then(|| crate::sync::grant_for(&core, &destination.id)).flatten();
     tauri::async_runtime::spawn_blocking(move || {
         let credentials = credentials::load(&destination.id).map_err(|error| error.to_string())?;
-        let payload = transfer::TransferPayload { destination, credentials, custom_template, sync };
+        let edge_key = destination.edge.as_ref().and_then(|_| credentials::load_edge_key(&destination.id));
+        let payload = transfer::TransferPayload { destination, credentials, custom_template, sync, edge_key };
         let code = transfer::generate_code();
         let link = transfer::seal(&payload, &code)?;
         Ok(TransferShare { link, code: transfer::display_code(&code) })
@@ -651,6 +657,7 @@ pub fn import_destination(
     mut config: DestinationConfig,
     credentials: StorageCredentials,
     custom_template: Option<String>,
+    edge_key: Option<String>,
 ) -> Result<DestinationConfig, String> {
     let Ok(id) = uuid::Uuid::parse_str(config.id.trim()) else {
         return Err(t!("This isn’t an Aktar transfer link."));
@@ -677,6 +684,15 @@ pub fn import_destination(
         keys.short_link_token = short_link_token;
         credentials::save(&keys, &saved.id).map_err(|error| error.to_string())?;
     }
+    // Aktar Edge's key comes with its Edge; without Edge none is kept.
+    let edge = core.destinations.find(Some(&saved.id)).and_then(|stored| stored.edge);
+    match edge_key.filter(|key| crate::edge::is_edge_key(key)) {
+        Some(key) if edge.is_some() => credentials::save_edge_key(&saved.id, &key).map_err(|error| error.to_string())?,
+        _ if edge.is_none() => {
+            let _ = credentials::delete_edge_key(&saved.id);
+        }
+        _ => {}
+    }
     if let Some(template) = custom_template.filter(|template| custom && !template.is_empty()) {
         if core.settings.get().custom_template == Settings::default().custom_template {
             core.settings.update(|settings| settings.custom_template = template);
@@ -690,8 +706,10 @@ pub fn import_destination(
 
 /// "Open Cloudflare": the token page with the permissions filled in.
 #[tauri::command]
-pub fn open_cloudflare_token_page(app: AppHandle) -> Result<(), String> {
-    app.opener().open_url(cloudflare_setup::token_url(), None::<&str>).map_err(|error| error.to_string())
+pub fn open_cloudflare_token_page(app: AppHandle, edge: Option<bool>) -> Result<(), String> {
+    // "Also set up Aktar Edge": the Edge template, a superset of R2's.
+    let url = if edge.unwrap_or(false) { crate::edge::installer::token_url() } else { cloudflare_setup::token_url() };
+    app.opener().open_url(url, None::<&str>).map_err(|error| error.to_string())
 }
 
 #[derive(Serialize)]

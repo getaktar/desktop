@@ -105,6 +105,7 @@ import { HookEditor } from "./HookEditor";
 import { emptyPageLook, hasPageLookProblem, pageLookDraft, PageLookFormSection, pageThemeConfig, type PageLookDraft } from "./PageLookFormSection";
 import { ShortcutRecorder } from "./ShortcutRecorder";
 import { ShortLinksFormSection } from "./ShortLinksFormSection";
+import { EdgeFormSection } from "./EdgeFormSection";
 import {
   MoreDestinationsFormSection,
   UploadProviderFormSection,
@@ -243,6 +244,7 @@ type AdvancedSection =
   | "watermark"
   | "pageLook"
   | "shortLinks"
+  | "edge"
   | "processing";
 
 const advancedOrder: AdvancedSection[] = [
@@ -258,6 +260,7 @@ const advancedOrder: AdvancedSection[] = [
   "watermark",
   "pageLook",
   "shortLinks",
+  "edge",
   "processing",
 ];
 
@@ -287,6 +290,8 @@ function advancedTitle(section: AdvancedSection, t: Translate): string {
       return t("Page Look");
     case "shortLinks":
       return t("Short Links");
+    case "edge":
+      return "Aktar Edge";
     case "processing":
       return t("Processing");
   }
@@ -695,6 +700,10 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
         return capabilities.keys;
       case "shortLinks":
         return capabilities.keys;
+      case "edge":
+        // Set up for R2 (others come with moving buckets); shown wherever
+        // a saved one already has it.
+        return isS3 && (preset === "cloudflareR2" || Boolean(existing?.edge));
       default:
         return true;
     }
@@ -733,6 +742,8 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
         return JSON.stringify(pageLook) !== JSON.stringify(emptyPageLook);
       case "shortLinks":
         return shortLinks.providerId !== null;
+      case "edge":
+        return Boolean(existing?.edge);
       case "processing":
         return (
           imageFormat !== "original" ||
@@ -816,6 +827,8 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
         : null,
     githubBranch: kind === "github" ? more.githubBranch.trim() || null : null,
     immichLinks: kind === "immich" && more.immichLinks !== "page" ? more.immichLinks : null,
+    // Rust keeps the saved one; Edge has its own commands.
+    edge: existing?.edge ?? null,
   });
 
   /** Null when it claims nothing, so uploads only come here when picked. */
@@ -2184,6 +2197,12 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
                 </Text>
               </div>
               </div>
+
+              {isS3 && (
+                <div className="form-pane" hidden={!showsPane("edge")}>
+                  <EdgeFormSection destinationId={existing?.id ?? null} />
+                </div>
+              )}
 
               <div className="form-pane" hidden={!showsPane("shortLinks")}>
               <ShortLinksFormSection

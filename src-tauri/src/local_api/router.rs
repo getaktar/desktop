@@ -6,7 +6,7 @@
 //! ```text
 //! GET    /v1/status
 //! GET    /v1/tokens                                        (full access only; [{id, name, access, createdAt, lastUsedAt, isDefault}])
-//! GET    /v1/destinations
+//! GET    /v1/destinations                                  (each with "edge": {url, mode, version} or null)
 //! GET    /v1/uploads?query=&destinationId=&limit=&tag=&collectionId=&starred=1
 //! PATCH  /v1/uploads/{id}                                  {"starred", "note", "addTags", "removeTags", "addCollections", "removeCollections"}
 //! GET    /v1/tags                                          ([{id, name, color, count}])
@@ -1263,6 +1263,23 @@ struct DestinationDto {
     upload_provider: Option<String>,
     /// What the destination can do, so clients hide what it can't.
     capabilities: CapabilitiesDto,
+    /// Aktar Edge (the Mac repo's docs/aktar-edge.md), null without it.
+    /// Never the key.
+    edge: Option<EdgeDto>,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+struct EdgeDto {
+    url: String,
+    mode: crate::edge::EdgeMode,
+    version: Option<String>,
+}
+
+impl EdgeDto {
+    fn new(destination: &DestinationConfig) -> Option<Self> {
+        let edge = destination.edge.as_ref()?;
+        Some(EdgeDto { url: edge.url.clone(), mode: edge.mode, version: edge.version.clone() })
+    }
 }
 
 /// A destination's capabilities (with what its settings change) in
@@ -1332,6 +1349,7 @@ fn destination_dto(core: &SharedCore, destination: &DestinationConfig) -> Destin
         hooks: destination.enabled_hooks().len(),
         upload_provider: destination.upload_provider.clone(),
         capabilities: CapabilitiesDto::new(destination),
+        edge: EdgeDto::new(destination),
     }
 }
 
@@ -1674,6 +1692,7 @@ mod tests {
                 hooks: 0,
                 upload_provider: destination.upload_provider.clone(),
                 capabilities: CapabilitiesDto::new(destination),
+                edge: EdgeDto::new(destination),
             })
             .unwrap()
         };
@@ -1705,6 +1724,13 @@ mod tests {
         let mut imgur = destination("customHTTP");
         imgur.upload_provider = Some("imgur".into());
         assert_eq!(dto(&imgur)["uploadProvider"], "imgur");
+        // Aktar Edge: null without it, its address, mode and version with
+        // it, never the key.
+        assert_eq!(s3["edge"], serde_json::Value::Null);
+        let mut edged = destination("cloudflareR2");
+        edged.edge = Some(crate::edge::tests::sample());
+        let edge = dto(&edged)["edge"].clone();
+        assert_eq!(edge, serde_json::json!({ "url": "https://files.example.com", "mode": "route", "version": "1.0.0" }));
     }
 
     #[test]

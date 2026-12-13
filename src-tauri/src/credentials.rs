@@ -1,6 +1,6 @@
 //! Secrets (Access Key ID, Secret Access Key, session token, the Cloudflare
-//! and link shortener tokens, the local API token and the VirusTotal API
-//! key) live only in Windows Credential Manager (the Secret Service on
+//! and link shortener tokens, the local API token, the VirusTotal API key
+//! and Aktar Edge keys) live only in Windows Credential Manager (the Secret Service on
 //! Linux), never in the JSON config or the SQLite history.
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,9 @@ const SYNC_ACCOUNT: &str = "key";
 /// The VirusTotal API key received files are checked with.
 const VIRUS_TOTAL_SERVICE: &str = "com.getaktar.windows.virustotal";
 const VIRUS_TOTAL_ACCOUNT: &str = "apiKey";
+/// Aktar Edge keys (the Mac repo's docs/aktar-edge.md, "The edge key"):
+/// one item per destination, user = the destination's id.
+const EDGE_SERVICE: &str = "com.getaktar.windows.edge";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,6 +229,23 @@ pub fn save_virus_total_key(key: &str) -> Result<(), CredentialError> {
     }
     entry.set_password(key)?;
     Ok(())
+}
+
+/// The destination's Aktar Edge key, or none when it has none here.
+pub fn load_edge_key(destination_id: &str) -> Option<String> {
+    entry(EDGE_SERVICE, destination_id).ok()?.get_password().ok().filter(|key| !key.is_empty())
+}
+
+pub fn save_edge_key(destination_id: &str, key: &str) -> Result<(), CredentialError> {
+    entry(EDGE_SERVICE, destination_id)?.set_password(key)?;
+    Ok(())
+}
+
+pub fn delete_edge_key(destination_id: &str) -> Result<(), CredentialError> {
+    match entry(EDGE_SERVICE, destination_id)?.delete_credential() {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub fn delete_sync_key() -> Result<(), CredentialError> {

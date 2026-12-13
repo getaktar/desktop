@@ -93,6 +93,8 @@ pub struct Core {
     pub transcripts: crate::transcripts::Transcripts,
     /// Link health (`link_health`): the shared links' last known states.
     pub link_health: crate::link_health::LinkHealth,
+    /// Aktar Edge: where each destination is in its Worker's events.
+    pub edge_events: crate::edge::events::EventState,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -138,6 +140,7 @@ impl Core {
             captures: crate::captures::CaptureStore::new(local_data_dir.join("Captures")),
             transcripts: crate::transcripts::Transcripts::new(local_data_dir.join("Transcripts")),
             link_health,
+            edge_events: crate::edge::events::EventState::load(&local_data_dir),
         }))
     }
 

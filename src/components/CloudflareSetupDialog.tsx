@@ -1,5 +1,6 @@
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -17,7 +18,7 @@ import {
 import { CheckmarkCircleFilled, CheckmarkRegular, CircleRegular, DismissCircleFilled, OpenRegular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 
-import { api, errorMessage, type CloudflareItem, type ConnectionResult, type DestinationConfig } from "../lib/api";
+import { api, errorMessage, type CloudflareItem, type ConnectionResult, type DestinationConfig, type EdgeSetupResult } from "../lib/api";
 import { providerName } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ConnectionTestResult } from "./ConnectionTestResult";
@@ -26,7 +27,7 @@ import { isLinux } from "../lib/platform";
 type Step = "token" | "options" | "publicLink" | "working" | "saved";
 
 /** What the setup does once it runs, in order. */
-type Stage = "bucket" | "publicLink" | "save";
+type Stage = "bucket" | "publicLink" | "save" | "edge";
 type StageState = "running" | "done" | "failed";
 
 const STAGES: Stage[] = ["bucket", "publicLink", "save"];
@@ -90,6 +91,11 @@ export function CloudflareSetupDialog({
   const [zoneId, setZoneId] = useState("");
   const [subdomain, setSubdomain] = useState("files");
   const [name, setName] = useState("Cloudflare R2");
+  /** "Also set up Aktar Edge": the Edge token template, and its setup
+   * once the destination is saved. */
+  const [alsoEdge, setAlsoEdge] = useState(false);
+  const [edgeResult, setEdgeResult] = useState<EdgeSetupResult | null>(null);
+  const [edgeError, setEdgeError] = useState<string | null>(null);
 
   const [progress, setProgress] = useState<Partial<Record<Stage, StageState>>>({});
   const [setupError, setSetupError] = useState<string | null>(null);
@@ -125,6 +131,9 @@ export function CloudflareSetupDialog({
     setZoneId("");
     setSubdomain("files");
     setName("Cloudflare R2");
+    setAlsoEdge(false);
+    setEdgeResult(null);
+    setEdgeError(null);
     setProgress({});
     setSetupError(null);
     setSaved(null);
@@ -257,6 +266,21 @@ export function CloudflareSetupDialog({
       stage = "save";
       mark("save", "running");
       const destination = await api.cloudflareSaveDestination(trimmedToken, tokenId, accountId, bucket, baseURL, name.trim(), domain !== null);
+      mark("save", "done");
+      if (alsoEdge) {
+        // The destination is saved either way; a failure here is said on
+        // the last step, and Edge can be set up again from the form.
+        stage = "edge";
+        mark("edge", "running");
+        try {
+          const edge = await api.edgeInstall(destination.id, trimmedToken, accountId);
+          if (isCurrent()) setEdgeResult(edge);
+          mark("edge", "done");
+        } catch (error) {
+          mark("edge", "failed");
+          if (isCurrent()) setEdgeError(errorMessage(error));
+        }
+      }
       if (!isCurrent()) return;
       setSaved(destination);
       setStep("saved");
@@ -298,6 +322,8 @@ export function CloudflareSetupDialog({
         return t("Turn on public links");
       case "save":
         return t("Save and test the destination");
+      case "edge":
+        return t("Set Up Aktar Edge");
     }
   };
 
@@ -356,16 +382,30 @@ export function CloudflareSetupDialog({
                 </Text>
                 <div className="cloudflare-section">
                   <Text weight="semibold">{t("1. Create a token")}</Text>
+                  <Checkbox
+                    checked={alsoEdge}
+                    label={t("Also set up Aktar Edge")}
+                    onChange={(_, data) => setAlsoEdge(data.checked === true)}
+                  />
                   <div>
-                    <Button icon={<OpenRegular />} onClick={() => api.openCloudflareTokenPage().catch(() => {})}>
+                    <Button icon={<OpenRegular />} onClick={() => api.openCloudflareTokenPage(alsoEdge).catch(() => {})}>
                       {t("Open Cloudflare")}
                     </Button>
                   </div>
                   <Text size={200} className="secondary">
-                    {t(
-                      "The permissions are already filled in (R2 Storage: Edit, Zone: Read). Scroll down, select Continue to summary, then Create Token, and copy the token.",
-                    )}
+                    {alsoEdge
+                      ? t(
+                          "The permissions are already filled in (Workers Scripts, Workers Routes, D1, R2 Storage, Zone and Turnstile). Scroll down, select Continue to summary, then Create Token, and copy the token.",
+                        )
+                      : t(
+                          "The permissions are already filled in (R2 Storage: Edit, Zone: Read). Scroll down, select Continue to summary, then Create Token, and copy the token.",
+                        )}
                   </Text>
+                  {alsoEdge && (
+                    <Text size={200} className="secondary">
+                      {t("Counts, download limits, longer private links and comments, run by a Worker in your own Cloudflare account.")}
+                    </Text>
+                  )}
                 </div>
                 <div className="cloudflare-section">
                   <Text weight="semibold">{t("2. Paste it")}</Text>
@@ -489,7 +529,7 @@ export function CloudflareSetupDialog({
             )}
             {step === "working" && (
               <DialogContent className="dialog-stack">
-                {STAGES.map((stage) => (
+                {(alsoEdge ? [...STAGES, "edge" as const] : STAGES).map((stage) => (
                   <div key={stage} className="cloudflare-stage">
                     {stageIcon(progress[stage])}
                     <Text>{stageTitle(stage)}</Text>
@@ -508,6 +548,18 @@ export function CloudflareSetupDialog({
                 <Text size={200} className="secondary break">
                   {`${providerName(saved.preset, t)} · ${saved.bucket} · ${saved.publicBaseURL}`}
                 </Text>
+                {edgeResult && (
+                  <Text size={200} className="break">
+                    {`${t("Aktar Edge is set up.")} ${edgeResult.url} · ${
+                      edgeResult.mode === "route" ? t("Views of every link are counted.") : t("Views are counted for share pages and links made with Edge.")
+                    }`}
+                  </Text>
+                )}
+                {edgeError && (
+                  <Text size={200} className="text-error break">
+                    {t("Aktar Edge couldn’t be set up: {0}", edgeError)}
+                  </Text>
+                )}
                 {isTesting ? (
                   <Spinner size="tiny" labelPosition="after" label={t("Testing…")} className="import-testing" />
                 ) : (
@@ -562,7 +614,7 @@ export function CloudflareSetupDialog({
 
 /** "✓ API token - 2 Bucket - 3 Public link - 4 Test": done steps are
  * filled, the current one is ringed in the accent colour. */
-function SetupStepper({ titles, current }: { titles: string[]; current: number }) {
+export function SetupStepper({ titles, current }: { titles: string[]; current: number }) {
   return (
     <ol className="setup-stepper">
       {titles.map((title, index) => (

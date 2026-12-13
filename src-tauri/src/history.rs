@@ -1174,6 +1174,7 @@ mod tests {
             page_theme: None,
             mirrors: None,
             fallback: None,
+            edge: None,
         }
     }
 

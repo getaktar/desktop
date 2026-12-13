@@ -177,6 +177,7 @@ pub fn destination(name: &str, account: &str, bucket: &str, public_base_url: &st
         page_theme: None,
         mirrors: None,
         fallback: None,
+        edge: None,
     }
 }
 

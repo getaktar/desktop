@@ -1,0 +1,257 @@
+//! The Worker's API (docs/aktar-edge.md, "Worker API"): the public
+//! `/_aktar/v1/info`, and the admin requests under `/_aktar/v1/admin/`
+//! with the edge key as the bearer token. The key only goes into the
+//! Authorization header, never into a message or the log.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::t;
+
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What `/_aktar/v1/info` says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Info {
+    pub app: String,
+    pub version: String,
+    #[serde(default)]
+    pub schema: u32,
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+/// The Worker's settings (`GET status`'s `config`, `PUT config`'s answer).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    #[serde(default)]
+    pub notify_url: Option<String>,
+    #[serde(default)]
+    pub notify_format: Option<String>,
+    #[serde(default)]
+    pub notify_kinds: Vec<String>,
+    #[serde(default)]
+    pub turnstile_site_key: Option<String>,
+    #[serde(default)]
+    pub has_turnstile_secret: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    #[serde(default)]
+    pub keys: u64,
+    #[serde(default)]
+    pub last_event: i64,
+    #[serde(default)]
+    pub open_limits: u64,
+    #[serde(default)]
+    pub comments: u64,
+    #[serde(default)]
+    pub redirects: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub version: String,
+    #[serde(default)]
+    pub features: Vec<String>,
+    #[serde(default)]
+    pub r2: bool,
+    #[serde(default)]
+    pub config: Config,
+    #[serde(default)]
+    pub counts: Counts,
+}
+
+/// A key's counts (`POST stats`).
+#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyStats {
+    #[serde(default)]
+    pub views: u64,
+    #[serde(default)]
+    pub downloads: u64,
+    #[serde(default)]
+    pub bots: u64,
+    #[serde(default)]
+    pub first_at: Option<i64>,
+    #[serde(default)]
+    pub last_at: Option<i64>,
+}
+
+/// One of the Worker's events (`GET events`).
+#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub id: i64,
+    pub kind: String,
+    pub key: String,
+    #[serde(default)]
+    pub at: i64,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// The most keys one `POST stats` takes.
+#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
+pub const STATS_BATCH: usize = 500;
+/// The most events one `GET events` answers.
+#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
+pub const EVENTS_BATCH: usize = 500;
+
+/// Talks to one Worker.
+pub struct Admin {
+    base: String,
+    key: String,
+    client: reqwest::Client,
+}
+
+impl Admin {
+    pub fn new(base: &str, key: &str) -> Result<Self, String> {
+        let client = crate::http::client_builder().timeout(TIMEOUT).build().map_err(|error| error.to_string())?;
+        Ok(Self { base: base.trim_end_matches('/').to_string(), key: key.to_string(), client })
+    }
+
+    pub async fn status(&self) -> Result<Status, String> {
+        decode(self.send(reqwest::Method::GET, "status", None).await?)
+    }
+
+    /// Partial update: fields left out stay as they are, null clears.
+    pub async fn put_config(&self, fields: Value) -> Result<Config, String> {
+        decode(self.send(reqwest::Method::PUT, "config", Some(fields)).await?)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
+    /// Counts for `keys`; keys without any are left out. Sent in batches
+    /// of `STATS_BATCH`.
+    pub async fn stats(&self, keys: &[String]) -> Result<HashMap<String, KeyStats>, String> {
+        let mut all = HashMap::new();
+        for chunk in keys.chunks(STATS_BATCH) {
+            let mut answer = self.send(reqwest::Method::POST, "stats", Some(json!({ "keys": chunk }))).await?;
+            let stats: HashMap<String, KeyStats> = serde_json::from_value(answer.get_mut("stats").map(Value::take).unwrap_or_default()).unwrap_or_default();
+            all.extend(stats);
+        }
+        Ok(all)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
+    /// Events after `since`, oldest first, and the last id.
+    pub async fn events(&self, since: i64, limit: usize) -> Result<(Vec<Event>, i64), String> {
+        let path = format!("events?since={}&limit={}", since.max(0), limit.clamp(1, EVENTS_BATCH));
+        let answer = self.send(reqwest::Method::GET, &path, None).await?;
+        let events: Vec<Event> = answer["events"].as_array().into_iter().flatten().filter_map(|event| serde_json::from_value(event.clone()).ok()).collect();
+        let last = answer["last"].as_i64().unwrap_or_else(|| events.last().map_or(since, |event| event.id));
+        Ok((events, last))
+    }
+
+    async fn send(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<Value, String> {
+        let mut request = self.client.request(method, format!("{}/_aktar/v1/admin/{route}", self.base)).bearer_auth(&self.key);
+        if let Some(body) = body {
+            request = request.header("Content-Type", "application/json").body(body.to_string());
+        }
+        let response = request.send().await.map_err(|_| unreachable())?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(|_| unreachable())?;
+        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if status.is_success() {
+            return Ok(value);
+        }
+        Err(error_message(status.as_u16(), &value))
+    }
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|_| t!("Aktar Edge answered: {0}", "?"))
+}
+
+/// The apps' own text for the common answers (docs/aktar-edge.md, "Worker
+/// API"): a refused key, else the Worker's English message.
+pub fn error_message(status: u16, body: &Value) -> String {
+    if status == 401 {
+        return t!("The edge key was refused. Set up Edge again to make a new one.");
+    }
+    let message = body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
+    t!("Aktar Edge answered: {0}", message)
+}
+
+pub fn unreachable() -> String {
+    t!("Aktar Edge can’t be reached right now.")
+}
+
+/// `GET <base>/_aktar/v1/info`, which needs no key. Only an answer from
+/// an Aktar Edge Worker counts.
+pub async fn info(base: &str) -> Result<Info, String> {
+    let client = crate::http::client_builder().timeout(TIMEOUT).build().map_err(|error| error.to_string())?;
+    let response = client.get(format!("{}/_aktar/v1/info", base.trim_end_matches('/'))).send().await.map_err(|error| error.without_url().to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {}", status.as_u16()));
+    }
+    let bytes = response.bytes().await.map_err(|error| error.without_url().to_string())?;
+    let info: Info = serde_json::from_slice(&bytes).map_err(|_| t!("This address doesn’t answer like Aktar Edge."))?;
+    if info.app != super::APP_NAME {
+        return Err(t!("This address doesn’t answer like Aktar Edge."));
+    }
+    Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::test_server::{requests, serve, Reply};
+
+    #[tokio::test]
+    async fn sends_the_key_and_reads_the_answers() {
+        let (base, log) = serve(|request| match (request.method.as_str(), request.path()) {
+            ("GET", "/_aktar/v1/info") => Reply::json(200, r#"{"app":"aktar-edge","version":"1.0.0","schema":1,"features":["stats"]}"#),
+            _ if request.header("authorization") != Some("Bearer edge_secret-key-for-tests") => Reply::json(401, r#"{"error":"Wrong or missing edge key."}"#),
+            ("GET", "/_aktar/v1/admin/status") => Reply::json(
+                200,
+                r#"{"app":"aktar-edge","version":"1.0.0","schema":1,"features":[],"r2":true,"config":{"notifyUrl":null,"notifyFormat":"json","notifyKinds":["first_view"],"turnstileSiteKey":null,"hasTurnstileSecret":false},"counts":{"keys":3,"lastEvent":42,"openLimits":0,"comments":0,"redirects":0}}"#,
+            ),
+            ("POST", "/_aktar/v1/admin/stats") => Reply::json(200, r#"{"stats":{"a.png":{"views":5,"downloads":2,"bots":1,"firstAt":1700000000,"lastAt":1700000100}}}"#),
+            ("GET", "/_aktar/v1/admin/events") => Reply::json(200, r#"{"events":[{"id":43,"kind":"first_view","key":"a.png","at":1,"country":"TR","detail":null},{"id":44,"kind":"weird"}],"last":44}"#),
+            ("PUT", "/_aktar/v1/admin/config") => Reply::json(400, r#"{"error":"notifyUrl must be an https URL"}"#),
+            _ => Reply::json(404, "{}"),
+        })
+        .await;
+        assert_eq!(info(&base).await.unwrap().version, "1.0.0");
+        let admin = Admin::new(&base, "edge_secret-key-for-tests").unwrap();
+        let status = admin.status().await.unwrap();
+        assert_eq!(status.counts.last_event, 42);
+        assert_eq!(status.config.notify_kinds, ["first_view"]);
+        let stats = admin.stats(&["a.png".into(), "b.png".into()]).await.unwrap();
+        assert_eq!(stats["a.png"].views, 5);
+        assert!(!stats.contains_key("b.png"));
+        let (events, last) = admin.events(42, 500).await.unwrap();
+        // One without its fields is left out.
+        assert_eq!((events.len(), last), (1, 44));
+        assert_eq!(events[0].country.as_deref(), Some("TR"));
+        let refused = admin.put_config(json!({ "notifyUrl": "http://x" })).await.unwrap_err();
+        assert!(refused.contains("notifyUrl must be an https URL"), "{refused}");
+        let wrong = Admin::new(&base, "edge_other").unwrap().status().await.unwrap_err();
+        assert_eq!(wrong, t!("The edge key was refused. Set up Edge again to make a new one."));
+        let sent = requests(&log);
+        let stats_request = sent.iter().find(|request| request.path().ends_with("/stats")).unwrap();
+        assert_eq!(stats_request.json(), json!({ "keys": ["a.png", "b.png"] }));
+        assert!(sent.iter().find(|request| request.path().ends_with("/events")).unwrap().target.ends_with("since=42&limit=500"));
+        // The key is never in a URL.
+        assert!(sent.iter().all(|request| !request.target.contains("secret")));
+    }
+
+    #[tokio::test]
+    async fn info_must_come_from_aktar_edge() {
+        let (base, _) = serve(|_| Reply::json(200, r#"{"app":"something","version":"1"}"#)).await;
+        assert!(info(&base).await.is_err());
+    }
+}

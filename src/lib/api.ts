@@ -30,6 +30,8 @@ export const events = {
   pcloudSignedIn: "pcloud-signed-in",
   /** The Library should select an upload (`takeLibraryReveal`). */
   libraryReveal: "library-reveal",
+  /** A step of an Aktar Edge setup, update or removal (`EdgeProgress`). */
+  edgeProgress: "edge-progress",
 } as const;
 
 /** The payload of `events.pcloudSignedIn`. */
@@ -342,6 +344,73 @@ export interface DestinationConfig {
   mirrors?: string[] | null;
   /** "If an Upload Fails, Use": another destination's id. */
   fallback?: string | null;
+  /** Aktar Edge, when it's set up (the Mac repo's docs/aktar-edge.md).
+   * Only its own commands change it; the form sends it back untouched and
+   * Rust keeps the saved one. */
+  edge?: EdgeSettings | null;
+}
+
+/** How Aktar Edge is reached: a route on the destination's own domain, or
+ * the Worker's workers.dev address. */
+export type EdgeMode = "route" | "workersDev";
+
+/** A destination's `edge` object. */
+export interface EdgeSettings {
+  url: string;
+  mode: EdgeMode;
+  accountId: string;
+  worker: string;
+  databaseId: string;
+  zoneId?: string | null;
+  routeId?: string | null;
+  turnstileSiteKey?: string | null;
+  version?: string | null;
+  /** Which events become notifications; a missing field is on. */
+  notify?: { firstView?: boolean | null; limit?: boolean | null; comments?: boolean | null } | null;
+  comments?: boolean | null;
+  linkDays?: number | null;
+}
+
+/** Why the setup picked its mode. */
+export type EdgeModeReason = "ownDomain" | "r2Dev" | "notOnCloudflare" | "hasPath" | "noPublicUrl";
+
+/** What Set Up Aktar Edge will do with the pasted token. */
+export interface EdgePlan {
+  accounts: CloudflareItem[];
+  accountId: string;
+  mode: EdgeMode;
+  reason: EdgeModeReason;
+  host: string | null;
+  zone: CloudflareItem | null;
+  worker: string;
+}
+
+export interface EdgeSetupResult {
+  url: string;
+  version: string | null;
+  mode: EdgeMode;
+  turnstile: boolean;
+}
+
+export type EdgeStage = "database" | "worker" | "reach" | "turnstile" | "check" | "save";
+export type EdgeStageState = "running" | "done" | "failed" | "skipped";
+
+/** The payload of `events.edgeProgress`. */
+export interface EdgeProgress {
+  stage: EdgeStage;
+  state: EdgeStageState;
+}
+
+/** The Aktar Edge section's state line. */
+export interface EdgeHealth {
+  version: string | null;
+  bundledVersion: string;
+  state: "upToDate" | "updateAvailable" | "newerThanApp" | "unknown";
+  /** Set when Edge doesn't answer. */
+  error: string | null;
+  features: string[];
+  /** The edge key is on this PC. */
+  hasKey: boolean;
 }
 
 /** The presets a page look can start from; "" is the default. */
@@ -1396,6 +1465,8 @@ export interface TransferPayload {
   customTemplate: string | null;
   /** History Sync's group, epoch and key, when the sender included it. */
   sync?: { id: string; epoch: number; key: string } | null;
+  /** The destination's Aktar Edge key, when it has Edge. */
+  edgeKey?: string | null;
 }
 
 /** "Set Up Cloudflare R2": a Cloudflare account or zone (domain). */
@@ -1514,11 +1585,12 @@ export const api = {
   openTransfer: (link: string, code: string) => invoke<TransferPayload>("open_transfer", { link, code }),
   /** Saves an imported destination and its keys under its own ID, adding
    * it or updating the one here with that ID. Resolves to it as saved. */
-  importDestination: (config: DestinationConfig, credentials: StorageCredentials, customTemplate: string | null) =>
-    invoke<DestinationConfig>("import_destination", { config, credentials, customTemplate }),
+  importDestination: (config: DestinationConfig, credentials: StorageCredentials, customTemplate: string | null, edgeKey: string | null = null) =>
+    invoke<DestinationConfig>("import_destination", { config, credentials, customTemplate, edgeKey }),
   /** "Set Up Cloudflare R2". The token is only sent to Cloudflare and used
    * for the keys; Rust never keeps it. */
-  openCloudflareTokenPage: () => invoke<void>("open_cloudflare_token_page"),
+  /** With `edge`, the Aktar Edge template (a superset of R2's). */
+  openCloudflareTokenPage: (edge = false) => invoke<void>("open_cloudflare_token_page", { edge }),
   cloudflareCheckToken: (token: string) => invoke<CloudflareToken>("cloudflare_check_token", { token }),
   cloudflareAccount: (token: string, accountId: string) =>
     invoke<CloudflareAccount>("cloudflare_account", { token, accountId }),
@@ -1544,6 +1616,19 @@ export const api = {
     ownDomain: boolean,
   ) =>
     invoke<DestinationConfig>("cloudflare_save_destination", { token, tokenId, accountId, bucket, publicBaseUrl, name, ownDomain }),
+  /** Aktar Edge (docs/aktar-edge.md, E0). The token only passes through;
+   * the edge key never comes to a window. */
+  edgeOpenTokenPage: () => invoke<void>("edge_open_token_page"),
+  edgeOpenWorkersDashboard: () => invoke<void>("edge_open_workers_dashboard"),
+  edgePlan: (destinationId: string, token: string, accountId: string | null) =>
+    invoke<EdgePlan>("edge_plan", { destinationId, token, accountId }),
+  edgeInstall: (destinationId: string, token: string, accountId: string | null) =>
+    invoke<EdgeSetupResult>("edge_install", { destinationId, token, accountId }),
+  edgeUpdate: (destinationId: string, token: string) => invoke<EdgeSetupResult>("edge_update", { destinationId, token }),
+  edgeRemove: (destinationId: string, token: string, deleteData: boolean) =>
+    invoke<void>("edge_remove", { destinationId, token, deleteData }),
+  edgeForget: (destinationId: string) => invoke<void>("edge_forget", { destinationId }),
+  edgeHealth: (destinationId: string) => invoke<EdgeHealth>("edge_health", { destinationId }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
   /** Why a custom uploader can't be saved (the Request URL, then the

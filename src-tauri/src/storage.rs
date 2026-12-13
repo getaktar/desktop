@@ -20,7 +20,7 @@ mod rest;
 pub mod scp;
 pub mod sftp;
 #[cfg(test)]
-mod test_server;
+pub(crate) mod test_server;
 mod webdav;
 
 pub use backend::{backend, Backend};
@@ -1603,6 +1603,7 @@ mod tests {
             page_theme: None,
             mirrors: None,
             fallback: None,
+            edge: None,
         }
     }
 
@@ -1753,6 +1754,7 @@ mod live_tests {
             page_theme: None,
             mirrors: None,
             fallback: None,
+            edge: None,
         };
         // Moto takes any key unless it's started with authentication on.
         let credentials = StorageCredentials {

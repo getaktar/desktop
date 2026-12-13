@@ -104,6 +104,12 @@ pub struct TransferPayload {
     /// the passphrase. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<crate::sync::SyncGrant>,
+    /// The destination's Aktar Edge key (the Mac repo's docs/aktar-edge.md,
+    /// "The edge key"), sent next to the keys as `credentials.edgeKey`
+    /// when the destination has Edge, so the other device can show counts
+    /// and make Edge links. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_key: Option<String>,
 }
 
 // MARK: - Transfer code
@@ -292,6 +298,11 @@ fn encode_payload(payload: &TransferPayload, now: i64) -> Vec<u8> {
             credentials["shortLinkToken"] = token.into();
         }
     }
+    if payload.destination.edge.is_some() {
+        if let Some(key) = payload.edge_key.as_deref().filter(|key| crate::edge::is_edge_key(key)) {
+            credentials["edgeKey"] = key.into();
+        }
+    }
     let mut root = json!({
         "v": format_version(&payload.destination),
         "destination": destination,
@@ -438,6 +449,9 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         // Local ids (docs/mirror-destinations.md): never in a transfer.
         mirrors: None,
         fallback: None,
+        // Optional; an older app leaves it out (docs/aktar-edge.md).
+        // Dropped by `sanitize` when it can't be right.
+        edge: object.get("edge").cloned().and_then(|value| serde_json::from_value(value).ok()),
     };
     // Values this app doesn't offer (a "Delete after" or link duration)
     // are dropped, the same as in destinations.json.
@@ -455,7 +469,9 @@ fn decode_payload(data: &[u8], now: i64) -> Result<TransferPayload, TransferErro
         // SFTP: an encrypted private key's passphrase, as it was typed.
         key_passphrase: string(keys.get("keyPassphrase")).filter(|_| matches!(destination.kind(), StorageKind::Sftp | StorageKind::Scp)),
     };
-    Ok(TransferPayload { destination, credentials, custom_template: string(root.get("customTemplate")), sync: sync_grant(root.get("sync")) })
+    // Only along with the Edge it's for.
+    let edge_key = destination.edge.as_ref().and_then(|_| trimmed(keys.get("edgeKey"))).filter(|key| crate::edge::is_edge_key(key));
+    Ok(TransferPayload { destination, credentials, custom_template: string(root.get("customTemplate")), sync: sync_grant(root.get("sync")), edge_key })
 }
 
 /// A destination's "After Upload" hooks: its webhooks. Scripts stay behind:
@@ -679,6 +695,7 @@ mod tests {
         destination.object_path_template = " {uuid}.{ext} ".into();
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials {
                 access_key_id: " AKID ".into(),
@@ -794,7 +811,7 @@ mod tests {
             short_link_token: Some("short-secret".into()),
             key_passphrase: None,
         };
-        let payload = TransferPayload { destination: destination.clone(), credentials, custom_template: None, sync: None };
+        let payload = TransferPayload { destination: destination.clone(), credentials, custom_template: None, sync: None, edge_key: None };
         let plaintext = encode_payload(&payload, 1_000);
         let root: Value = serde_json::from_slice(&plaintext).unwrap();
         assert_eq!(root["credentials"]["shortLinkToken"], "short-secret");
@@ -850,6 +867,7 @@ mod tests {
         destination.fallback = Some("C".into());
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -875,6 +893,7 @@ mod tests {
         destination.request_cors_origin = Some("https://cdn.example.com".into());
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -905,6 +924,7 @@ mod tests {
         destination.page_theme = Some(PageTheme { preset: Some("paper".into()), accent: Some("#b4532a".into()), hide_brand: Some(true), ..PageTheme::default() });
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -930,6 +950,7 @@ mod tests {
         destination.trash = Some(false);
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -957,6 +978,7 @@ mod tests {
         destination.audio_processing = Some(AudioProcessing { format: AudioFormat::Wav });
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), session_token: None, cloudflare_token: None, short_link_token: None, key_passphrase: None },
             custom_template: None,
@@ -1009,6 +1031,7 @@ mod tests {
         }]);
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination: destination.clone(),
             credentials: StorageCredentials {
                 access_key_id: "AKID".into(),
@@ -1068,6 +1091,7 @@ mod tests {
         destination.sanitize();
         TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials {
                 access_key_id: "me".into(),
@@ -1120,6 +1144,7 @@ mod tests {
         let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----";
         let payload = TransferPayload {
             sync: None,
+            edge_key: None,
             destination,
             credentials: StorageCredentials { access_key_id: "deploy".into(), secret_access_key: key.into(), key_passphrase: Some(" two words ".into()), ..Default::default() },
             custom_template: None,
@@ -1324,6 +1349,7 @@ mod tests {
             destination.image_processing = Some(ImageProcessing { watermark: Some(watermark), ..ImageProcessing::default() });
             let payload = TransferPayload {
                 sync: None,
+                edge_key: None,
                 destination,
                 credentials: StorageCredentials {
                     access_key_id: "a".into(),
@@ -1367,5 +1393,49 @@ mod tests {
         }
         // The shared vectors have none.
         assert_eq!(open(FULL, CODE).unwrap().sync, None);
+    }
+
+    #[test]
+    fn edge_travels_with_its_key() {
+        let mut destination = crate::cloudflare_setup::destination("R2", "0123456789abcdef0123456789abcdef", "aktar", "https://files.example.com", true);
+        destination.id = "1C6B1A5E-4D2F-4F7A-9E3B-2A1D0C9B8E7F".into();
+        destination.edge = Some(crate::edge::tests::sample());
+        let key = "edge_test-vector-key-0000000000000000000000000000";
+        let payload = TransferPayload {
+            destination: destination.clone(),
+            credentials: StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), ..Default::default() },
+            custom_template: None,
+            sync: None,
+            edge_key: Some(key.into()),
+        };
+        let json: Value = serde_json::from_slice(&encode_payload(&payload, 1_000)).unwrap();
+        assert_eq!(json["credentials"]["edgeKey"], key);
+        assert_eq!(json["destination"]["edge"]["worker"], "aktar-edge-aktar");
+        assert_eq!(json["destination"]["edge"]["mode"], "route");
+        // Still format 1: an older app ignores both.
+        assert_eq!(json["v"], 1);
+        let opened = open(&seal(&payload, CODE).unwrap(), CODE).unwrap();
+        assert_eq!(opened.destination.edge, destination.edge);
+        assert_eq!(opened.edge_key.as_deref(), Some(key));
+
+        // Without Edge the key stays behind, and one that comes without the
+        // Edge it's for is dropped.
+        let mut plain = payload.clone();
+        plain.destination.edge = None;
+        let json: Value = serde_json::from_slice(&encode_payload(&plain, 1_000)).unwrap();
+        assert!(json["credentials"].get("edgeKey").is_none() && json["destination"].get("edge").is_none());
+        let mut root: Value = serde_json::from_slice(&encode_payload(&payload, 1_000)).unwrap();
+        root["destination"].as_object_mut().unwrap().remove("edge");
+        let decoded = decode_payload(root.to_string().as_bytes(), 1_000).unwrap();
+        assert_eq!((decoded.destination.edge, decoded.edge_key), (None, None));
+        // An Edge object it can't read leaves the rest of the import.
+        let mut root: Value = serde_json::from_slice(&encode_payload(&payload, 1_000)).unwrap();
+        root["destination"]["edge"] = serde_json::json!({ "url": 5 });
+        let decoded = decode_payload(root.to_string().as_bytes(), 1_000).unwrap();
+        assert_eq!(decoded.destination.bucket, "aktar");
+        assert_eq!(decoded.edge_key, None);
+        // The shared vectors have neither.
+        let full = open(FULL, CODE).unwrap();
+        assert_eq!((full.destination.edge, full.edge_key), (None, None));
     }
 }

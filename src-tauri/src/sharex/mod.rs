@@ -563,6 +563,7 @@ pub(crate) fn new_destination(name: String, preset: ProviderPreset) -> Destinati
         page_theme: None,
         mirrors: None,
         fallback: None,
+        edge: None,
     }
 }
 
