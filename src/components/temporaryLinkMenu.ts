@@ -1,4 +1,4 @@
-import { api, canDo, errorMessage, temporaryLinkDurations, type DestinationConfig, type UploadRecord } from "../lib/api";
+import { api, canDo, errorMessage, isLimitedKey, temporaryLinkDurations, type DestinationConfig, type UploadRecord } from "../lib/api";
 import { temporaryLinkTitle } from "../lib/format";
 import type { Translate } from "../lib/i18n";
 import type { MenuEntry } from "./Dialogs";
@@ -17,6 +17,9 @@ export function temporaryLinkMenu(
 ): MenuEntry[] {
   const destination = destinations.find((candidate) => candidate.id === record.destinationId);
   if (destination && !canDo(destination, "temporaryLinks")) return [];
+  // A file with a download limit has only its limited link: any other
+  // would go around the limit (docs/aktar-edge.md, E2).
+  if (isLimitedKey(record.objectKey)) return [];
   return [
     {
       submenu: title ?? t("Copy Temporary Link"),

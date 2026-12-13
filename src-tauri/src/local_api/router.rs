@@ -134,6 +134,7 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
         ("POST", ["uploads", id, "gif"]) => upload_gif(core, id).await,
         ("GET", ["uploads", id, "thumbnail"]) => upload_thumbnail(core, &request, id).await,
         ("GET", ["uploads", id, "views"]) => upload_views(core, id).await,
+        ("POST", ["uploads", id, "limited-link"]) => limited_link(core, &request, id).await,
         ("GET", ["watched-folders"]) => Response::json(200, watched_dto(core)),
         ("POST", ["watched-folders", "pause"]) => {
             let body: PauseBody = match decode_optional(&request) {
@@ -221,6 +222,81 @@ async fn upload_views(core: &SharedCore, id: &str) -> Response {
 }
 
 const NO_EDGE: &str = "This upload's destination has no Aktar Edge.";
+/// For an upload with a download limit or a long link where there's none.
+const DESTINATION_NO_EDGE: &str = "This destination has no Aktar Edge.";
+const BAD_DOWNLOADS: &str = "downloads must be a whole number from 1 to 100.";
+
+#[derive(Deserialize)]
+struct LimitedLinkBody {
+    downloads: serde_json::Value,
+}
+
+/// `downloads` from a query or a body: 1 to 100.
+fn downloads_from(value: &serde_json::Value) -> Option<u32> {
+    let downloads = match value {
+        serde_json::Value::Number(number) => number.as_u64(),
+        serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    }?;
+    u32::try_from(downloads).ok().filter(|downloads| crate::edge::links::valid_downloads(*downloads))
+}
+
+/// `POST /v1/uploads/{id}/limited-link {"downloads": n}` (docs/aktar-edge.md,
+/// E2): a limited copy of the upload, `{url}`.
+async fn limited_link(core: &SharedCore, request: &Request, id: &str) -> Response {
+    let Some(record) = core.history.get_listed(id) else {
+        return Response::error(404, "No upload with that ID.");
+    };
+    let body: LimitedLinkBody = match decode(request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(downloads) = downloads_from(&body.downloads) else {
+        return Response::error(400, BAD_DOWNLOADS);
+    };
+    let has_edge = core.destinations.all().into_iter().find(|destination| destination.id == record.destination_id).is_some_and(|destination| destination.edge.is_some());
+    if !has_edge {
+        return Response::error(400, DESTINATION_NO_EDGE);
+    }
+    if crate::edge::links::is_limited_key(&record.object_key) {
+        return Response::error(409, "This upload already has a download limit.");
+    }
+    match crate::edge::links::limited_link(core, &record, downloads).await {
+        Ok(url) => Response::json(200, serde_json::json!({ "url": url })),
+        Err(message) => Response::error(502, message),
+    }
+}
+
+/// `POST /v1/uploads?downloads=<1-100>`: the body straight to a limited
+/// key on the destination's Edge, answered like any upload; its `url` is
+/// the limited link.
+async fn upload_limited_body(core: &SharedCore, request: &Request, destination: DestinationConfig, filename: &str, downloads: u32) -> Response {
+    if destination.edge.is_none() {
+        return Response::error(400, DESTINATION_NO_EDGE);
+    }
+    let context = match crate::edge::links::EdgeContext::for_destination(destination) {
+        Ok(context) => context,
+        Err(message) => return Response::error(409, message),
+    };
+    let (directory, path) = match staged_body(request, filename).await {
+        Ok(staged) => staged,
+        Err(response) => return response,
+    };
+    let result = crate::edge::links::upload_limited(core, &context, &path, filename, downloads).await;
+    let _ = tokio::fs::remove_dir_all(&directory).await;
+    match result.map(|upload| core.history.get(&upload.record_id)) {
+        Ok(Some(record)) => {
+            let mut upload = serde_json::to_value(upload_dto(core, &record)).unwrap_or_default();
+            if let Some(fields) = upload.as_object_mut() {
+                fields.insert("reused".into(), false.into());
+                fields.insert("downloads".into(), downloads.into());
+            }
+            Response::json(201, serde_json::json!({ "upload": upload, "reused": false }))
+        }
+        Ok(None) => Response::error(500, "The upload finished but its history entry is missing."),
+        Err(message) => Response::error(502, message),
+    }
+}
 
 fn views_json(views: &crate::edge::stats::RecordViews) -> serde_json::Value {
     serde_json::json!({ "views": views.views, "downloads": views.downloads, "firstViewedAt": views.first_viewed_at.map(iso8601) })
@@ -590,6 +666,17 @@ async fn upload_body(core: &SharedCore, request: &Request) -> Response {
     };
     if request.query.contains_key("prefix") && !destination.capabilities().keys {
         return Response::error(409, NO_KEYS);
+    }
+    // Aktar Edge's download limit (docs/aktar-edge.md, E2): its own key,
+    // so no prefix, and it's gone after the downloads, so no expiry.
+    if let Some(raw) = request.query.get("downloads") {
+        let Some(downloads) = downloads_from(&serde_json::Value::String(raw.clone())) else {
+            return Response::error(400, BAD_DOWNLOADS);
+        };
+        if request.query.contains_key("prefix") || request.query.get("expires").is_some_and(|expires| !expires.trim().is_empty() && expires.trim() != "0") {
+            return Response::error(400, "The downloads parameter can't be combined with prefix or expires.");
+        }
+        return upload_limited_body(core, request, destination, &filename, downloads).await;
     }
     let expiry = match expiry_from(request, &destination, &crate::expiry::durations(core, &destination.id)) {
         Ok(expiry) => expiry,
@@ -1695,6 +1782,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_downloads() {
+        assert_eq!(downloads_from(&serde_json::json!(1)), Some(1));
+        assert_eq!(downloads_from(&serde_json::json!("100")), Some(100));
+        assert_eq!(downloads_from(&serde_json::json!(0)), None);
+        assert_eq!(downloads_from(&serde_json::json!(101)), None);
+        assert_eq!(downloads_from(&serde_json::json!(2.5)), None);
+        assert_eq!(downloads_from(&serde_json::json!("x")), None);
+        assert_eq!(downloads_from(&serde_json::Value::Null), None);
+    }
+
+    #[test]
     fn views_answer_in_the_documented_shape() {
         let views = crate::edge::stats::RecordViews { views: 4, downloads: 2, first_viewed_at: Some(1_700_000_000_000), counted: true, error: None };
         assert_eq!(views_json(&views), serde_json::json!({ "views": 4, "downloads": 2, "firstViewedAt": "2023-11-14T22:13:20Z" }));
@@ -1939,6 +2037,7 @@ mod tests {
             capture_id: None,
             transcript_key: None,
             transcript_lang: None,
+            edge_limit: None,
         }
     }
 

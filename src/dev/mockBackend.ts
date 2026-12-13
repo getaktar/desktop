@@ -15,6 +15,7 @@ import type {
   CaptureToolStatus,
   DestinationConfig,
   EdgeNotify,
+  EdgeLinkView,
   EdgeRecordViews,
   EdgeSendTo,
   Job,
@@ -35,6 +36,8 @@ import type {
 const storeScene = import.meta.env.VITE_MOCK_SCENE === "store";
 
 const hour = 3_600_000;
+// Edge links made on the mock Edge (`edge_limited_link`, E2 and E3).
+const mockEdgeLinks: { recordId: string; link: EdgeLinkView }[] = [];
 // "Also send to" on the mock Worker (`edge_save_notifications`).
 let mockEdgeSendTo: EdgeSendTo = { url: null, format: "ntfy" };
 const now = Date.now();
@@ -1185,6 +1188,32 @@ export function installMockBackend(route: string) {
             };
           }
           return new Promise((resolve) => window.setTimeout(() => resolve(answer), 300));
+        }
+        // Download limits (docs/aktar-edge.md, E2): links on the mock Edge.
+        case "edge_take_limited_upload_request":
+          return false;
+        case "edge_upload_limited": {
+          const edge = destinations.find((d) => d.id === args.destinationId)?.edge;
+          const uploads = (args.paths as string[]).map((path, index) => {
+            const filename = path.split(/[\\/]/).pop() ?? "file";
+            return { recordId: `limited-${Date.now()}-${index}`, filename, url: `${edge?.url ?? "https://files.example.com"}/aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/${encodeURIComponent(filename)}` };
+          });
+          return new Promise((resolve) => window.setTimeout(() => resolve({ uploads, failed: [] }), 900));
+        }
+        case "edge_limited_link": {
+          const record = history.find((r) => r.id === args.recordId);
+          const edge = destinations.find((d) => d.id === record?.destinationId)?.edge;
+          const name = record?.objectKey.split("/").pop() ?? "file";
+          const url = `${edge?.url ?? "https://files.example.com"}/aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/${encodeURIComponent(name)}`;
+          mockEdgeLinks.push({ recordId: String(args.recordId), link: { id: url, kind: "limit", url, max: Number(args.downloads), remaining: Number(args.downloads), expiresAt: null, createdAt: Date.now(), state: "open" } });
+          return new Promise((resolve) => window.setTimeout(() => resolve(url), 600));
+        }
+        case "edge_record_links":
+          return { own: null, links: mockEdgeLinks.filter((entry) => entry.recordId === args.recordId).map((entry) => entry.link), error: null };
+        case "edge_close_link": {
+          const index = mockEdgeLinks.findIndex((entry) => entry.recordId === args.recordId && entry.link.id === args.linkId);
+          if (index >= 0) mockEdgeLinks.splice(index, 1);
+          return null;
         }
         case "edge_plan":
           return new Promise((resolve) =>

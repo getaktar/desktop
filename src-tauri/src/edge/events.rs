@@ -149,9 +149,15 @@ pub fn notice_for(event: &Event, notify: &EdgeNotify, cursor: &mut Cursor, find:
 
 /// The record an event's key belongs to on the destination: the file (or
 /// its limited key, which is the file's key), else the share page's
-/// newest upload.
+/// newest upload, else the upload a limited copy was made of (Limited
+/// Link…).
 fn find_record(core: &SharedCore, destination_id: &str, key: &str) -> Option<UploadRecord> {
-    core.history.with_object(destination_id, key).into_iter().next().or_else(|| core.history.with_page(destination_id, key).pop())
+    core.history
+        .with_object(destination_id, key)
+        .into_iter()
+        .next()
+        .or_else(|| core.history.with_page(destination_id, key).pop())
+        .or_else(|| core.edge_links.record_for_key(destination_id, key).and_then(|id| core.history.get(&id)))
 }
 
 /// The most notifications one pull shows per destination; the rest are

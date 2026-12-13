@@ -26,6 +26,9 @@ export const events = {
   undoChanged: "undo-changed",
   /** The tray asked for Share Text Once (`takeShareOnceRequest`). */
   shareOnceRequested: "share-once-requested",
+  /** The tray asked for Upload with a Download Limit
+   * (`edgeTakeLimitedUploadRequest`). */
+  edgeLimitedUploadRequested: "edge-limited-upload-requested",
   /** pCloud's sign-in came back (`PcloudSignIn`). */
   pcloudSignedIn: "pcloud-signed-in",
   /** The Library should select an upload (`takeLibraryReveal`). */
@@ -440,6 +443,44 @@ export interface EdgeRecordViews {
   counted: boolean;
   /** Why the counts couldn't be read. */
   error: string | null;
+}
+
+/** What Upload with a Download Limit made (docs/aktar-edge.md, E2). */
+export interface EdgeLimitedUploads {
+  uploads: { recordId: string; url: string; filename: string }[];
+  failed: { filename: string; message: string }[];
+}
+
+export type EdgeLinkKind = "limit" | "signed";
+export type EdgeLinkState = "open" | "usedUp" | "expired" | "unknown";
+
+/** One of an upload's Edge links: a limited copy or a long private link. */
+export interface EdgeLinkView {
+  /** What Close names it by. */
+  id: string;
+  kind: EdgeLinkKind;
+  url: string;
+  max: number | null;
+  remaining: number | null;
+  /** Unix milliseconds. */
+  expiresAt: number | null;
+  createdAt: number;
+  state: EdgeLinkState;
+}
+
+/** An upload's Edge links, and its own limit when it went up with one. */
+export interface EdgeRecordLinks {
+  own: EdgeLinkView | null;
+  links: EdgeLinkView[];
+  error: string | null;
+}
+
+/** The most downloads a limit allows. */
+export const edgeMaxDownloads = 100;
+
+/** Whether a key is a limited one (`aktar-limited/`). */
+export function isLimitedKey(key: string) {
+  return key.startsWith("aktar-limited/");
 }
 
 /** The presets a page look can start from; "" is the default. */
@@ -858,6 +899,9 @@ export interface UploadRecord {
    * key of its WebVTT captions next to the file, and their language. */
   transcriptKey?: string | null;
   transcriptLang?: string | null;
+  /** Aktar Edge (docs/aktar-edge.md, E2): the download limit it went up
+   * with; its key is then a limited key and its link the limited link. */
+  edgeLimit?: number | null;
 }
 
 export interface MirrorCopy {
@@ -1663,6 +1707,13 @@ export const api = {
     invoke<void>("edge_save_notifications", { destinationId, notify, sendToUrl, sendToFormat }),
   /** Counts by record id; records without Edge are left out. */
   edgeStats: (recordIds: string[]) => invoke<Record<string, EdgeRecordViews>>("edge_stats", { recordIds }),
+  /** Download limits (docs/aktar-edge.md, E2). */
+  edgeTakeLimitedUploadRequest: () => invoke<boolean>("edge_take_limited_upload_request"),
+  edgeUploadLimited: (destinationId: string, paths: string[], downloads: number) =>
+    invoke<EdgeLimitedUploads>("edge_upload_limited", { destinationId, paths, downloads }),
+  edgeLimitedLink: (recordId: string, downloads: number) => invoke<string>("edge_limited_link", { recordId, downloads }),
+  edgeRecordLinks: (recordId: string) => invoke<EdgeRecordLinks>("edge_record_links", { recordId }),
+  edgeCloseLink: (recordId: string, linkId: string) => invoke<void>("edge_close_link", { recordId, linkId }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
   /** Why a custom uploader can't be saved (the Request URL, then the

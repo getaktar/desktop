@@ -57,6 +57,7 @@ import {
   errorMessage,
   expiryDurations,
   hasKeys,
+  isLimitedKey,
   presetCapabilities,
   temporaryLinkDurations,
   usesTrash,
@@ -86,6 +87,8 @@ import {
 } from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
+import { EdgeLinksSection } from "./EdgeLinks";
+import { LimitedLinkDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 import { BrokenLinksPage, brokenRowLabel } from "./BrokenLinksPage";
@@ -159,6 +162,10 @@ export function HistoryView({
   const [zoomed, setZoomed] = useState<UploadRecord | null>(null);
   const [destinations] = useDestinations();
   const [qrRecord, setQrRecord] = useState<UploadRecord | null>(null);
+  // Limited Link… (docs/aktar-edge.md, E2), and a count that makes the
+  // details' Edge links read again when one was made.
+  const [limitedRecord, setLimitedRecord] = useState<UploadRecord | null>(null);
+  const [edgeLinksVersion, setEdgeLinksVersion] = useState(0);
   /** Close Link asks first. */
   const [pendingClose, setPendingClose] = useState<UploadRecord | null>(null);
   const [editingGallery, setEditingGallery] = useState<GalleryTarget | null>(null);
@@ -369,6 +376,7 @@ export function HistoryView({
       { label: t("Copy Markdown"), onClick: () => copyAll([record], "markdown") },
       { label: t("Copy HTML"), onClick: () => copyAll([record], "html") },
       ...temporaryLinkMenu(record, destinations, t, showLinkError),
+      ...limitedLinkMenu(record, destinations, t, () => setLimitedRecord(record)),
       { label: t("Show QR Code"), onClick: () => setQrRecord(record) },
       "divider",
       { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
@@ -799,6 +807,8 @@ export function HistoryView({
             deletionError={deletionErrors[selectedRecords[0].id] ?? null}
             onZoom={() => setZoomed(selectedRecords[0])}
             onShowQr={() => setQrRecord(selectedRecords[0])}
+            onLimitedLink={() => setLimitedRecord(selectedRecords[0])}
+            edgeLinksVersion={edgeLinksVersion}
             onDelete={() => setPendingDeletion([selectedRecords[0]])}
             onRetryDeletion={() => deleteRemote([selectedRecords[0]])}
             onRemove={() => removeFromHistory([selectedRecords[0]])}
@@ -904,6 +914,7 @@ export function HistoryView({
       <AlertDialog open={libraryError !== null} title={t("Something went wrong")} message={libraryError ?? ""} onClose={() => setLibraryError(null)} />
       {bulk.element}
       <QrCodeDialog record={qrRecord} destinations={destinations} onClose={() => setQrRecord(null)} />
+      <LimitedLinkDialog record={limitedRecord} onClose={() => setLimitedRecord(null)} onMade={() => setEdgeLinksVersion((value) => value + 1)} />
     </div>
   );
 }
@@ -1061,6 +1072,8 @@ function UploadDetail(props: {
   deletionError: string | null;
   onZoom: () => void;
   onShowQr: () => void;
+  onLimitedLink: () => void;
+  edgeLinksVersion: number;
   onDelete: () => void;
   onRetryDeletion: () => void;
   onRemove: () => void;
@@ -1101,6 +1114,7 @@ function UploadDetail(props: {
     ...shortLinkMenu(record, props.destinations, t, showLinkError),
     { label: t("Copy Object Key"), onClick: () => api.copyText(record.objectKey) },
     ...temporaryLinkMenu(record, props.destinations, t, showLinkError),
+    ...limitedLinkMenu(record, props.destinations, t, props.onLimitedLink),
     { label: t("Show QR Code"), onClick: props.onShowQr },
     "divider",
     { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
@@ -1192,6 +1206,7 @@ function UploadDetail(props: {
         <CollectionsEditor record={record} collections={props.collections} onNewCollection={props.onNewCollection} />
         <CopiesSection record={record} />
         <EdgeViewsSection record={record} destinations={props.destinations} />
+        <EdgeLinksSection record={record} destinations={props.destinations} version={props.edgeLinksVersion} />
         <section className="detail-section">
           <Text weight="semibold" className="secondary">
             {t("Details")}
@@ -1226,6 +1241,14 @@ function UploadDetail(props: {
 
 /** The record's copies on its destination's mirrors, each with its state
  * and link (docs/mirror-destinations.md, "Library"). */
+/** Limited Link… (docs/aktar-edge.md, E2) for an upload on a destination
+ * with Aktar Edge, unless the upload is itself limited. */
+function limitedLinkMenu(record: UploadRecord, destinations: DestinationConfig[], t: Translate, onClick: () => void): MenuEntry[] {
+  const destination = destinationOf(record, destinations);
+  if (!destination?.edge || isLimitedKey(record.objectKey)) return [];
+  return [{ label: t("Limited Link…"), onClick }];
+}
+
 function CopiesSection({ record }: { record: UploadRecord }) {
   const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);

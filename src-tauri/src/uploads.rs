@@ -3340,6 +3340,11 @@ pub fn show_notification(core: &SharedCore, title: &str, body: &str) {
 /// A new temporary link to an uploaded file, for sharing it again from
 /// history, e.g. when the bucket is private.
 pub async fn temporary_url(core: &SharedCore, record: &UploadRecord, seconds: u64) -> Result<String, String> {
+    // A file with a download limit has no other link: a presigned one
+    // would go around the limit.
+    if crate::edge::links::is_limited_key(&record.object_key) {
+        return Ok(record.public_url.clone());
+    }
     let destination = core
         .destinations
         .all()
@@ -3448,6 +3453,11 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
                     log::debug!("Could not remove the link of {}: {error}", record.object_key);
                 }
                 crate::bucket::delete_object(&storage, &record.object_key, &prefixes).await?;
+                // A download limit on its key, and its limited copies
+                // (docs/aktar-edge.md, E2).
+                if destination.edge.is_some() {
+                    crate::edge::links::record_deleted(core, &record, &destination).await;
+                }
                 // Its captions (docs/local-transcripts.md) go with it.
                 if let Some(key) = record.transcript_key.as_deref() {
                     if let Err(error) = storage.delete(key).await {
@@ -3714,6 +3724,7 @@ mod tests {
             capture_id: None,
             transcript_key: None,
             transcript_lang: None,
+            edge_limit: None,
         }
     }
 

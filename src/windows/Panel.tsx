@@ -59,6 +59,7 @@ import { ConfirmDialog, MenuEntries, type MenuEntry } from "../components/Dialog
 import { QrCodeDialog } from "../components/QrCodeDialog";
 import { RequestFilesDialog } from "../components/RequestFilesDialog";
 import { ShareOnceDialog } from "../components/ShareOnceDialog";
+import { LimitedUploadDialog } from "../components/EdgeLinkDialogs";
 import { shortLinkMenu } from "../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../components/temporaryLinkMenu";
 import { ExpiryBadge, FileIcon, Thumbnail } from "../components/FileVisuals";
@@ -121,6 +122,8 @@ export default function Panel() {
   const [isSettingUpExpiry, setIsSettingUpExpiry] = useState(false);
   const [requestingFiles, setRequestingFiles] = useState(false);
   const [sharingOnce, setSharingOnce] = useState(false);
+  // Upload with a Download Limit… (docs/aktar-edge.md, E2): the files picked.
+  const [limitedPaths, setLimitedPaths] = useState<string[] | null>(null);
   const [isTargeted, setIsTargeted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -146,6 +149,28 @@ export default function Panel() {
   };
   useEffect(takeShareOnce, []);
   useTauriEvent(events.shareOnceRequested, takeShareOnce);
+
+  /** Upload with a Download Limit…: the files first, then how many
+   * downloads. */
+  const chooseLimited = async () => {
+    await api.setPanelShowingDialog(true);
+    try {
+      const selection = await open({ multiple: true, directory: false });
+      if (Array.isArray(selection) && selection.length > 0) setLimitedPaths(selection);
+    } finally {
+      await api.setPanelShowingDialog(false);
+      getCurrentWindow().setFocus();
+    }
+  };
+  // ...from the tray.
+  const takeLimited = () => {
+    api
+      .edgeTakeLimitedUploadRequest()
+      .then((requested) => requested && void chooseLimited())
+      .catch(() => {});
+  };
+  useEffect(takeLimited, []);
+  useTauriEvent(events.edgeLimitedUploadRequested, takeLimited);
 
   const tRef = useRef(t);
   tRef.current = t;
@@ -225,6 +250,7 @@ export default function Panel() {
   const showsLink = !currentDestination || canDo(currentDestination, "temporaryLinks");
   const canRequestFiles = destinations.some((destination) => canDo(destination, "fileRequests"));
   const canShareTextOnce = destinations.some(canShareOnce);
+  const canUploadLimited = destinations.some((destination) => destination.edge);
 
   const setUpExpiry = async () => {
     if (!currentDestination) return;
@@ -331,6 +357,8 @@ export default function Panel() {
             canShareTextOnce={canShareTextOnce}
             onRequestFiles={() => setRequestingFiles(true)}
             onShareTextOnce={() => setSharingOnce(true)}
+            canUploadLimited={canUploadLimited}
+            onUploadLimited={() => void chooseLimited()}
           />
 
           {/* The destination over its Delete after and Link choices, or a
@@ -476,6 +504,7 @@ export default function Panel() {
       <NameDialog request={names[0] ?? null} onResolved={refreshNames} />
       <RequestFilesDialog open={requestingFiles} onClose={() => setRequestingFiles(false)} />
       <ShareOnceDialog open={sharingOnce} onClose={() => setSharingOnce(false)} />
+      <LimitedUploadDialog paths={limitedPaths} onClose={() => setLimitedPaths(null)} />
       <PasswordDialog request={names.length === 0 ? (passwords[0] ?? null) : null} onResolved={refreshPasswords} />
     </div>
   );
@@ -489,18 +518,23 @@ function AppRow({
   canShareTextOnce = false,
   onRequestFiles,
   onShareTextOnce,
+  canUploadLimited = false,
+  onUploadLimited,
 }: {
   showsMore: boolean;
   canRequestFiles?: boolean;
   canShareTextOnce?: boolean;
   onRequestFiles?: () => void;
   onShareTextOnce?: () => void;
+  canUploadLimited?: boolean;
+  onUploadLimited?: () => void;
 }) {
   const { t } = useI18n();
   const items: MenuEntry[] = [
     ...(canRequestFiles ? [{ label: t("Request Files…"), onClick: () => onRequestFiles?.() }] : []),
     ...(canShareTextOnce ? [{ label: t("Share Text Once…"), onClick: () => onShareTextOnce?.() }] : []),
-    ...(canRequestFiles || canShareTextOnce ? (["divider"] as MenuEntry[]) : []),
+    ...(canUploadLimited ? [{ label: t("Upload with a Download Limit…"), onClick: () => onUploadLimited?.() }] : []),
+    ...(canRequestFiles || canShareTextOnce || canUploadLimited ? (["divider"] as MenuEntry[]) : []),
     { label: t("Copy Text from Screen…"), onClick: () => void api.copyTextFromScreen() },
     { label: t("Read QR Code…"), onClick: () => void api.readQrCode() },
   ];

@@ -118,6 +118,11 @@ pub struct UploadRecord {
     /// language (BCP 47). Synced.
     pub transcript_key: Option<String>,
     pub transcript_lang: Option<String>,
+    /// Aktar Edge (the Mac repo's docs/aktar-edge.md, E2): the download
+    /// limit an upload with one was registered with; its key is then an
+    /// `aktar-limited/` key and its link the limited link. Kept on this PC
+    /// only.
+    pub edge_limit: Option<u32>,
 }
 
 /// One copy of an upload on a mirror destination.
@@ -240,6 +245,7 @@ impl UploadRecord {
             capture_id: None,
             transcript_key: None,
             transcript_lang: None,
+            edge_limit: None,
         }
     }
 
@@ -299,7 +305,7 @@ macro_rules! columns {
 const COLUMNS: &str = columns!();
 /// `COLUMNS`, the upload's active short link, and the Library's columns
 /// (`library::store`), for reading.
-const SELECT_COLUMNS: &str = concat!(columns!(), ", ", crate::short_links::store::active_column!(), ", starred_at, note, expiry_by_app, mirror_copies, fallback_from, capture_id, transcript_key, transcript_lang");
+const SELECT_COLUMNS: &str = concat!(columns!(), ", ", crate::short_links::store::active_column!(), ", starred_at, note, expiry_by_app, mirror_copies, fallback_from, capture_id, transcript_key, transcript_lang, edge_limit");
 
 /// The share page's link for an upload whose page is at `page_key`: its
 /// public URL sits where the file's does, with the key in the fragment
@@ -398,6 +404,7 @@ impl History {
             capture_id: row.get(30)?,
             transcript_key: row.get(31)?,
             transcript_lang: row.get(32)?,
+            edge_limit: row.get(33)?,
         })
     }
 
@@ -500,6 +507,7 @@ impl History {
             capture_id: None,
             transcript_key: None,
             transcript_lang: None,
+            edge_limit: None,
         };
         let connection = self.connection.lock().unwrap();
         let result = connection.execute(
@@ -654,6 +662,14 @@ impl History {
         let connection = self.connection.lock().unwrap();
         if let Err(error) = connection.execute("UPDATE uploads SET capture_id = ?2 WHERE id = ?1", params![id, capture_id]) {
             log::warn!("Could not save an upload's capture: {error}");
+        }
+    }
+
+    /// An upload with a download limit (`UploadRecord::edge_limit`).
+    pub fn set_edge_limit(&self, id: &str, limit: Option<u32>) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET edge_limit = ?2 WHERE id = ?1", params![id, limit]) {
+            log::warn!("Could not save an upload's download limit: {error}");
         }
     }
 
@@ -1049,6 +1065,10 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "uploads", "transcript_key")? {
         connection.execute_batch("ALTER TABLE uploads ADD COLUMN transcript_key TEXT; ALTER TABLE uploads ADD COLUMN transcript_lang TEXT;")?;
     }
+    // docs/aktar-edge.md in the Mac repo, E2.
+    if !has_column(connection, "uploads", "edge_limit")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN edge_limit INTEGER;")?;
+    }
     crate::short_links::store::prepare(connection)?;
     crate::sync::store::prepare(connection)?;
     crate::library::store::prepare(connection)
@@ -1108,6 +1128,7 @@ pub(crate) fn test_record(filename: &str, mime_type: &str) -> UploadRecord {
             capture_id: None,
             transcript_key: None,
             transcript_lang: None,
+            edge_limit: None,
     }
 }
 
@@ -1263,6 +1284,35 @@ mod tests {
         history.delete(&record.id);
         assert!(library.memberships().is_empty());
         assert!(history.text_index().matching("4471").is_empty());
+    }
+
+    #[test]
+    fn keeps_an_uploads_download_limit() {
+        let connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let destination = destination();
+        let record = history.insert(NewRecord {
+            local_filename: "a.png",
+            object_key: "aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png",
+            public_url: "https://files.example.com/aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png",
+            destination: &destination,
+            mime_type: "image/png",
+            byte_size: 5,
+            expire_after_days: None,
+            content_hash: None,
+            watched_folder: None,
+            source: None,
+            request_note: None,
+            created_at: None,
+            share_page_key: None,
+            encryption: None,
+        });
+        assert_eq!(history.get(&record.id).unwrap().edge_limit, None);
+        history.set_edge_limit(&record.id, Some(3));
+        let read = history.get(&record.id).unwrap();
+        assert_eq!(read.edge_limit, Some(3));
+        assert_eq!(serde_json::to_value(&read).unwrap()["edgeLimit"], 3);
     }
 
     #[test]

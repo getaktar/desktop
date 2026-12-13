@@ -100,6 +100,25 @@ pub struct Event {
     pub detail: Option<String>,
 }
 
+/// A download limit (`PUT limits`, `GET limits`, E2). Times are Unix
+/// seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    pub key: String,
+    pub max: u32,
+    #[serde(default)]
+    pub used: u32,
+    #[serde(default)]
+    pub remaining: u32,
+    #[serde(default)]
+    pub delete_file: bool,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub done_at: Option<i64>,
+}
+
 /// The most keys one `POST stats` takes.
 pub const STATS_BATCH: usize = 500;
 /// The most events one `GET events` answers.
@@ -148,7 +167,41 @@ impl Admin {
         Ok((events, last))
     }
 
+    /// Registers a download limit for a limited key (E2).
+    pub async fn put_limit(&self, key: &str, max: u32, delete_file: bool) -> Result<Limit, String> {
+        decode(self.send(reqwest::Method::PUT, "limits", Some(json!({ "key": key, "max": max, "deleteFile": delete_file }))).await?)
+    }
+
+    /// The key's limit, or none when it has none (404).
+    pub async fn limit(&self, key: &str) -> Result<Option<Limit>, String> {
+        let route = format!("limits?key={}", super::encode_component(key));
+        match self.send_with_status(reqwest::Method::GET, &route, None).await? {
+            (404, _) => Ok(None),
+            (_, value) => decode(value).map(Some),
+        }
+    }
+
+    /// Takes the limit away: the key answers 404 from then on.
+    pub async fn delete_limit(&self, key: &str) -> Result<(), String> {
+        let route = format!("limits?key={}", super::encode_component(key));
+        self.send(reqwest::Method::DELETE, &route, None).await.map(|_| ())
+    }
+
+    /// Closes a long private link (E3): it answers 410 from then on.
+    pub async fn revoke(&self, token: &str) -> Result<(), String> {
+        self.send(reqwest::Method::POST, "links/revoke", Some(json!({ "token": token }))).await.map(|_| ())
+    }
+
     async fn send(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<Value, String> {
+        match self.send_with_status(method, route, body).await? {
+            (404, value) => Err(error_message(404, &value)),
+            (_, value) => Ok(value),
+        }
+    }
+
+    /// The answer of a successful request, or a 404's status and body;
+    /// other errors as messages.
+    async fn send_with_status(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<(u16, Value), String> {
         let mut request = self.client.request(method, format!("{}/_aktar/v1/admin/{route}", self.base)).bearer_auth(&self.key);
         if let Some(body) = body {
             request = request.header("Content-Type", "application/json").body(body.to_string());
@@ -157,8 +210,8 @@ impl Admin {
         let status = response.status();
         let bytes = response.bytes().await.map_err(|_| unreachable())?;
         let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        if status.is_success() {
-            return Ok(value);
+        if status.is_success() || status.as_u16() == 404 {
+            return Ok((status.as_u16(), value));
         }
         Err(error_message(status.as_u16(), &value))
     }

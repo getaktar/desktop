@@ -254,6 +254,87 @@ pub async fn edge_stats(core: Core<'_>, record_ids: Vec<String>) -> Result<std::
     Ok(super::stats::views(&core, &records).await)
 }
 
+// MARK: - Download limits (E2)
+
+/// Emitted when the tray asks the panel for Upload with a Download Limit…
+pub const LIMITED_UPLOAD_REQUESTED: &str = "edge-limited-upload-requested";
+
+/// Set when the tray asked, until the panel takes it.
+static LIMITED_UPLOAD_REQUESTED_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The tray's Upload with a Download Limit…: the panel opens and asks.
+pub fn request_limited_upload(app: &tauri::AppHandle) {
+    LIMITED_UPLOAD_REQUESTED_FLAG.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::panel::show(app);
+    crate::core::core(app).notify(LIMITED_UPLOAD_REQUESTED);
+}
+
+/// Whether the tray asked since the panel last looked.
+#[tauri::command]
+pub fn edge_take_limited_upload_request() -> bool {
+    LIMITED_UPLOAD_REQUESTED_FLAG.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// What Upload with a Download Limit… made: a link per file that went up,
+/// and the files that didn't with why.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitedUploads {
+    uploads: Vec<super::links::LimitedUpload>,
+    failed: Vec<LimitedFailure>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitedFailure {
+    filename: String,
+    message: String,
+}
+
+/// Upload with a Download Limit…: each file straight to a new limited
+/// key, its limit registered. The window copies the links.
+#[tauri::command]
+pub async fn edge_upload_limited(core: Core<'_>, destination_id: String, paths: Vec<String>, downloads: u32) -> Result<LimitedUploads, String> {
+    let core = core.inner().clone();
+    if !super::links::valid_downloads(downloads) {
+        return Err(t!("Downloads must be 1 to 100."));
+    }
+    let context = super::links::EdgeContext::new(&core, &destination_id)?;
+    let mut answer = LimitedUploads { uploads: Vec::new(), failed: Vec::new() };
+    for path in paths.iter().map(std::path::PathBuf::from).filter(|path| path.is_file()) {
+        let filename = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+        match super::links::upload_limited(&core, &context, &path, &filename, downloads).await {
+            Ok(upload) => answer.uploads.push(upload),
+            Err(message) => answer.failed.push(LimitedFailure { filename, message }),
+        }
+    }
+    Ok(answer)
+}
+
+/// Limited Link… in the Library: a limited copy of the upload; its link.
+#[tauri::command]
+pub async fn edge_limited_link(core: Core<'_>, record_id: String, downloads: u32) -> Result<String, String> {
+    let core = core.inner().clone();
+    let record = core.history.get(&record_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    super::links::limited_link(&core, &record, downloads).await
+}
+
+/// Edge links in the Library's details, with the remaining downloads.
+#[tauri::command]
+pub async fn edge_record_links(core: Core<'_>, record_id: String) -> Result<super::links::RecordLinks, String> {
+    let core = core.inner().clone();
+    let Some(record) = core.history.get(&record_id) else { return Ok(Default::default()) };
+    Ok(super::links::record_links(&core, &record).await)
+}
+
+/// Close: the limit taken away and the copy deleted, or the long link
+/// revoked.
+#[tauri::command]
+pub async fn edge_close_link(core: Core<'_>, record_id: String, link_id: String) -> Result<(), String> {
+    let core = core.inner().clone();
+    super::links::close(&core, &record_id, &link_id).await
+}
+
 /// Keeps the version `info` said, when it changed.
 pub fn remember_version(core: &SharedCore, id: &str, version: &str) {
     let current = core.destinations.find(Some(id)).and_then(|destination| destination.edge).and_then(|edge| edge.version);

@@ -95,6 +95,8 @@ pub struct Core {
     pub link_health: crate::link_health::LinkHealth,
     /// Aktar Edge: where each destination is in its Worker's events.
     pub edge_events: crate::edge::events::EventState,
+    /// Aktar Edge: the limited and long links made on this PC.
+    pub edge_links: crate::edge::links::LinkStore,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -141,6 +143,7 @@ impl Core {
             transcripts: crate::transcripts::Transcripts::new(local_data_dir.join("Transcripts")),
             link_health,
             edge_events: crate::edge::events::EventState::load(&local_data_dir),
+            edge_links: crate::edge::links::LinkStore::load(&local_data_dir),
         }))
     }
 
@@ -156,6 +159,7 @@ impl Core {
         }
         if event == events::DESTINATIONS_CHANGED {
             crate::sync::destinations_changed(self);
+            crate::tray::destinations_changed(self);
         }
         // What the widgets show (the Store package only).
         if [events::HISTORY_CHANGED, crate::library::events::LIBRARY_CHANGED, events::DESTINATIONS_CHANGED, events::SETTINGS_CHANGED, events::THUMBNAILS_CLEARED]

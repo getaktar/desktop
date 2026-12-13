@@ -122,9 +122,16 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &MenuItem::with_id(app, "read-qr", t!("Read QR Code…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "share-once", t!("Share Text Once…"), true, None::<&str>)?,
     ])?;
+    let core = crate::core::core(app);
+    // Aktar Edge's download limits (docs/aktar-edge.md, E2), once a
+    // destination has Edge.
+    let has_edge = core.destinations.all().iter().any(|destination| destination.edge.is_some());
+    HAD_EDGE.store(has_edge, std::sync::atomic::Ordering::SeqCst);
+    if has_edge {
+        menu.append(&MenuItem::with_id(app, "edge-limited-upload", t!("Upload with a Download Limit…"), true, None::<&str>)?)?;
+    }
     // Recent Captures (docs/capture-editor.md in the Mac repo): the last 20
     // of Aktar's own captures, each with its actions.
-    let core = crate::core::core(app);
     let recent = crate::captures::recent(&core);
     if !recent.is_empty() || core.settings.get().capture_tool == crate::capture_tools::CaptureTool::Aktar {
         menu.append(&recent_captures(app, &recent)?)?;
@@ -249,6 +256,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
         "read-qr" => crate::qr_reader::start(&crate::core::core(app)),
         "copy-text" => crate::text_reader::start(&crate::core::core(app)),
         "share-once" => crate::share_once::request_from_tray(app),
+        "edge-limited-upload" => crate::edge::commands::request_limited_upload(app),
         "capture-stop-waiting" => crate::capture::stop_waiting(),
         "library" => crate::windows::open(app, AppWindow::Library),
         "settings" => crate::windows::open(app, AppWindow::Settings),
@@ -269,6 +277,19 @@ fn handle_menu(app: &AppHandle, id: &str) {
 fn watch_pause(app: &AppHandle, minutes: Option<u64>) {
     let core = crate::core::core(app);
     tauri::async_runtime::spawn_blocking(move || crate::watched::pause(&core, minutes));
+}
+
+/// Whether the menu was last built with a destination that has Edge.
+static HAD_EDGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Destinations changed: the menu is rebuilt when Upload with a Download
+/// Limit… comes or goes with the last destination with Edge.
+pub fn destinations_changed(core: &crate::core::Core) {
+    let has_edge = core.destinations.all().iter().any(|destination| destination.edge.is_some());
+    if has_edge != HAD_EDGE.load(std::sync::atomic::Ordering::SeqCst) {
+        let app = core.app.clone();
+        let _ = core.app.run_on_main_thread(move || refresh_menu(&app));
+    }
 }
 
 /// Rebuilt after a language change.

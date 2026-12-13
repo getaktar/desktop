@@ -9,6 +9,8 @@
 //! - `admin`: the Worker's own API, with the edge key as the bearer token.
 //! - `stats`: views, downloads and the first view of uploads (E1).
 //! - `events`: the notifications made from the Worker's events (E1).
+//! - `links`: download limits and one-time links (E2), and the Edge links
+//!   made on this PC for each upload.
 //! - `commands`: what the windows call.
 //!
 //! The Worker is the `getaktar/edge` repository's `dist/aktar-edge.mjs`,
@@ -19,6 +21,7 @@ pub mod admin;
 pub mod commands;
 pub mod events;
 pub mod installer;
+pub mod links;
 pub mod stats;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -267,7 +270,6 @@ pub fn link_url(edge: &EdgeSettings, edge_key: &str, key: &str, expires: i64) ->
 }
 
 /// As JavaScript's encodeURIComponent.
-#[cfg_attr(not(test), allow(dead_code))] // Long private links use it (E3); the vectors test it now.
 pub fn encode_component(text: &str) -> String {
     const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'-')
