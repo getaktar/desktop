@@ -475,6 +475,19 @@ export interface EdgeRecordLinks {
   error: string | null;
 }
 
+/** A share page's comments and reactions (docs/aktar-edge.md, E4). */
+export interface EdgePageFeedback {
+  on: boolean;
+  /** Reactions given, in the widget's order. */
+  reactions: { emoji: string; count: number }[];
+  /** Oldest first; `at` in Unix milliseconds, `name` may be empty. */
+  comments: { id: number; name: string; body: string; at: number }[];
+  /** Checked by Turnstile, else by rate limits only. */
+  turnstile: boolean;
+  /** workers.dev mode: the page's link that shows them. */
+  edgeLink: string | null;
+}
+
 /** Aktar Edge's long links for a destination's copied link (E3), in days. */
 export const edgeLinkDays = [30, 365] as const;
 
@@ -1725,6 +1738,11 @@ export const api = {
   edgeCloseLink: (recordId: string, linkId: string) => invoke<void>("edge_close_link", { recordId, linkId }),
   /** A long private link ending at `expires` (Unix seconds), E3. */
   edgeLongLink: (recordId: string, expires: number) => invoke<string>("edge_long_link", { recordId, expires }),
+  /** Comments and reactions (docs/aktar-edge.md, E4). */
+  setDestinationEdgeComments: (id: string, on: boolean) => invoke<void>("set_destination_edge_comments", { id, on }),
+  edgePageFeedback: (recordId: string) => invoke<EdgePageFeedback>("edge_page_feedback", { recordId }),
+  edgeSetPageFeedback: (recordId: string, on: boolean) => invoke<void>("edge_set_page_feedback", { recordId, on }),
+  edgeDeleteComment: (recordId: string, commentId: number) => invoke<void>("edge_delete_comment", { recordId, commentId }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
   /** Aktar Edge's 30 days or 1 year (docs/aktar-edge.md, E3); the 7-day

@@ -139,12 +139,26 @@ pub fn notice_for(event: &Event, notify: &EdgeNotify, cursor: &mut Cursor, find:
             (t!("Download limit reached"), t!("{0}: the last allowed download is done. The file was deleted.", name))
         }
         LIMIT_REACHED => (t!("Download limit reached"), t!("{0}: the last allowed download is done.", name)),
-        _ => {
-            let comment: String = event.detail.as_deref().unwrap_or_default().trim().chars().take(COMMENT_SHOWN).collect();
-            (t!("New comment"), t!("{0}: {1}", name, comment))
-        }
+        _ => match comment_preview(event.detail.as_deref().unwrap_or_default()) {
+            Some(comment) => (t!("New comment"), t!("{0}: {1}", name, comment)),
+            None => (t!("New comment"), name.to_string()),
+        },
     };
     Some(Notice { record_id: record.id, title, body })
+}
+
+/// A comment as a notification shows it: on one line, its first 100
+/// characters with an ellipsis when there's more; none when it's empty.
+pub fn comment_preview(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    let mut shown: String = line.chars().take(COMMENT_SHOWN).collect();
+    if shown.len() < line.len() {
+        shown = format!("{}…", shown.trim_end());
+    }
+    Some(shown)
 }
 
 /// The record an event's key belongs to on the destination: the file (or
@@ -296,13 +310,25 @@ mod tests {
         assert_eq!(kept.body, t!("{0}: the last allowed download is done.", "Report.png"));
         let long = "x".repeat(140);
         let comment = notice_for(&event(7, COMMENT, "p/abc.html", Some(&long)), &all_on, &mut cursor, find).unwrap();
-        assert_eq!((comment.title, comment.body), (t!("New comment"), t!("{0}: {1}", "Report.png", "x".repeat(100))));
+        assert_eq!((comment.title, comment.body), (t!("New comment"), t!("{0}: {1}", "Report.png", format!("{}…", "x".repeat(100)))));
         // Turned off: none.
         let off = EdgeNotify { first_view: Some(false), limit: Some(false), comments: Some(false) };
         let mut fresh = Cursor::default();
         assert_eq!(notice_for(&event(8, FIRST_VIEW, "a.png", None), &off, &mut fresh, find), None);
         assert_eq!(notice_for(&event(9, COMMENT, "a.png", Some("hi")), &off, &mut fresh, find), None);
         assert!(fresh.first_viewed.is_empty());
+    }
+
+    #[test]
+    fn comments_read_on_one_line() {
+        assert_eq!(comment_preview("  Nice\n\nshot,   thanks! ").as_deref(), Some("Nice shot, thanks!"));
+        assert_eq!(comment_preview(" \n "), None);
+        let long = format!("{} end", "ğ".repeat(99));
+        assert_eq!(comment_preview(&long).unwrap(), format!("{} …", "ğ".repeat(99)).replace(" …", "…"));
+        assert_eq!(comment_preview(&"ü".repeat(100)).unwrap(), "ü".repeat(100));
+        let mut cursor = Cursor::default();
+        let empty = notice_for(&event(1, COMMENT, "p/abc.html", Some("  ")), &EdgeNotify::default(), &mut cursor, find).unwrap();
+        assert_eq!(empty.body, "Report.png");
     }
 
     #[test]

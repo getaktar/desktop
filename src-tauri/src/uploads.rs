@@ -2131,7 +2131,12 @@ impl PageSource<'_> {
             }
         };
         let page_url = output::resolve_public_url(&destination.public_base_url, &page_key);
-        let page_link = signed(page_key.clone()).await;
+        // With comments on for new pages, in workers.dev mode, the link
+        // that goes through Aktar Edge (docs/aktar-edge.md, E4).
+        let page_link = match crate::edge::feedback::new_page_link(destination, &page_key, self.encryption.is_some()) {
+            Some(link) => link,
+            None => signed(page_key.clone()).await,
+        };
         let expires = [
             self.input.expire_after_days().map(|days| crate::expiry::expires_at(now, days)),
             seconds.map(|seconds| now + seconds as i64 * 1000),
@@ -2175,6 +2180,7 @@ impl PageSource<'_> {
         let page = page.with_look(destination.page_theme.as_ref());
         let write_key = history.page_write_key(&destination.id, &page_key);
         self.provider.put_page(&write_key, crate::share_page::build_page(&page)).await?;
+        crate::edge::feedback::page_written(destination, &page_key, self.encryption.is_some());
         let fragment = self.encryption.filter(|key| !key.is_password()).map(|key| format!("#k={}", key.encoded_key()));
         Ok(SharedPage {
             key: page_key,
@@ -3253,11 +3259,14 @@ async fn write_gallery_page(core: &SharedCore, files: &[GalleryFile], shape: imp
     shape(&mut page);
     let key = crate::share_page::gallery_key(&first.object_key);
     provider.put_page(&key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
+    crate::edge::feedback::page_written(destination, &key, false);
     let ids: Vec<String> = files.iter().map(|file| file.record_id.clone()).collect();
     core.history.set_share_page(&ids, &key);
     core.notify(events::HISTORY_CHANGED);
-    let public = output::resolve_public_url(&destination.public_base_url, &key);
-    let link = link_to(&key, public).await;
+    let link = match crate::edge::feedback::new_page_link(destination, &key, false) {
+        Some(link) => link,
+        None => link_to(&key, output::resolve_public_url(&destination.public_base_url, &key)).await,
+    };
     Ok((page, link))
 }
 

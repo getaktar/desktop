@@ -73,6 +73,7 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
                 {t("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one.")}
               </Text>
             )}
+            {health?.hasKey && <EdgeComments destinationId={destination!.id} on={edge.comments === true} turnstile={!!edge.turnstileSiteKey} />}
             {health?.hasKey && <EdgeNotifications destinationId={destination!.id} notify={edge.notify ?? null} sendTo={health.sendTo} />}
             <div className="button-row">
               {health && !health.hasKey && <Button onClick={() => setAction("setup")}>{t("Set Up Aktar Edge…")}</Button>}
@@ -84,6 +85,33 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
         )}
       </div>
       {destination && action && <EdgeSetupDialog open action={action} destination={destination} onClose={() => setAction(null)} />}
+    </>
+  );
+}
+
+/** "Comments and reactions on new share pages" (E4), saved right away:
+ * share pages and galleries written from then on get them. */
+function EdgeComments({ destinationId, on, turnstile }: { destinationId: string; on: boolean; turnstile: boolean }) {
+  const { t } = useI18n();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <Checkbox
+        label={t("Comments and reactions on new share pages")}
+        checked={on}
+        onChange={(_, data) => {
+          setError(null);
+          api.setDestinationEdgeComments(destinationId, !!data.checked).catch((failure) => setError(errorMessage(failure)));
+        }}
+      />
+      <Text size={200} className="secondary">
+        {turnstile ? t("Comments are checked by Turnstile.") : t("Comments are checked by rate limits only.")}
+      </Text>
+      {error && (
+        <Text size={200} className="text-error break">
+          {error}
+        </Text>
+      )}
     </>
   );
 }

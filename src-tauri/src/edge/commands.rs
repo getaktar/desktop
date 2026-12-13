@@ -362,6 +362,43 @@ pub fn set_destination_edge_link(core: Core, id: String, days: Option<u32>) {
     core.notify(events::DESTINATIONS_CHANGED);
 }
 
+// MARK: - Comments and reactions (E4)
+
+/// The Edge section's "Comments and reactions on new share pages".
+#[tauri::command]
+pub fn set_destination_edge_comments(core: Core, id: String, on: bool) {
+    core.destinations.modify(&id, |destination| {
+        if let Some(edge) = &mut destination.edge {
+            edge.comments = on.then_some(true);
+        }
+    });
+    core.notify(events::DESTINATIONS_CHANGED);
+}
+
+/// The Library details' Comments and Reactions for the record's page.
+#[tauri::command]
+pub async fn edge_page_feedback(core: Core<'_>, record_id: String) -> Result<super::feedback::PageFeedback, String> {
+    let core = core.inner().clone();
+    let record = core.history.get(&record_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    super::feedback::feedback(&core, &record).await
+}
+
+/// The Comments and Reactions toggle.
+#[tauri::command]
+pub async fn edge_set_page_feedback(core: Core<'_>, record_id: String, on: bool) -> Result<(), String> {
+    let core = core.inner().clone();
+    let record = core.history.get(&record_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    super::feedback::set(&core, &record, on).await
+}
+
+/// Delete on one of the page's comments.
+#[tauri::command]
+pub async fn edge_delete_comment(core: Core<'_>, record_id: String, comment_id: i64) -> Result<(), String> {
+    let core = core.inner().clone();
+    let record = core.history.get(&record_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    super::feedback::delete_comment(&core, &record, comment_id).await
+}
+
 /// Keeps the version `info` said, when it changed.
 pub fn remember_version(core: &SharedCore, id: &str, version: &str) {
     let current = core.destinations.find(Some(id)).and_then(|destination| destination.edge).and_then(|edge| edge.version);

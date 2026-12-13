@@ -40,6 +40,8 @@ const hour = 3_600_000;
 const mockEdgeLinks: { recordId: string; link: EdgeLinkView }[] = [];
 // "Also send to" on the mock Worker (`edge_save_notifications`).
 let mockEdgeSendTo: EdgeSendTo = { url: null, format: "ntfy" };
+// Comments and reactions on the mock Worker's pages (E4), by record id.
+const mockEdgeFeedback: Record<string, { on: boolean; comments: { id: number; name: string; body: string; at: number }[] }> = {};
 const now = Date.now();
 
 const destinations: DestinationConfig[] = [
@@ -1224,6 +1226,40 @@ export function installMockBackend(route: string) {
             if (args.days) destination.temporaryLink = 604_800;
           }
           emit("destinations-changed");
+          return null;
+        }
+        // Comments and reactions (E4): every page starts with two comments.
+        case "set_destination_edge_comments": {
+          const destination = destinations.find((d) => d.id === args.id);
+          if (destination?.edge) destination.edge = { ...destination.edge, comments: args.on ? true : null };
+          emit("destinations-changed");
+          return null;
+        }
+        case "edge_page_feedback": {
+          const id = String(args.recordId);
+          const state = (mockEdgeFeedback[id] ??= {
+            on: true,
+            comments: [
+              { id: 1, name: "Deniz", body: "Looks great, thanks for sharing!", at: now - 5 * hour },
+              { id: 2, name: "", body: "Could you send the full size one too?", at: now - hour },
+            ],
+          });
+          return {
+            on: state.on,
+            reactions: state.on ? [{ emoji: "👍", count: 4 }, { emoji: "🎉", count: 1 }] : [],
+            comments: state.on ? state.comments : [],
+            turnstile: true,
+            edgeLink: null,
+          };
+        }
+        case "edge_set_page_feedback": {
+          const state = mockEdgeFeedback[String(args.recordId)];
+          if (state) state.on = !!args.on;
+          return null;
+        }
+        case "edge_delete_comment": {
+          const state = mockEdgeFeedback[String(args.recordId)];
+          if (state) state.comments = state.comments.filter((comment) => comment.id !== args.commentId);
           return null;
         }
         case "edge_record_links":

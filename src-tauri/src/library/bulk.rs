@@ -1047,6 +1047,7 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
     let page = gallery_page(&files, now, page_expires_at).with_look(host.page_theme.as_ref());
     let key = gallery_page_key(days);
     storage.put_page(&key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
+    crate::edge::feedback::page_written(&host, &key, false);
     let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
     let gallery = super::store::Gallery {
         id: crate::util::new_id(),
@@ -1060,7 +1061,10 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
         closed: false,
     };
     core.history.library().add_gallery(&gallery).map_err(|error| error.to_string())?;
-    let link = gallery_link(core, &host, &storage, &key).await;
+    let link = match crate::edge::feedback::new_page_link(&host, &key, false) {
+        Some(link) => link,
+        None => gallery_link(core, &host, &storage, &key).await,
+    };
     // Shortened when the host shortens links, like a page made at upload.
     let shortening = crate::short_links::rules::Shortening { temporary_expires_at: None, upload_expires_at: page_expires_at, is_folder_file: false, explicit: false };
     let link = match crate::short_links::shorten(&host, &link, shortening).await {

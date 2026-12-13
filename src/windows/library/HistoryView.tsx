@@ -88,6 +88,7 @@ import {
 import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
 import { EdgeLinksSection } from "./EdgeLinks";
+import { EdgeFeedbackSection } from "./EdgeFeedback";
 import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
@@ -1213,6 +1214,7 @@ function UploadDetail(props: {
         <CopiesSection record={record} />
         <EdgeViewsSection record={record} destinations={props.destinations} />
         <EdgeLinksSection record={record} destinations={props.destinations} version={props.edgeLinksVersion} />
+        <EdgeFeedbackSection record={record} destinations={props.destinations} />
         <section className="detail-section">
           <Text weight="semibold" className="secondary">
             {t("Details")}

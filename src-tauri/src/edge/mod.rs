@@ -11,6 +11,7 @@
 //! - `events`: the notifications made from the Worker's events (E1).
 //! - `links`: download limits and one-time links (E2), and the Edge links
 //!   made on this PC for each upload.
+//! - `feedback`: comments and reactions on share pages (E4).
 //! - `commands`: what the windows call.
 //!
 //! The Worker is the `getaktar/edge` repository's `dist/aktar-edge.mjs`,
@@ -20,6 +21,7 @@
 pub mod admin;
 pub mod commands;
 pub mod events;
+pub mod feedback;
 pub mod installer;
 pub mod links;
 pub mod stats;

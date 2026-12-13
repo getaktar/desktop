@@ -119,6 +119,32 @@ pub struct Limit {
     pub done_at: Option<i64>,
 }
 
+/// A share page's comments and reactions (`GET pages`, `PUT pages`, E4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSettings {
+    #[serde(default)]
+    pub comments: bool,
+    #[serde(default)]
+    pub reactions: bool,
+    /// Emoji to count; only from `GET pages`.
+    #[serde(default)]
+    pub reaction_counts: HashMap<String, u64>,
+}
+
+/// A visitor's comment on a share page (`GET comments`). `at` is Unix
+/// seconds; `name` may be empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub at: i64,
+}
+
 /// The most keys one `POST stats` takes.
 pub const STATS_BATCH: usize = 500;
 /// The most events one `GET events` answers.
@@ -190,6 +216,27 @@ impl Admin {
     /// Closes a long private link (E3): it answers 410 from then on.
     pub async fn revoke(&self, token: &str) -> Result<(), String> {
         self.send(reqwest::Method::POST, "links/revoke", Some(json!({ "token": token }))).await.map(|_| ())
+    }
+
+    /// Turns a share page's comments and reactions on or off (E4).
+    pub async fn put_page(&self, page: &str, comments: bool, reactions: bool) -> Result<(), String> {
+        self.send(reqwest::Method::PUT, "pages", Some(json!({ "page": page, "comments": comments, "reactions": reactions }))).await.map(|_| ())
+    }
+
+    /// A share page's settings and its reaction counts.
+    pub async fn page(&self, page: &str) -> Result<PageSettings, String> {
+        decode(self.send(reqwest::Method::GET, &format!("pages?page={}", super::encode_component(page)), None).await?)
+    }
+
+    /// A share page's comments, oldest first.
+    pub async fn comments(&self, page: &str) -> Result<Vec<Comment>, String> {
+        let answer = self.send(reqwest::Method::GET, &format!("comments?page={}", super::encode_component(page)), None).await?;
+        Ok(answer["comments"].as_array().into_iter().flatten().filter_map(|comment| serde_json::from_value(comment.clone()).ok()).collect())
+    }
+
+    /// Deletes one comment.
+    pub async fn delete_comment(&self, id: i64) -> Result<(), String> {
+        self.send(reqwest::Method::DELETE, &format!("comments?id={id}"), None).await.map(|_| ())
     }
 
     async fn send(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<Value, String> {
@@ -294,6 +341,30 @@ mod tests {
         assert!(sent.iter().find(|request| request.path().ends_with("/events")).unwrap().target.ends_with("since=42&limit=500"));
         // The key is never in a URL.
         assert!(sent.iter().all(|request| !request.target.contains("secret")));
+    }
+
+    #[tokio::test]
+    async fn pages_and_comments() {
+        let (base, log) = serve(|request| match (request.method.as_str(), request.path()) {
+            ("PUT", "/_aktar/v1/admin/pages") => Reply::json(200, r#"{"page":"p/a b.html","comments":true,"reactions":true}"#),
+            ("GET", "/_aktar/v1/admin/pages") => Reply::json(200, r#"{"page":"p/a b.html","comments":true,"reactions":true,"reactionCounts":{"👍":3,"🎉":1}}"#),
+            ("GET", "/_aktar/v1/admin/comments") => Reply::json(200, r#"{"comments":[{"id":7,"name":"","body":"Nice","at":1700000000},{"id":"bad"}]}"#),
+            ("DELETE", "/_aktar/v1/admin/comments") => Reply::json(200, r#"{"ok":true}"#),
+            _ => Reply::json(404, r#"{"error":"No such admin endpoint."}"#),
+        })
+        .await;
+        let admin = Admin::new(&base, "edge_secret-key-for-tests").unwrap();
+        admin.put_page("p/a b.html", true, true).await.unwrap();
+        let page = admin.page("p/a b.html").await.unwrap();
+        assert!(page.comments && page.reactions);
+        assert_eq!(page.reaction_counts["👍"], 3);
+        let comments = admin.comments("p/a b.html").await.unwrap();
+        assert_eq!(comments, [Comment { id: 7, name: String::new(), body: "Nice".into(), at: 1_700_000_000 }]);
+        admin.delete_comment(7).await.unwrap();
+        let sent = requests(&log);
+        assert_eq!(sent[0].json(), json!({ "page": "p/a b.html", "comments": true, "reactions": true }));
+        assert_eq!(sent[1].query("page").as_deref(), Some("p/a b.html"));
+        assert_eq!(sent[3].query("id").as_deref(), Some("7"));
     }
 
     #[tokio::test]
