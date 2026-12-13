@@ -812,7 +812,13 @@ pub fn set_destination_expiry(core: Core, id: String, days: u32) {
 /// valid this many seconds.
 #[tauri::command]
 pub fn set_destination_link(core: Core, id: String, seconds: Option<u64>) {
-    core.destinations.modify(&id, |destination| destination.temporary_link = seconds);
+    core.destinations.modify(&id, |destination| {
+        destination.temporary_link = seconds;
+        // Aktar Edge's 30 days or 1 year gives way to the choice.
+        if let Some(edge) = &mut destination.edge {
+            edge.link_days = None;
+        }
+    });
     core.notify(events::DESTINATIONS_CHANGED);
 }
 

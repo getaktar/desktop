@@ -368,6 +368,8 @@ pub fn run() {
             edge::commands::edge_limited_link,
             edge::commands::edge_record_links,
             edge::commands::edge_close_link,
+            edge::commands::edge_long_link,
+            edge::commands::set_destination_edge_link,
             commands::set_destination_expiry,
             commands::set_destination_link,
             commands::record_temporary_link,

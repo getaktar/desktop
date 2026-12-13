@@ -303,6 +303,13 @@ pub async fn copy_early_link(
             file_link = signed;
         }
     }
+    // A long link through Aktar Edge (docs/aktar-edge.md, E3) for the file;
+    // a page keeps presigned links, for itself and the file inside.
+    if let Some((long, expires)) = crate::edge::long_link_for(destination, object_key).filter(|_| !page) {
+        link = long.clone();
+        file_link = long;
+        temporary_expires_at = Some(expires * 1000);
+    }
     let shortening = if input.short_link == Some(false) {
         Attempt::Skipped
     } else {

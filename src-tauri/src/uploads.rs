@@ -1971,7 +1971,9 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                 let mut page = None;
                 if wants_page {
                     // `link` is the page's when it was copied early.
-                    let file_link = link_for(&provider, destination, &object_key, &public_url).await;
+                    // Presigned as before, never a long link: a page can't
+                    // be signed again later (docs/aktar-edge.md, E3).
+                    let file_link = presigned_link_for(&provider, destination, &object_key, &public_url).await;
                     let written = PageSource {
                         provider: &provider,
                         destination,
@@ -2397,6 +2399,16 @@ fn with_extension(key: &str, extension: Option<&str>) -> String {
 /// destination is set to one. Signing happens locally, so it only fails on
 /// a broken endpoint, where the public URL is the better fallback.
 async fn link_for(provider: &Backend, destination: &DestinationConfig, object_key: &str, public_url: &str) -> String {
+    // A long link through Aktar Edge (docs/aktar-edge.md, E3), made on
+    // this PC, when the destination is set to 30 days or 1 year.
+    if let Some((link, _)) = crate::edge::long_link_for(destination, object_key) {
+        return link;
+    }
+    presigned_link_for(provider, destination, object_key, public_url).await
+}
+
+/// `link_for` without Aktar Edge's long links: what a share page puts in.
+async fn presigned_link_for(provider: &Backend, destination: &DestinationConfig, object_key: &str, public_url: &str) -> String {
     match destination.temporary_link_seconds() {
         Some(seconds) => signed_or(provider, object_key, seconds, public_url.to_string()).await,
         None => public_url.to_string(),
@@ -3006,7 +3018,11 @@ async fn shorten(
     let now = crate::util::now_millis();
     // `link` differs from its public URL (the file's, or its page's) only
     // when it's a temporary link.
-    let temporary_expires_at = destination.temporary_link_seconds().filter(|_| link != public_link).map(|seconds| now + seconds as i64 * 1000);
+    let link_seconds = match crate::edge::link_days(destination) {
+        Some(days) if crate::edge::is_long_link(destination, link) => Some(u64::from(days) * 86_400),
+        _ => destination.temporary_link_seconds(),
+    };
+    let temporary_expires_at = link_seconds.filter(|_| link != public_link).map(|seconds| now + seconds as i64 * 1000);
     if input.replacing.is_some() || input.short_link == Some(false) {
         return Attempt::Skipped;
     }

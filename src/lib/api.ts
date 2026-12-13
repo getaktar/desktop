@@ -475,6 +475,15 @@ export interface EdgeRecordLinks {
   error: string | null;
 }
 
+/** Aktar Edge's long links for a destination's copied link (E3), in days. */
+export const edgeLinkDays = [30, 365] as const;
+
+/** The destination's long link default when its uploads copy one. */
+export function edgeLinkDaysOf(destination: DestinationConfig | undefined) {
+  const days = destination?.edge?.linkDays;
+  return destination && canDo(destination, "temporaryLinks") && (days === 30 || days === 365) ? days : null;
+}
+
 /** The most downloads a limit allows. */
 export const edgeMaxDownloads = 100;
 
@@ -1714,8 +1723,13 @@ export const api = {
   edgeLimitedLink: (recordId: string, downloads: number) => invoke<string>("edge_limited_link", { recordId, downloads }),
   edgeRecordLinks: (recordId: string) => invoke<EdgeRecordLinks>("edge_record_links", { recordId }),
   edgeCloseLink: (recordId: string, linkId: string) => invoke<void>("edge_close_link", { recordId, linkId }),
+  /** A long private link ending at `expires` (Unix seconds), E3. */
+  edgeLongLink: (recordId: string, expires: number) => invoke<string>("edge_long_link", { recordId, expires }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
+  /** Aktar Edge's 30 days or 1 year (docs/aktar-edge.md, E3); the 7-day
+   * temporary link is kept as the fallback. */
+  setDestinationEdgeLink: (id: string, days: number | null) => invoke<void>("set_destination_edge_link", { id, days }),
   /** Why a custom uploader can't be saved (the Request URL, then the
    * templates), or null. */
   customUploaderProblem: (endpoint: string, uploader: HttpUploader) => invoke<string | null>("custom_uploader_problem", { endpoint, uploader }),

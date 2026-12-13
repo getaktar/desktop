@@ -88,7 +88,7 @@ import {
 import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
 import { EdgeLinksSection } from "./EdgeLinks";
-import { LimitedLinkDialog } from "../../components/EdgeLinkDialogs";
+import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 import { BrokenLinksPage, brokenRowLabel } from "./BrokenLinksPage";
@@ -166,6 +166,9 @@ export function HistoryView({
   // details' Edge links read again when one was made.
   const [limitedRecord, setLimitedRecord] = useState<UploadRecord | null>(null);
   const [edgeLinksVersion, setEdgeLinksVersion] = useState(0);
+  // Copy Temporary Link › Until a Date… (E3).
+  const [untilDateRecord, setUntilDateRecord] = useState<UploadRecord | null>(null);
+  const edgeLinkActions = { onUntilDate: setUntilDateRecord, onMade: () => setEdgeLinksVersion((value) => value + 1) };
   /** Close Link asks first. */
   const [pendingClose, setPendingClose] = useState<UploadRecord | null>(null);
   const [editingGallery, setEditingGallery] = useState<GalleryTarget | null>(null);
@@ -375,7 +378,7 @@ export function HistoryView({
       ...shortLinkMenu(record, destinations, t, showLinkError),
       { label: t("Copy Markdown"), onClick: () => copyAll([record], "markdown") },
       { label: t("Copy HTML"), onClick: () => copyAll([record], "html") },
-      ...temporaryLinkMenu(record, destinations, t, showLinkError),
+      ...temporaryLinkMenu(record, destinations, t, showLinkError, undefined, edgeLinkActions),
       ...limitedLinkMenu(record, destinations, t, () => setLimitedRecord(record)),
       { label: t("Show QR Code"), onClick: () => setQrRecord(record) },
       "divider",
@@ -410,7 +413,7 @@ export function HistoryView({
   const brokenLinkMenu = (record: UploadRecord, health: LinkHealthEntry): MenuEntry[] => [
     { label: health.label, disabled: true, onClick: () => {} },
     ...(isHere(record) && hasKeys(destinationOf(record, destinations)) ? [{ label: t("Re-upload…"), onClick: () => replace(record) }] : []),
-    ...temporaryLinkMenu(record, destinations, t, showLinkError, t("Copy New Link")),
+    ...temporaryLinkMenu(record, destinations, t, showLinkError, t("Copy New Link"), edgeLinkActions),
     {
       label: t("Remove from History"),
       destructive: true,
@@ -808,6 +811,7 @@ export function HistoryView({
             onZoom={() => setZoomed(selectedRecords[0])}
             onShowQr={() => setQrRecord(selectedRecords[0])}
             onLimitedLink={() => setLimitedRecord(selectedRecords[0])}
+            edgeLinkActions={edgeLinkActions}
             edgeLinksVersion={edgeLinksVersion}
             onDelete={() => setPendingDeletion([selectedRecords[0]])}
             onRetryDeletion={() => deleteRemote([selectedRecords[0]])}
@@ -915,6 +919,7 @@ export function HistoryView({
       {bulk.element}
       <QrCodeDialog record={qrRecord} destinations={destinations} onClose={() => setQrRecord(null)} />
       <LimitedLinkDialog record={limitedRecord} onClose={() => setLimitedRecord(null)} onMade={() => setEdgeLinksVersion((value) => value + 1)} />
+      <UntilDateDialog record={untilDateRecord} onClose={() => setUntilDateRecord(null)} onMade={() => setEdgeLinksVersion((value) => value + 1)} />
     </div>
   );
 }
@@ -1073,6 +1078,7 @@ function UploadDetail(props: {
   onZoom: () => void;
   onShowQr: () => void;
   onLimitedLink: () => void;
+  edgeLinkActions: { onUntilDate: (record: UploadRecord) => void; onMade: () => void };
   edgeLinksVersion: number;
   onDelete: () => void;
   onRetryDeletion: () => void;
@@ -1113,7 +1119,7 @@ function UploadDetail(props: {
     },
     ...shortLinkMenu(record, props.destinations, t, showLinkError),
     { label: t("Copy Object Key"), onClick: () => api.copyText(record.objectKey) },
-    ...temporaryLinkMenu(record, props.destinations, t, showLinkError),
+    ...temporaryLinkMenu(record, props.destinations, t, showLinkError, undefined, props.edgeLinkActions),
     ...limitedLinkMenu(record, props.destinations, t, props.onLimitedLink),
     { label: t("Show QR Code"), onClick: props.onShowQr },
     "divider",

@@ -327,6 +327,44 @@ pub async fn limited_link(core: &SharedCore, record: &UploadRecord, downloads: u
     Ok(url)
 }
 
+/// Copy Temporary Link's Valid for 30 Days, 1 Year and Until a Date…
+/// (docs/aktar-edge.md, E3): a long private link signed on this PC, ending
+/// at `expires` (Unix seconds), listed under the record so it can be
+/// closed.
+pub async fn long_link(core: &SharedCore, record: &UploadRecord, expires: i64) -> Result<String, String> {
+    if !super::valid_expiry(expires, crate::util::now_millis() / 1000) {
+        return Err(t!("Pick a date from tomorrow to the end of 2100."));
+    }
+    // A limited file has only its limited link.
+    if is_limited_key(&record.object_key) {
+        return Err(t!("This file already has a download limit."));
+    }
+    let destination = core
+        .destinations
+        .all()
+        .into_iter()
+        .find(|destination| destination.id == record.destination_id)
+        .ok_or_else(|| t!("This upload’s destination was removed."))?;
+    if destination.edge.is_none() {
+        return Err(t!("This destination has no Aktar Edge."));
+    }
+    let (edge, edge_key) = super::edge_with_key(&destination).ok_or_else(|| t!("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one."))?;
+    let token = super::link_token(&edge_key, &record.object_key, expires);
+    let url = super::link_url(&edge, &edge_key, &record.object_key, expires);
+    core.edge_links.add(EdgeLink {
+        record_id: record.id.clone(),
+        kind: LinkKind::Signed,
+        key: record.object_key.clone(),
+        token: Some(token),
+        url: url.clone(),
+        max: None,
+        expires: Some(expires),
+        created_at: crate::util::now_millis() / 1000,
+        destination_id: Some(destination.id.clone()),
+    });
+    Ok(url)
+}
+
 /// Where a link stands, for the Library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

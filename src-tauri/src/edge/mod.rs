@@ -236,7 +236,6 @@ pub fn is_edge_key(key: &str) -> bool {
     key.len() >= 16 && key.len() <= 200 && key.starts_with("edge_") && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Long private links use it (E3); the vectors test it now.
 fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     use hmac::{KeyInit, Mac};
     let mut mac = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
@@ -247,14 +246,12 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 }
 
 /// The key long private links are signed with (E3).
-#[cfg_attr(not(test), allow(dead_code))] // Long private links use it (E3); the vectors test it now.
 pub fn link_key(edge_key: &str) -> [u8; 32] {
     hmac_sha256(edge_key.as_bytes(), b"aktar-edge-link-key-v1")
 }
 
 /// A long private link's token for `key`, valid until `expires` (Unix
 /// seconds), made on the device: `payload.sig`.
-#[cfg_attr(not(test), allow(dead_code))] // Long private links use it (E3); the vectors test it now.
 pub fn link_token(edge_key: &str, key: &str, expires: i64) -> String {
     let json = serde_json::json!({ "k": key, "x": expires }).to_string();
     let payload = URL_SAFE_NO_PAD.encode(json.as_bytes());
@@ -263,10 +260,46 @@ pub fn link_token(edge_key: &str, key: &str, expires: i64) -> String {
 }
 
 /// The long private link itself: the token and the file's name.
-#[cfg_attr(not(test), allow(dead_code))] // Long private links use it (E3); the vectors test it now.
 pub fn link_url(edge: &EdgeSettings, edge_key: &str, key: &str, expires: i64) -> String {
     let name = key.rsplit('/').next().unwrap_or(key);
     format!("{}/_aktar/s/{}/{}", edge.url, link_token(edge_key, key, expires), encode_component(name))
+}
+
+// MARK: - Long private links (E3)
+
+/// The latest a long link may end: the year 2100's last second, plus the
+/// most a local time zone is ahead of UTC (a date picked "until" ends at
+/// 23:59:59 local time).
+pub const LATEST_EXPIRY: i64 = 4_133_980_799 + 14 * 3600;
+/// Presigned links end after 7 days at most; longer ones need Edge.
+pub const PRESIGNED_MAX_SECONDS: u64 = 604_800;
+
+/// Whether `expires` (Unix seconds) is one a long link may have: at least
+/// a minute from `now`, by the year 2100.
+pub fn valid_expiry(expires: i64, now: i64) -> bool {
+    expires >= now + 60 && expires <= LATEST_EXPIRY
+}
+
+/// The destination's long link default (30 or 365 days) when its uploads
+/// copy one: Edge with `linkDays` on a destination that makes temporary
+/// links.
+pub fn link_days(destination: &DestinationConfig) -> Option<u32> {
+    destination.edge.as_ref().and_then(|edge| edge.link_days).filter(|_| destination.capabilities().temporary_links)
+}
+
+/// The long link an upload copies on a destination set to one, and when
+/// it ends (Unix seconds); none without Edge, `linkDays` or the edge key
+/// here (the upload then copies the 7-day temporary link it falls back to).
+pub fn long_link_for(destination: &DestinationConfig, key: &str) -> Option<(String, i64)> {
+    let days = link_days(destination)?;
+    let (edge, edge_key) = edge_with_key(destination)?;
+    let expires = crate::util::now_millis() / 1000 + i64::from(days) * 86_400;
+    Some((link_url(&edge, &edge_key, key, expires), expires))
+}
+
+/// Whether `link` is a long link on the destination's Edge.
+pub fn is_long_link(destination: &DestinationConfig, link: &str) -> bool {
+    destination.edge.as_ref().is_some_and(|edge| link.starts_with(&format!("{}/_aktar/s/", edge.url)))
 }
 
 /// As JavaScript's encodeURIComponent.
@@ -441,6 +474,24 @@ pub(crate) mod tests {
         // Not https, or no names: dropped.
         assert!(EdgeSettings { url: "http://files.example.com".into(), ..sample() }.sanitized().is_none());
         assert!(EdgeSettings { worker: "a/b".into(), ..sample() }.sanitized().is_none());
+    }
+
+    #[test]
+    fn long_links_need_edge_and_link_days() {
+        let mut destination = crate::cloudflare_setup::destination("R2", "acc", "aktar", "https://files.example.com", true);
+        assert_eq!(link_days(&destination), None);
+        destination.edge = Some(sample());
+        assert_eq!(link_days(&destination), None);
+        destination.edge = Some(EdgeSettings { link_days: Some(30), ..sample() });
+        assert_eq!(link_days(&destination), Some(30));
+        assert!(is_long_link(&destination, "https://files.example.com/_aktar/s/abc.def/a.png"));
+        assert!(!is_long_link(&destination, "https://files.example.com/a.png"));
+        // Up to the year 2100, at least a minute away.
+        let now = 1_800_000_000;
+        assert!(valid_expiry(now + 60, now));
+        assert!(!valid_expiry(now + 59, now));
+        assert!(valid_expiry(4_133_980_799, now));
+        assert!(!valid_expiry(4_134_100_000, now));
     }
 
     #[test]

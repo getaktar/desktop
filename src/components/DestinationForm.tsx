@@ -53,6 +53,7 @@ import {
   imageQualities,
   imageSizes,
   temporaryLinkDurations,
+  edgeLinkDays,
   thumbnailModes,
   watermarkOpacities,
   watermarkPositions,
@@ -89,6 +90,7 @@ import {
   providerName,
   rulesStatusMessage,
   temporaryLinkLabel,
+  edgeLinkLabel,
   usesShortCode,
 } from "../lib/format";
 import { useDestinations, usePresetInfos, useSettings, useShortLinkProviders } from "../lib/hooks";
@@ -407,6 +409,9 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
   /** Upload Defaults; null follows Settings > Output. */
   const [outputMode, setOutputMode] = useState<OutputMode | null>(null);
   const [temporaryLink, setTemporaryLink] = useState<number | null>(null);
+  // Aktar Edge's 30 days or 1 year (docs/aktar-edge.md, E3), saved with its
+  // own command after the destination; the 7-day link is the fallback.
+  const [longLinkDays, setLongLinkDays] = useState<number | null>(null);
   const [copiedLink, setCopiedLink] = useState<CopiedLink>("best");
   const [beforeUploadScript, setBeforeUploadScript] = useState<string | null>(null);
   /** Share Page and Encryption (docs/share-pages.md). */
@@ -528,6 +533,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
     setCleanURLSuggestionDismissed(existing ? isCleanURLSuggestionDismissed(existing.id) : false);
     setOutputMode(initial?.outputMode ?? null);
     setTemporaryLink(initial?.temporaryLink ?? null);
+    setLongLinkDays(existing?.edge?.linkDays === 30 || existing?.edge?.linkDays === 365 ? existing.edge.linkDays : null);
     setCopiedLink(initial?.copiedLink ?? "best");
     setBeforeUploadScript(initial?.beforeUploadScript ?? null);
     setSharePage(initial?.sharePage ?? false);
@@ -1134,6 +1140,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
         watermarkLogoChange,
       );
       if (!existing && shortcut) await api.setDestinationShortcut(saved.id, shortcut).catch(() => {});
+      if (existing?.edge && (existing.edge.linkDays ?? null) !== longLinkDays) await api.setDestinationEdgeLink(saved.id, longLinkDays).catch(() => {});
       // A new destination's note closed before it had an id.
       if (cleanURLSuggestionDismissed) dismissCleanURLSuggestion(saved.id);
       onSaved(saved);
@@ -1743,10 +1750,18 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
                   </Select>
                 </Field>
                 {capabilities.temporaryLinks && (
-                  <Field label={t("Link")}>
+                  <Field label={t("Link")} hint={longLinkDays !== null ? t("Share pages still use links valid for 7 days.") : undefined}>
                     <Select
-                      value={String(temporaryLink ?? "")}
-                      onChange={(_, data) => setTemporaryLink(data.value ? Number(data.value) : null)}
+                      value={longLinkDays !== null ? `edge${longLinkDays}` : String(temporaryLink ?? "")}
+                      onChange={(_, data) => {
+                        if (data.value.startsWith("edge")) {
+                          setLongLinkDays(Number(data.value.slice(4)));
+                          setTemporaryLink(604_800);
+                        } else {
+                          setLongLinkDays(null);
+                          setTemporaryLink(data.value ? Number(data.value) : null);
+                        }
+                      }}
                     >
                       <option value="">{temporaryLinkLabel(null, t)}</option>
                       {temporaryLinkDurations.map((seconds) => (
@@ -1754,6 +1769,12 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
                           {temporaryLinkLabel(seconds, t)}
                         </option>
                       ))}
+                      {existing?.edge &&
+                        edgeLinkDays.map((days) => (
+                          <option key={`edge${days}`} value={`edge${days}`}>
+                            {edgeLinkLabel(days, t)}
+                          </option>
+                        ))}
                     </Select>
                   </Field>
                 )}

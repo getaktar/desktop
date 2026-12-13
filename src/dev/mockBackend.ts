@@ -962,6 +962,7 @@ export function installMockBackend(route: string) {
         case "set_destination_link": {
           const destination = destinations.find((d) => d.id === args.id);
           if (destination) destination.temporaryLink = (args.seconds as number | null) ?? null;
+          if (destination?.edge) destination.edge = { ...destination.edge, linkDays: null };
           return null;
         }
         case "set_destination_expiry": {
@@ -1207,6 +1208,23 @@ export function installMockBackend(route: string) {
           const url = `${edge?.url ?? "https://files.example.com"}/aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/${encodeURIComponent(name)}`;
           mockEdgeLinks.push({ recordId: String(args.recordId), link: { id: url, kind: "limit", url, max: Number(args.downloads), remaining: Number(args.downloads), expiresAt: null, createdAt: Date.now(), state: "open" } });
           return new Promise((resolve) => window.setTimeout(() => resolve(url), 600));
+        }
+        case "edge_long_link": {
+          const record = history.find((r) => r.id === args.recordId);
+          const edge = destinations.find((d) => d.id === record?.destinationId)?.edge;
+          const name = record?.objectKey.split("/").pop() ?? "file";
+          const url = `${edge?.url ?? "https://files.example.com"}/_aktar/s/mock-payload.mock-sig-${Date.now() % 1000}/${encodeURIComponent(name)}`;
+          mockEdgeLinks.push({ recordId: String(args.recordId), link: { id: url, kind: "signed", url, max: null, remaining: null, expiresAt: Number(args.expires) * 1000, createdAt: Date.now(), state: "open" } });
+          return url;
+        }
+        case "set_destination_edge_link": {
+          const destination = destinations.find((d) => d.id === args.id);
+          if (destination?.edge) {
+            destination.edge = { ...destination.edge, linkDays: (args.days as number | null) ?? null };
+            if (args.days) destination.temporaryLink = 604_800;
+          }
+          emit("destinations-changed");
+          return null;
         }
         case "edge_record_links":
           return { own: null, links: mockEdgeLinks.filter((entry) => entry.recordId === args.recordId).map((entry) => entry.link), error: null };

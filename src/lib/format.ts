@@ -183,6 +183,11 @@ export function temporaryLinkLabel(seconds: number | null | undefined, t: Transl
   }
 }
 
+/** "30 days" or "1 year": Aktar Edge's long links (docs/aktar-edge.md, E3). */
+export function edgeLinkLabel(days: number, t: Translate) {
+  return days === 365 ? t("1 year") : t("30 days");
+}
+
 /** "Valid for 15 Minutes", for "Copy Temporary Link" menus. */
 export function temporaryLinkTitle(seconds: number, t: Translate) {
   switch (seconds) {

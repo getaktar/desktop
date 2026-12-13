@@ -1188,6 +1188,11 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             if let Err(response) = existing_key("key", &body.key) {
                 return response;
             }
+            // Over 7 days with Aktar Edge: a long link signed here
+            // (docs/aktar-edge.md, E3), in the same shape.
+            if body.expires_in.is_some_and(|seconds| seconds > crate::edge::PRESIGNED_MAX_SECONDS as i64) && destination.edge.is_some() {
+                return long_link_response(&destination, &body.key, body.expires_in.unwrap_or_default());
+            }
             // Presigned links are S3's alone; another kind can't make one.
             let Some(s3) = storage.as_s3().filter(|_| destination.capabilities().temporary_links) else {
                 return Response::error(409, "This destination can't make temporary links.");
@@ -1204,6 +1209,23 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
         }
         _ => Response::error(404, "Not found."),
     }
+}
+
+/// `POST /v1/destinations/{id}/links` for longer than 7 days on a
+/// destination with Edge: `{url, expiresAt}`, the link ending by 2100.
+fn long_link_response(destination: &DestinationConfig, key: &str, expires_in: i64) -> Response {
+    if crate::edge::links::is_limited_key(key) {
+        return Response::error(409, "This file has a download limit; its limited link is the only one.");
+    }
+    let now = crate::util::now_millis() / 1000;
+    let expires = now.saturating_add(expires_in);
+    if !crate::edge::valid_expiry(expires, now) {
+        return Response::error(400, "expiresIn must end by the year 2100.");
+    }
+    let Some((edge, edge_key)) = crate::edge::edge_with_key(destination) else {
+        return Response::error(409, "This destination's edge key isn't on this PC. Set up Edge again in Aktar to make a new one.");
+    };
+    Response::json(200, serde_json::json!({ "url": crate::edge::link_url(&edge, &edge_key, key, expires), "expiresAt": iso8601(expires * 1000) }))
 }
 
 /// 400 for the key of an object that's already there when it could be
@@ -1779,6 +1801,14 @@ mod tests {
         assert_eq!(status, 409);
         assert!(message.contains("lifecycle rules"), "{message}");
         assert_eq!(expiry_from(&request(Some("0")), &webdav, NONE).ok(), Some(Expiry::Never));
+    }
+
+    #[test]
+    fn long_links_end_by_2100_and_never_open_a_limited_file() {
+        let mut destination = s3();
+        destination.edge = Some(crate::edge::tests::sample());
+        assert_eq!(status_and_error(long_link_response(&destination, "aktar-limited/x/a.png", 30 * 86_400)).0, 409);
+        assert_eq!(status_and_error(long_link_response(&destination, "a.png", 200 * 365 * 86_400)), (400, "expiresIn must end by the year 2100.".to_string()));
     }
 
     #[test]

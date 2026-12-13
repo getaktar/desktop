@@ -273,3 +273,106 @@ export function LimitedLinkDialog({ record, onClose, onMade }: { record: UploadR
     </Dialog>
   );
 }
+
+/** A date as the date input's value, in local time. */
+function dateValue(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Copy Temporary Link › Until a Date… with Aktar Edge (docs/aktar-edge.md,
+ * E3): a date from tomorrow to the end of 2100; the long link ends at
+ * 23:59:59 local time that day. */
+export function UntilDateDialog({ record, onClose, onMade }: { record: UploadRecord | null; onClose: () => void; onMade?: () => void }) {
+  const { t } = useI18n();
+  const [date, setDate] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const min = dateValue(tomorrow);
+  const max = "2100-12-31";
+
+  useEffect(() => {
+    if (!record) return;
+    const inAMonth = new Date();
+    inAMonth.setMonth(inAMonth.getMonth() + 1);
+    setDate(dateValue(inAMonth));
+    setBusy(false);
+    setError(null);
+    setUrl(null);
+  }, [record?.id]);
+
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const valid = parts !== null && date >= min && date <= max;
+
+  const create = async () => {
+    if (!record || !parts) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const end = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), 23, 59, 59);
+      const made = await api.edgeLongLink(record.id, Math.floor(end.getTime() / 1000));
+      api.copyText(made);
+      setUrl(made);
+      onMade?.();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={record !== null} onOpenChange={(_, data) => !data.open && !busy && onClose()}>
+      <DialogSurface className="request-surface">
+        <DialogBody>
+          <DialogTitle>
+            {t("Until a Date")}
+            <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle break">
+              {record?.localFilename}
+            </Text>
+          </DialogTitle>
+          <DialogContent className="request-content">
+            {url ? (
+              <div className="request-link">
+                <Text size={200} className="secondary">
+                  {t("Link copied.")}
+                </Text>
+                <MadeLink url={url} />
+              </div>
+            ) : (
+              <>
+                <Field label={t("Date")} hint={t("The link stops working at the end of that day.")} validationMessage={date && !valid ? t("Pick a date from tomorrow to the end of 2100.") : undefined}>
+                  <Input type="date" value={date} min={min} max={max} onChange={(_, data) => setDate(data.value)} />
+                </Field>
+                {error && (
+                  <MessageBar intent="error" layout="multiline">
+                    <MessageBarBody>{error}</MessageBarBody>
+                  </MessageBar>
+                )}
+              </>
+            )}
+          </DialogContent>
+          <DialogActions>
+            {url ? (
+              <Button appearance="primary" onClick={onClose}>
+                {t("Done")}
+              </Button>
+            ) : (
+              <>
+                <Button appearance="secondary" disabled={busy} onClick={onClose}>
+                  {t("Cancel")}
+                </Button>
+                <Button appearance="primary" disabled={busy || !valid} icon={busy ? <Spinner size="tiny" /> : undefined} onClick={create}>
+                  {t("Copy Link")}
+                </Button>
+              </>
+            )}
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}

@@ -59,7 +59,7 @@ import { ConfirmDialog, MenuEntries, type MenuEntry } from "../components/Dialog
 import { QrCodeDialog } from "../components/QrCodeDialog";
 import { RequestFilesDialog } from "../components/RequestFilesDialog";
 import { ShareOnceDialog } from "../components/ShareOnceDialog";
-import { LimitedUploadDialog } from "../components/EdgeLinkDialogs";
+import { LimitedUploadDialog, UntilDateDialog } from "../components/EdgeLinkDialogs";
 import { shortLinkMenu } from "../components/shortLinkMenu";
 import { temporaryLinkMenu } from "../components/temporaryLinkMenu";
 import { ExpiryBadge, FileIcon, Thumbnail } from "../components/FileVisuals";
@@ -78,6 +78,8 @@ import {
   expiryRuleDurations,
   expiryRulesActive,
   temporaryLinkDurations,
+  edgeLinkDays,
+  edgeLinkDaysOf,
   type DestinationConfig,
   type Job,
   type NameRequest,
@@ -93,6 +95,7 @@ import {
   destinationProviderName,
   rulesStatusMessage,
   temporaryLinkLabel,
+  edgeLinkLabel,
   withoutScheme,
   deleteMessage,
 } from "../lib/format";
@@ -1125,19 +1128,24 @@ function DeleteAfterPicker({
 function LinkPicker({ destination }: { destination: DestinationConfig | undefined }) {
   const { t } = useI18n();
   const current = destination?.temporaryLink ?? null;
+  // Aktar Edge's 30 days and 1 year (docs/aktar-edge.md, E3).
+  const edgeDays = edgeLinkDaysOf(destination);
+  const currentLabel = edgeDays !== null ? edgeLinkLabel(edgeDays, t) : temporaryLinkLabel(current, t);
   return (
     <Menu
-      checkedValues={{ link: [String(current ?? "")] }}
+      checkedValues={{ link: [edgeDays !== null ? `edge${edgeDays}` : String(current ?? "")] }}
       onCheckedValueChange={(_, data) => {
         const value = data.checkedItems[0];
-        if (destination) api.setDestinationLink(destination.id, value ? Number(value) : null);
+        if (!destination) return;
+        if (value?.startsWith("edge")) api.setDestinationEdgeLink(destination.id, Number(value.slice(4)));
+        else api.setDestinationLink(destination.id, value ? Number(value) : null);
       }}
     >
       <MenuTrigger disableButtonEnhancement>
         <ChoiceButton
           icon={<LinkRegular fontSize={14} />}
-          label={current === null ? t("Public link") : t("Link: {0}", temporaryLinkLabel(current, t))}
-          shortLabel={current === null ? t("Public") : temporaryLinkLabel(current, t)}
+          label={current === null && edgeDays === null ? t("Public link") : t("Link: {0}", currentLabel)}
+          shortLabel={current === null && edgeDays === null ? t("Public") : currentLabel}
           disabled={!destination}
           aria-label={t("Link")}
           title={t(
@@ -1155,6 +1163,12 @@ function LinkPicker({ destination }: { destination: DestinationConfig | undefine
               {temporaryLinkLabel(seconds, t)}
             </MenuItemRadio>
           ))}
+          {destination?.edge &&
+            edgeLinkDays.map((days) => (
+              <MenuItemRadio key={days} name="link" value={`edge${days}`}>
+                {edgeLinkLabel(days, t)}
+              </MenuItemRadio>
+            ))}
         </MenuList>
       </MenuPopover>
     </Menu>
@@ -1301,6 +1315,7 @@ function RecentRow({
   const [settings] = useSettings();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [showingQr, setShowingQr] = useState(false);
+  const [askingDate, setAskingDate] = useState(false);
   // The short link when the upload has one.
   const copy = (mode: "url" | "markdown" | "html") =>
     api.copyText(formatRecord(record, mode, settings?.customTemplate));
@@ -1319,7 +1334,7 @@ function RecentRow({
     ...shortLinkMenu(record, destinations, t, onError),
     { label: t("Copy Markdown"), onClick: () => copy("markdown") },
     { label: t("Copy HTML"), onClick: () => copy("html") },
-    ...temporaryLinkMenu(record, destinations, t, onError),
+    ...temporaryLinkMenu(record, destinations, t, onError, undefined, { onUntilDate: () => setAskingDate(true) }),
     { label: t("Show QR Code"), onClick: () => setShowingQr(true) },
     "divider",
     { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
@@ -1377,6 +1392,7 @@ function RecentRow({
         onConfirm={deleteRemote}
       />
       <QrCodeDialog record={showingQr ? record : null} destinations={destinations} onClose={() => setShowingQr(false)} />
+      <UntilDateDialog record={askingDate ? record : null} onClose={() => setAskingDate(false)} />
     </div>
   );
 }

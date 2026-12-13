@@ -335,6 +335,33 @@ pub async fn edge_close_link(core: Core<'_>, record_id: String, link_id: String)
     super::links::close(&core, &record_id, &link_id).await
 }
 
+// MARK: - Long private links (E3)
+
+/// Copy Temporary Link › Valid for 30 Days, 1 Year or Until a Date…: a
+/// long link ending at `expires` (Unix seconds), listed in Edge links.
+#[tauri::command]
+pub async fn edge_long_link(core: Core<'_>, record_id: String, expires: i64) -> Result<String, String> {
+    let core = core.inner().clone();
+    let record = core.history.get(&record_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    super::links::long_link(&core, &record, expires).await
+}
+
+/// The Link picker's 30 days or 1 year (`days`), or none: uploads copy a
+/// long link, with the 7-day temporary link kept as the fallback for an
+/// older app or an Edge that can't be reached.
+#[tauri::command]
+pub fn set_destination_edge_link(core: Core, id: String, days: Option<u32>) {
+    let days = days.filter(|days| *days == 30 || *days == 365);
+    core.destinations.modify(&id, |destination| {
+        let Some(edge) = &mut destination.edge else { return };
+        edge.link_days = days;
+        if days.is_some() {
+            destination.temporary_link = Some(super::PRESIGNED_MAX_SECONDS);
+        }
+    });
+    core.notify(events::DESTINATIONS_CHANGED);
+}
+
 /// Keeps the version `info` said, when it changed.
 pub fn remember_version(core: &SharedCore, id: &str, version: &str) {
     let current = core.destinations.find(Some(id)).and_then(|destination| destination.edge).and_then(|edge| edge.version);
