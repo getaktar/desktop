@@ -271,7 +271,7 @@ function EdgeNotifications({ destinationId, notify, sendTo }: { destinationId: s
       <Checkbox label={t("New comment")} checked={toggles.comments} disabled={busy} onChange={(_, data) => toggle("comments", !!data.checked)} />
       <Field label={t("Also send to")} hint={t("Aktar Edge sends these notifications there too, also while Aktar is closed.")}>
         <div className="inline-row">
-          <Input value={url} placeholder="https://ntfy.sh/your-topic" spellCheck={false} disabled={busy} onChange={(_, data) => setUrl(data.value)} />
+          <Input className="grow" value={url} placeholder="https://ntfy.sh/your-topic" spellCheck={false} disabled={busy} onChange={(_, data) => setUrl(data.value)} />
           <Select value={format} disabled={busy} aria-label={t("Format")} onChange={(_, data) => setFormat(data.value as EdgeSendFormat)}>
             <option value="ntfy">ntfy</option>
             <option value="json">{t("Webhook (JSON)")}</option>
