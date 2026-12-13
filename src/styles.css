@@ -6508,9 +6508,12 @@ html.overlay .app {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* Keep a space at the cut: a flex item drops its trailing space otherwise. */
+  white-space: pre;
 }
 .middle-text-end {
   flex: none;
+  white-space: pre;
 }
 .middle-host {
   display: flex;
