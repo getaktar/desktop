@@ -254,6 +254,20 @@ pub async fn edge_stats(core: Core<'_>, record_ids: Vec<String>) -> Result<std::
     Ok(super::stats::views(&core, &records).await)
 }
 
+/// Keeps the version `info` said, when it changed.
+pub fn remember_version(core: &SharedCore, id: &str, version: &str) {
+    let current = core.destinations.find(Some(id)).and_then(|destination| destination.edge).and_then(|edge| edge.version);
+    if current.as_deref() == Some(version) || super::parse_version(version).is_none() {
+        return;
+    }
+    core.destinations.modify(id, |destination| {
+        if let Some(edge) = &mut destination.edge {
+            edge.version = Some(version.to_string());
+        }
+    });
+    core.notify(events::DESTINATIONS_CHANGED);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,18 +285,4 @@ mod tests {
         assert_eq!(config_fields(&notify, Some("http://ntfy.sh/x"), "ntfy").unwrap_err(), t!("The notify URL must start with https://."));
         assert!(config_fields(&notify, Some("ntfy.sh/x"), "ntfy").is_err());
     }
-}
-
-/// Keeps the version `info` said, when it changed.
-pub fn remember_version(core: &SharedCore, id: &str, version: &str) {
-    let current = core.destinations.find(Some(id)).and_then(|destination| destination.edge).and_then(|edge| edge.version);
-    if current.as_deref() == Some(version) || super::parse_version(version).is_none() {
-        return;
-    }
-    core.destinations.modify(id, |destination| {
-        if let Some(edge) = &mut destination.edge {
-            edge.version = Some(version.to_string());
-        }
-    });
-    core.notify(events::DESTINATIONS_CHANGED);
 }

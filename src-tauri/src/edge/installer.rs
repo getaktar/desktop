@@ -663,7 +663,9 @@ mod tests {
         }
     }
 
-    fn recorder() -> (Arc<Mutex<Vec<(Stage, StageState)>>>, impl Fn(Stage, StageState) + Send + Sync) {
+    type Seen = Arc<Mutex<Vec<(Stage, StageState)>>>;
+
+    fn recorder() -> (Seen, impl Fn(Stage, StageState) + Send + Sync) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
         (seen, move |stage, state| sink.lock().unwrap().push((stage, state)))

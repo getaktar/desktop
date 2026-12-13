@@ -319,7 +319,6 @@ impl Job {
             sending: None,
             link_changed: false,
             fallback: None,
-            edge: None,
             sensitive_checked: false,
         }
     }
