@@ -20,6 +20,9 @@
 //! POST   /v1/uploads/{id}/gif                                  (a video made into a GIF, uploaded as a new upload)
 //! GET    /v1/uploads/{id}/thumbnail?px=&generate=             (PNG; 204 when there's none)
 //! GET    /v1/uploads/{id}/views                               (Aktar Edge: {views, downloads, firstViewedAt}; 404 without Edge)
+//! GET    /v1/uploads/{id}/comments                            (Aktar Edge: {enabled, turnstile, reactions, comments}; read-only tokens too)
+//! PUT    /v1/uploads/{id}/comments                            {"enabled"} (the page's comments and reactions; the same answer as GET)
+//! DELETE /v1/uploads/{id}/comments/{commentId}                ({"ok": true})
 //! GET    /v1/destinations/{id}/check                       (Check Bucket: {destinationId, destinationName, checkedAt, results}; 400 "not-s3")
 //! GET    /v1/destinations/{id}/objects?prefix=&continuationToken=
 //! DELETE /v1/destinations/{id}/objects?key=
@@ -135,6 +138,15 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
         ("GET", ["uploads", id, "thumbnail"]) => upload_thumbnail(core, &request, id).await,
         ("GET", ["uploads", id, "views"]) => upload_views(core, id).await,
         ("POST", ["uploads", id, "limited-link"]) => limited_link(core, &request, id).await,
+        ("GET", ["uploads", id, "comments"]) => upload_comments(core, id, None).await,
+        ("PUT", ["uploads", id, "comments"]) => {
+            let body: CommentsBody = match decode(&request) {
+                Ok(body) => body,
+                Err(response) => return response,
+            };
+            upload_comments(core, id, Some(body.enabled)).await
+        }
+        ("DELETE", ["uploads", id, "comments", comment_id]) => delete_upload_comment(core, id, comment_id).await,
         ("GET", ["watched-folders"]) => Response::json(200, watched_dto(core)),
         ("POST", ["watched-folders", "pause"]) => {
             let body: PauseBody = match decode_optional(&request) {
@@ -265,6 +277,48 @@ async fn limited_link(core: &SharedCore, request: &Request, id: &str) -> Respons
         Ok(url) => Response::json(200, serde_json::json!({ "url": url })),
         Err(message) => Response::error(502, message),
     }
+}
+
+#[derive(Deserialize)]
+struct CommentsBody {
+    enabled: bool,
+}
+
+/// `GET /v1/uploads/{id}/comments`, or with `enabled` the `PUT` that
+/// turns the page's comments and reactions on or off first (the Mac
+/// repo's docs/aktar-edge.md, "Local API and CLI").
+async fn upload_comments(core: &SharedCore, id: &str, enabled: Option<bool>) -> Response {
+    let Some(record) = core.history.get_listed(id) else {
+        return Response::error(404, "No upload with that ID.");
+    };
+    let result = match crate::edge::feedback::api_admin(core, &record) {
+        Ok((page, admin)) => match enabled {
+            Some(enabled) => crate::edge::feedback::api_set(&admin, &page, enabled).await,
+            None => crate::edge::feedback::api_feedback(&admin, &page).await,
+        },
+        Err(error) => Err(error),
+    };
+    // Serialized straight to bytes so the reactions keep the widget's order.
+    comments_response(result.map(|feedback| Response::json(200, feedback)))
+}
+
+/// `DELETE /v1/uploads/{id}/comments/{commentId}`: `{"ok": true}`.
+async fn delete_upload_comment(core: &SharedCore, id: &str, comment_id: &str) -> Response {
+    let Some(record) = core.history.get_listed(id) else {
+        return Response::error(404, "No upload with that ID.");
+    };
+    let Ok(comment_id) = comment_id.parse::<i64>() else {
+        return Response::error(400, "commentId must be a whole number.");
+    };
+    let result = match crate::edge::feedback::api_admin(core, &record) {
+        Ok((_, admin)) => crate::edge::feedback::api_delete(&admin, comment_id).await,
+        Err(error) => Err(error),
+    };
+    comments_response(result.map(|()| Response::json(200, serde_json::json!({ "ok": true }))))
+}
+
+fn comments_response(result: Result<Response, crate::edge::feedback::ApiError>) -> Response {
+    result.unwrap_or_else(|error| Response::error(error.status(), error.message()))
 }
 
 /// `POST /v1/uploads?downloads=<1-100>`: the body straight to a limited
@@ -1820,6 +1874,21 @@ mod tests {
         assert_eq!(downloads_from(&serde_json::json!(2.5)), None);
         assert_eq!(downloads_from(&serde_json::json!("x")), None);
         assert_eq!(downloads_from(&serde_json::Value::Null), None);
+    }
+
+    #[test]
+    fn comments_routes_answer_their_errors() {
+        use crate::edge::feedback::ApiError;
+        let no_edge = status_and_error(comments_response(Err(ApiError::NoEdge)));
+        assert_eq!(no_edge, (404, "This upload's destination has no Aktar Edge.".to_string()));
+        let no_page = status_and_error(comments_response(Err(ApiError::NoPage)));
+        assert_eq!(no_page, (400, "This upload has no share page.".to_string()));
+        let failed = status_and_error(comments_response(Err(ApiError::Failed("Aktar Edge can’t be reached right now.".into()))));
+        assert_eq!(failed.0, 503);
+        assert_eq!(comments_response(Ok(Response::json(200, serde_json::json!({ "ok": true })))).status, 200);
+        // PUT takes a boolean only.
+        assert!(serde_json::from_str::<CommentsBody>(r#"{"enabled":true}"#).unwrap().enabled);
+        assert!(serde_json::from_str::<CommentsBody>(r#"{"enabled":"yes"}"#).is_err());
     }
 
     #[test]
