@@ -115,6 +115,13 @@ pub struct UploadInput {
     pub imported: Option<ImportedSource>,
 }
 
+/// Reuse Links for Duplicate Files applies to this input: never to a file
+/// imported from another service, which is always uploaded and gets its
+/// own record, name, date and redirects (docs/aktar-edge.md, N4).
+fn reuses_links(setting: bool, input: &UploadInput) -> bool {
+    setting && input.imported.is_none()
+}
+
 /// The service an imported file came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedSource {
@@ -1725,7 +1732,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     let generated_key = input.object_key.is_none() && input.folder_key.is_none() && encryption.is_none();
     // A recording sent while it ran is never hashed (that would read the
     // whole file before its link goes out) or reused.
-    let reuse_links = core.settings.get().reuse_duplicate_links && !zipped && pinned_key.is_none() && encryption.is_none() && live.is_none();
+    let reuse_links = reuses_links(core.settings.get().reuse_duplicate_links, input) && !zipped && pinned_key.is_none() && encryption.is_none() && live.is_none();
     // A watched folder's file may be hashed already; it's used as long as
     // the bytes going up are the file's own (and {md5} isn't wanted).
     let original_bytes = !zipped && scratch.cleaned.is_none();
@@ -3619,6 +3626,15 @@ mod tests {
             copied_text: "https://s.example.com/x".into(),
             file_url: file_url.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn imported_files_never_reuse_an_earlier_upload() {
+        let input = UploadInput::from_path(PathBuf::from("a.png"));
+        assert!(reuses_links(true, &input));
+        assert!(!reuses_links(false, &input));
+        let imported = UploadInput { imported: Some(ImportedSource { created_at: Some(1_700_000_000_000), source: "zipline".into(), name: "Zipline".into() }), ..input };
+        assert!(!reuses_links(true, &imported));
     }
 
     #[test]
