@@ -333,13 +333,19 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
 
               {step === "import" && (
                 <DialogContent className="dialog-stack">
-                  {target && <Text weight="semibold">{t("Importing to {0}…", target.name)}</Text>}
+                  {target && (
+                    <Text weight="semibold">
+                      {running ? t("Importing to {0}…", target.name) : outcome?.cancelled ? t("Import to {0} stopped", target.name) : outcome ? t("Import to {0} finished", target.name) : t("Importing to {0}…", target.name)}
+                    </Text>
+                  )}
                   <ProgressBar thickness="medium" value={running && phase?.kind !== "importing" ? undefined : fraction} />
                   <Text size={200} className="secondary">
                     {progressLine()}
                   </Text>
                   <Text size={200} className="secondary">
-                    {t("Keep Aktar open while the files are imported. If it stops, import again with the same address: files already imported are skipped.")}
+                    {outcome?.cancelled && !running
+                      ? t("The import was stopped. Import again with the same address: files already imported are skipped.")
+                      : t("Keep Aktar open while the files are imported. If it stops, import again with the same address: files already imported are skipped.")}
                   </Text>
                   {outcome?.failures.slice(0, 5).map((failure) => (
                     <Text key={failure.sourceId} size={200} className="text-error break">

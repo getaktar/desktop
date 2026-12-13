@@ -324,6 +324,10 @@ impl HttpService {
         let name = self.service.name();
         let mut file = tokio::fs::File::create(path).await.map_err(|error| error.to_string())?;
         while let Some(chunk) = response.chunk().await.map_err(|error| t!("{0} couldn’t be reached. {1}", name, error.without_url()).trim().to_string())? {
+            // Cancel stops a big file mid-download too.
+            if CANCEL.load(Ordering::SeqCst) {
+                return Err(t!("Cancelled"));
+            }
             file.write_all(&chunk).await.map_err(|error| error.to_string())?;
         }
         file.flush().await.map_err(|error| error.to_string())
