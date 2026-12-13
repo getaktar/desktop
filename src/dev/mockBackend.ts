@@ -1279,7 +1279,7 @@ export function installMockBackend(route: string) {
             window.setTimeout(
               () =>
                 resolve({
-                  accounts: [{ id: "0123456789abcdef", name: "Mert's Account" }],
+                  accounts: [{ id: "0123456789abcdef", name: "Example Account" }],
                   accountId: "0123456789abcdef",
                   mode: "workersDev",
                   reason: "notOnCloudflare",
@@ -1410,7 +1410,7 @@ export function installMockBackend(route: string) {
             if (destination && cmd === "edge_remove") destination.edge = null;
             if (destination && cmd !== "edge_remove") {
               destination.edge = {
-                url: destination.edge?.url ?? "https://aktar-edge-team-backups.mert.workers.dev",
+                url: destination.edge?.url ?? "https://aktar-edge-team-backups.example.workers.dev",
                 mode: destination.edge?.mode ?? "workersDev",
                 accountId: "0123456789abcdef",
                 worker: "aktar-edge-team-backups",
