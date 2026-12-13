@@ -3396,6 +3396,15 @@ pub async fn temporary_url(core: &SharedCore, record: &UploadRecord, seconds: u6
     if crate::edge::links::is_limited_key(&record.object_key) {
         return Ok(record.public_url.clone());
     }
+    signed_read_url(core, record, seconds).await
+}
+
+/// A presigned link straight to the bucket, for the app's own reads of a
+/// file (Library previews and players on a destination with Aktar Edge):
+/// it doesn't pass the Worker, so it counts no view or download and never
+/// uses up a download limit. Never copied or shown, so a limited file gets
+/// one too.
+pub async fn signed_read_url(core: &SharedCore, record: &UploadRecord, seconds: u64) -> Result<String, String> {
     let destination = core
         .destinations
         .all()

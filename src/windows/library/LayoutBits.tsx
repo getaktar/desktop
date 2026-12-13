@@ -7,6 +7,7 @@ import type { DestinationConfig, UploadRecord } from "../../lib/api";
 import { expiryLabel, extensionOf, formatBytes, formatDateTime, recordLink, shortDay, formatTime } from "../../lib/format";
 import { useI18n, type Translate } from "../../lib/i18n";
 import { fileKind, type Group } from "../../lib/library";
+import { useReadsSigned } from "../../lib/previewLinks";
 import { tagColorValue } from "./LibraryBits";
 import { EdgeViewsSection } from "./EdgeViews";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
@@ -78,7 +79,10 @@ export function whenText(millis: number, locale: string, t: Translate) {
 export function Visual({ record, fit = "cover", showPlay = true }: { record: UploadRecord; fit?: "cover" | "contain"; showPlay?: boolean }) {
   const thumbnail = useThumbnailURL(record);
   const group = kindGroup(record);
-  const url = thumbnail ?? (group === "images" && !record.encrypted ? record.publicUrl : null);
+  // Not an image's own link when it passes Aktar Edge (that would count a
+  // download); its thumbnail comes from the bucket instead.
+  const signed = useReadsSigned(record);
+  const url = thumbnail ?? (group === "images" && !record.encrypted && signed === false ? record.publicUrl : null);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
   const extension = extensionOf(record.localFilename).toUpperCase();

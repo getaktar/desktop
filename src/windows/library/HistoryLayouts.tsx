@@ -21,7 +21,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { FileIcon, useThumbnailURL } from "../../components/FileVisuals";
-import { Preview } from "../../components/Preview";
+import { RecordPreview } from "../../components/Preview";
 import { api, type DestinationConfig, type EdgeRecordViews, type Job, type UploadRecord } from "../../lib/api";
 import { anyEdge, useEdgeViews } from "../../lib/edgeViews";
 import { formatBytes, formatTime, recordLink } from "../../lib/format";
@@ -1048,13 +1048,13 @@ function ViewerLayout(props: HistoryLayoutProps) {
               onClick={() => go(-1)}
             />
             <div className="viewer-preview" key={current.id} onDoubleClick={() => props.zoom(current)}>
-              <Preview
+              <RecordPreview
+                record={current}
                 url={current.publicUrl}
                 filename={current.localFilename}
                 mimeType={current.mimeType}
                 browserURL={current.publicUrl}
                 placeholder={thumbnail}
-                mediaURL={() => api.recordTemporaryLink(current.id, 3600).catch(() => current.publicUrl)}
                 size={current.byteSize}
                 onZoom={() => props.zoom(current)}
               />

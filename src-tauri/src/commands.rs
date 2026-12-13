@@ -1259,6 +1259,15 @@ pub async fn record_temporary_link(core: Core<'_>, id: String, seconds: u64) -> 
     uploads::temporary_url(&core, &record, seconds.clamp(60, 604_800)).await
 }
 
+/// The link the Library itself reads an upload from on a destination with
+/// Aktar Edge: presigned, straight to the bucket, so opening the details
+/// counts nothing (docs/aktar-edge.md, E1).
+#[tauri::command]
+pub async fn record_preview_link(core: Core<'_>, id: String) -> Result<String, String> {
+    let record = core.history.get(&id).ok_or_else(|| t!("This upload’s destination was removed."))?;
+    uploads::signed_read_url(&core, &record, 3600).await
+}
+
 /// The thumbnail of a file in the bucket view, as a data URL, or none (a
 /// file icon). See `thumbnails::remote`.
 #[tauri::command]

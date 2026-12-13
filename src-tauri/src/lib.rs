@@ -388,6 +388,7 @@ pub fn run() {
             commands::set_destination_expiry,
             commands::set_destination_link,
             commands::record_temporary_link,
+            commands::record_preview_link,
             commands::bucket_upload,
             commands::fetch_remote,
             commands::get_settings,

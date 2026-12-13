@@ -965,6 +965,7 @@ export function installMockBackend(route: string) {
           return listing(args.prefix as string, args.recursive as boolean);
         case "bucket_presign":
         case "record_temporary_link":
+        case "record_preview_link":
           return photo(1025);
         case "set_destination_link": {
           const destination = destinations.find((d) => d.id === args.id);

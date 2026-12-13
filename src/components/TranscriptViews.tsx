@@ -27,7 +27,7 @@ import { ArrowDownloadRegular, CopyRegular, DismissRegular, MicRegular, VideoOff
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 
-import { api, errorMessage, type UploadRecord } from "../lib/api";
+import { api, errorMessage, isLimitedKey, type UploadRecord } from "../lib/api";
 import type { Translate } from "../lib/i18n";
 import { useI18n } from "../lib/i18n";
 import { isMedia, transcriptsApi, type Transcript, type TranscriptsState } from "../lib/transcripts";
@@ -138,9 +138,11 @@ export function TranscriptDialogHost() {
           setTexts(loaded.cues.map((cue) => cue.text));
         })
         .catch((failure) => setError(`${t("Couldn’t load the transcript")}\n${errorMessage(failure)}`));
+      // Presigned, straight to the bucket: playing it here counts nothing
+      // on Aktar Edge and never uses up a download limit.
       api
-        .recordTemporaryLink(next.id, 3600)
-        .catch(() => next.publicUrl)
+        .recordPreviewLink(next.id)
+        .catch(() => (isLimitedKey(next.objectKey) ? null : next.publicUrl))
         .then((url) => setMedia(url || null));
     };
     window.addEventListener(SHOW_EVENT, open);

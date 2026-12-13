@@ -41,7 +41,7 @@ import { ExpiryBadge, FileIcon, Thumbnail, useThumbnailURL } from "../../compone
 import CombineDialog from "../../components/CombineDialog";
 import { EditGalleryDialog } from "../../components/EditGalleryDialog";
 import { JobStatusLine } from "../../components/JobStatus";
-import { FallbackImage, Preview } from "../../components/Preview";
+import { RecordImage, RecordPreview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { TranscribingLine, TranscriptDialogHost, transcriptMenu } from "../../components/TranscriptViews";
 import { useTranscripts } from "../../lib/transcripts";
@@ -1187,7 +1187,8 @@ function UploadDetail(props: {
             </Text>
           ) : null}
         </header>
-        <Preview
+        <RecordPreview
+          record={record}
           // A replaced file is fetched again rather than shown from the
           // web view's cache, which would still have the old one.
           url={record.replacedAt ? `${record.publicUrl}${record.publicUrl.includes("?") ? "&" : "?"}v=${record.replacedAt}` : record.publicUrl}
@@ -1195,7 +1196,6 @@ function UploadDetail(props: {
           mimeType={record.mimeType}
           browserURL={record.publicUrl}
           placeholder={thumbnail}
-          mediaURL={() => api.recordTemporaryLink(record.id, 3600).catch(() => record.publicUrl)}
           size={record.byteSize}
           onZoom={props.onZoom}
           throughStorage={throughStorage}
@@ -1373,7 +1373,8 @@ function ZoomedPreview({ record, onClose }: { record: UploadRecord | null; onClo
           <DialogTitle>{record?.localFilename}</DialogTitle>
           <DialogContent className="zoom-content checkerboard">
             {record && (
-              <FallbackImage
+              <RecordImage
+                record={record}
                 url={record.publicUrl}
                 filename={record.localFilename}
                 mimeType={record.mimeType}

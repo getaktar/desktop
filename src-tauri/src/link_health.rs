@@ -374,6 +374,10 @@ struct Target {
     link: String,
     /// A short link and what it should redirect to.
     short: Option<(String, String)>,
+    /// On a destination with Aktar Edge: HEAD only, never the ranged GET,
+    /// which the Worker would count as a view or a download (or take from
+    /// a download limit). The Worker answers HEAD itself.
+    head_only: bool,
 }
 
 /// The uploads to check, newest first, at most 300.
@@ -398,7 +402,7 @@ fn targets(core: &SharedCore, records: &[UploadRecord], now: i64) -> Vec<Target>
             continue;
         }
         let short = crate::short_links::active(core, &record.id).map(|short| (short.short_url, short.target_url));
-        result.push(Target { id: record.id.clone(), name: record.local_filename.clone(), link, short });
+        result.push(Target { id: record.id.clone(), name: record.local_filename.clone(), link, short, head_only: destination.edge.is_some() });
         if result.len() == MAX_PER_RUN {
             break;
         }
@@ -558,7 +562,7 @@ async fn check(client: &reqwest::Client, no_redirects: &reqwest::Client, target:
         }
     }
     let mut answer = request(client, url, reqwest::Method::HEAD).await;
-    if answer.status.is_some_and(uses_fallback) {
+    if !target.head_only && answer.status.is_some_and(uses_fallback) {
         answer = request(client, url, reqwest::Method::GET).await;
     }
     let transient = is_transient(answer.status, answer.failure);
@@ -851,10 +855,14 @@ mod tests {
     async fn requests() {
         let base = server().await;
         let (client, no_redirects) = (probe_client(true).unwrap(), probe_client(false).unwrap());
-        let target = |link: String, short: Option<(String, String)>| Target { id: "x".into(), name: "x".into(), link, short };
+        let target = |link: String, short: Option<(String, String)>| Target { id: "x".into(), name: "x".into(), link, short, head_only: false };
         // HEAD 405, then the ranged GET's 206.
         let checked = check(&client, &no_redirects, &target(format!("{base}/file"), None), 0).await;
         assert_eq!(checked.outcome.state, State::Ok);
+        // Behind Aktar Edge no GET follows, so nothing is counted.
+        let edge = Target { head_only: true, ..target(format!("{base}/file"), None) };
+        let checked = check(&client, &no_redirects, &edge, 0).await;
+        assert_ne!(checked.outcome.state, State::Ok);
         let checked = check(&client, &no_redirects, &target(format!("{base}/gone"), None), 0).await;
         assert_eq!(checked.outcome.state, State::NotFound);
         // A short link that redirects to the file, and one that doesn't.

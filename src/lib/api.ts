@@ -1944,6 +1944,9 @@ export const api = {
   clearThumbnails: () => invoke<void>("clear_thumbnails"),
   /** A fresh presigned link to an upload in history. */
   recordTemporaryLink: (id: string, seconds: number) => invoke<string>("record_temporary_link", { id, seconds }),
+  /** A presigned link the app reads an upload from itself (previews and
+   * players): straight to the bucket, so Aktar Edge counts nothing. */
+  recordPreviewLink: (id: string) => invoke<string>("record_preview_link", { id }),
   /** `deleteCopies`: the copies on the destination's mirrors go too (the
    * default). */
   deleteRemote: (ids: string[], deleteCopies = true) => invoke<Record<string, string>>("delete_remote", { ids, deleteCopies }),

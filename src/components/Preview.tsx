@@ -2,9 +2,10 @@ import { Button, Spinner, Text } from "@fluentui/react-components";
 import { ImageOffRegular, OpenRegular, PlayCircleFilled } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../lib/api";
+import { api, type UploadRecord } from "../lib/api";
 import { previewKind } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { mediaLink, useReadsSigned, useReadURL } from "../lib/previewLinks";
 import { FileIcon } from "./FileVisuals";
 import { Markdown } from "./Markdown";
 
@@ -334,4 +335,27 @@ export function Preview({ url, filename, mimeType, browserURL, placeholder, medi
         </button>
       );
   }
+}
+
+/** An upload's preview in the Library: from `url` (its public link), or on
+ * a destination with Aktar Edge from a presigned link to the bucket, so
+ * opening the details counts no view or download (the Mac repo's
+ * docs/aktar-edge.md, E1). */
+export function RecordPreview({ record, url, ...props }: Omit<PreviewProps, "url" | "mediaURL"> & { record: UploadRecord; url: string }) {
+  const signed = useReadsSigned(record);
+  const read = useReadURL(record, url);
+  if (!read.ready) {
+    return (
+      <div className="preview">
+        <Spinner size="small" />
+      </div>
+    );
+  }
+  return <Preview {...props} url={read.url} mediaURL={() => mediaLink(record, signed)} />;
+}
+
+/** A picture of an upload from its link, read like `RecordPreview`. */
+export function RecordImage({ record, url, ...props }: { record: UploadRecord; url: string; filename: string; mimeType?: string; throughStorage?: () => Promise<ArrayBuffer> }) {
+  const read = useReadURL(record, url);
+  return read.ready ? <FallbackImage url={read.url} {...props} /> : <Spinner size="small" />;
 }
