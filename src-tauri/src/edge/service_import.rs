@@ -55,6 +55,13 @@ impl ImportService {
     }
 }
 
+/// Whether an import can go to this destination: any the app uploads to,
+/// except ones that encrypt uploads (their files can't be opened from a
+/// redirect).
+pub fn can_import_to(destination: &crate::destinations::DestinationConfig) -> bool {
+    destination.encryption.is_none()
+}
+
 /// The name history shows for an imported record's `source`.
 pub fn source_name(source: &str) -> Option<&'static str> {
     ImportService::from_id(source).map(ImportService::name)
@@ -965,6 +972,16 @@ mod tests {
         assert_eq!(storage_file(&folder, "../secret"), None);
         assert_eq!(storage_file(&folder, "/etc/passwd"), None);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn imports_leave_out_destinations_that_encrypt() {
+        let mut destination = crate::cloudflare_setup::destination("R2", "acc", "aktar", "https://files.example.com", true);
+        assert!(can_import_to(&destination));
+        for mode in [crate::destinations::EncryptionMode::Link, crate::destinations::EncryptionMode::Password] {
+            destination.encryption = Some(mode);
+            assert!(!can_import_to(&destination));
+        }
     }
 
     #[test]

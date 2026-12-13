@@ -74,6 +74,12 @@ function looksLikeAddress(address: string) {
   }
 }
 
+/** Whether an import can go to a destination: not one that encrypts
+ * uploads (as `service_import::can_import_to` in Rust). */
+export function canImportTo(destination: DestinationConfig) {
+  return !destination.encryption;
+}
+
 /** "Imported 12 of 40 files", with how many failed when some did. */
 export function importProgressText(progress: ServiceImportProgress, t: Translate, locale: string) {
   const number = (value: number) => value.toLocaleString(locale);
@@ -88,8 +94,11 @@ export function importProgressText(progress: ServiceImportProgress, t: Translate
  * progress and Cancel; then the summary with Export Redirect Map… and,
  * with Edge in route mode on the target, Add <old host> to Edge…. The
  * import runs in Rust. */
-export function ServiceImportDialog({ open, destinations, onClose }: { open: boolean; destinations: DestinationConfig[]; onClose: () => void }) {
+export function ServiceImportDialog({ open, destinations: all, onClose }: { open: boolean; destinations: DestinationConfig[]; onClose: () => void }) {
   const { t, locale } = useI18n();
+  // Destinations that encrypt uploads are left out: their files can't be
+  // opened from a redirect (docs/aktar-edge.md, N4 "Targets").
+  const destinations = all.filter(canImportTo);
   const [step, setStep] = useState<Step>("setup");
   const [service, setService] = useState<ImportService>("zipline");
   const [address, setAddress] = useState("");

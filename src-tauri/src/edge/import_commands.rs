@@ -92,8 +92,10 @@ pub struct ImportOutcome {
     edge: EdgeOutcome,
 }
 
+/// The import's target, as it is now; one that encrypts uploads can't be
+/// one (`service_import::can_import_to`).
 fn destination(core: &SharedCore, id: &str) -> Result<DestinationConfig, String> {
-    core.destinations.find(Some(id)).filter(|destination| destination.id == id).ok_or_else(|| t!("Pick the destination the files go to."))
+    core.destinations.find(Some(id)).filter(|destination| destination.id == id && import::can_import_to(destination)).ok_or_else(|| t!("Pick the destination the files go to."))
 }
 
 fn data_directory(core: &SharedCore) -> Result<PathBuf, String> {
