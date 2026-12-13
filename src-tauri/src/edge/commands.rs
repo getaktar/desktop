@@ -592,6 +592,14 @@ impl moving::FinishDeps for CoreFinish<'_> {
     fn save_state(&self, state: &MoveState) {
         self.file.save(state);
     }
+
+    fn default_id(&self) -> Option<String> {
+        self.core.destinations.default_destination().map(|destination| destination.id)
+    }
+
+    fn set_default(&self, id: &str) {
+        self.core.destinations.set_default(id);
+    }
 }
 
 /// Cancel on the move's sheet: it stops after the files being copied.

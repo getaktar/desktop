@@ -625,11 +625,16 @@ pub(crate) trait FinishDeps {
     /// Library records of the source now belong to the target.
     fn repoint_records(&self, from: &str, target: &DestinationConfig);
     fn save_state(&self, state: &MoveState);
+    /// The destination new uploads go to.
+    fn default_id(&self) -> Option<String>;
+    fn set_default(&self, id: &str);
 }
 
 /// Step 4 in the spec's order: the target saved with the source's public
 /// base URL and `edge`, the edge key moved, the source saved without
-/// `edge`, the records re-pointed, the state `finished`.
+/// `edge`, the records re-pointed, the state `finished`. When the source
+/// was the default destination the target becomes it, so new uploads go
+/// where the links are now.
 pub(crate) fn finish(source: &DestinationConfig, target: &DestinationConfig, state: &MoveState, deps: &impl FinishDeps) -> Result<MoveState, String> {
     let (new_source, new_target) = finished_move(source, target)?;
     deps.save_destination(new_target.clone());
@@ -638,6 +643,9 @@ pub(crate) fn finish(source: &DestinationConfig, target: &DestinationConfig, sta
     deps.repoint_records(&source.id, &new_target);
     let finished = MoveState { phase: MovePhase::Finished, ..state.clone() };
     deps.save_state(&finished);
+    if deps.default_id().as_deref() == Some(source.id.as_str()) {
+        deps.set_default(&target.id);
+    }
     Ok(finished)
 }
 
@@ -890,6 +898,7 @@ mod tests {
         steps: Mutex<Vec<String>>,
         saved: Mutex<Vec<DestinationConfig>>,
         key_fails: bool,
+        default: Mutex<Option<String>>,
     }
 
     impl FinishDeps for FakeFinish {
@@ -910,6 +919,13 @@ mod tests {
         }
         fn save_state(&self, state: &MoveState) {
             self.steps.lock().unwrap().push(format!("state {:?}", state.phase));
+        }
+        fn default_id(&self) -> Option<String> {
+            self.default.lock().unwrap().clone()
+        }
+        fn set_default(&self, id: &str) {
+            self.steps.lock().unwrap().push(format!("default {id}"));
+            *self.default.lock().unwrap() = Some(id.to_string());
         }
     }
 
@@ -940,6 +956,23 @@ mod tests {
         assert_eq!(*deps.steps.lock().unwrap(), ["save B2 edge=true", "key SRC->B2"]);
         // A source without Edge can't finish.
         assert!(finished_move(&target, &source).is_err());
+    }
+
+    #[test]
+    fn finishing_makes_the_target_the_default_when_the_source_was() {
+        let mut source = r2_source();
+        source.edge = Some(sample());
+        let target = s3("B2", "https://s3.eu-central-003.backblazeb2.com");
+        let state = MoveState { source_id: source.id.clone(), target_id: target.id.clone(), phase: MovePhase::Copying, started_at: 1_700_000_000 };
+        let deps = FakeFinish { default: Mutex::new(Some("SRC".into())), ..FakeFinish::default() };
+        finish(&source, &target, &state, &deps).unwrap();
+        assert_eq!(deps.default.lock().unwrap().as_deref(), Some("B2"));
+        assert_eq!(deps.steps.lock().unwrap().last().map(String::as_str), Some("default B2"));
+        // Another default stays.
+        let deps = FakeFinish { default: Mutex::new(Some("OTHER".into())), ..FakeFinish::default() };
+        finish(&source, &target, &state, &deps).unwrap();
+        assert_eq!(deps.default.lock().unwrap().as_deref(), Some("OTHER"));
+        assert!(!deps.steps.lock().unwrap().iter().any(|step| step.starts_with("default")));
     }
 
     #[test]
