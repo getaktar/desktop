@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-13
+
+### Fixed
+
+- Turning on Allow local connections no longer opens the Access Log by
+  itself, and Done and Esc close it again
+  ([#3](https://github.com/getaktar/desktop/issues/3)).
+
 ## [0.24.0] - 2026-12-11
 
 ### Added
