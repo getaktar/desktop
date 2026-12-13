@@ -176,7 +176,7 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
     emit(Phase::Listing { so_far: 0 });
     let mut http = None;
     let mut folder = None;
-    let (items, short_links, skipped): (Vec<ImportItem>, Vec<ShortLink>, usize) = match service {
+    let (items, short_links): (Vec<ImportItem>, Vec<ShortLink>) = match service {
         ImportService::Xbackbone => {
             let picked = PathBuf::from(request.folder.filter(|folder| !folder.trim().is_empty()).ok_or_else(|| t!("Pick XBackBone’s folder: the one with storage and resources/database/xbackbone.db in it."))?);
             let reading = picked.clone();
@@ -184,15 +184,15 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
             let items = import::xbackbone_items(&rows, &base);
             emit(Phase::Listing { so_far: items.len() });
             folder = Some(picked);
-            (items, Vec::new(), 0)
+            (items, Vec::new())
         }
         _ => {
             let token = request.token.as_deref().map(str::trim).filter(|token| !token.is_empty()).ok_or_else(|| t!("Paste the service’s API token."))?;
             let api = HttpService::new(service, &base, token)?;
             let items = import::list_items(service, &base, &api, &|so_far| emit(Phase::Listing { so_far })).await?;
-            let (links, skipped) = if service == ImportService::Zipline { import::zipline_short_links(&api.get_json(import::ZIPLINE_URLS_PATH).await?) } else { (Vec::new(), Vec::new()) };
+            let links = if service == ImportService::Zipline { import::zipline_urls(&api.get_json(import::ZIPLINE_URLS_PATH).await?) } else { Vec::new() };
             http = Some(api);
-            (items, links, skipped.len())
+            (items, links)
         }
     };
 
@@ -201,13 +201,14 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
     let result = import::run_import(&items, &mut state, &transfer, &|state| file.save(state), &|progress| emit(Phase::Importing { progress }), &CANCEL).await;
     let _ = std::fs::remove_dir_all(&temp);
 
-    let entries = import::redirect_entries(&base, &items, &state.done, &short_links);
+    // Short links to an old file URL get its new link before the https check.
+    let (entries, skipped) = import::redirect_entries_counting(&base, &items, &state.done, &short_links);
     *LAST_ENTRIES.lock().unwrap() = entries.clone();
     let mut outcome = ImportOutcome {
         progress: result.progress,
         cancelled: result.cancelled,
         failures: result.failures.into_iter().take(FAILURES_SHOWN).collect(),
-        short_links: short_links.len(),
+        short_links: short_links.len() - skipped,
         skipped_short_links: skipped,
         redirects: entries.len(),
         hosts: import::old_hosts(&entries),

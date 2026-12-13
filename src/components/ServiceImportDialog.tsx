@@ -364,7 +364,9 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
                   <Text weight="semibold">{t("Imported {0} files, {1} failed, {2} short links.", number(outcome.imported), number(outcome.failed), number(outcome.shortLinks))}</Text>
                   {outcome.skippedShortLinks > 0 && (
                     <Text size={200} className="secondary">
-                      {t("{0} short links don’t go to an https address and were skipped.", number(outcome.skippedShortLinks))}
+                      {outcome.skippedShortLinks === 1
+                        ? t("1 short link isn’t an https address and was skipped.")
+                        : t("{0} short links aren’t https addresses and were skipped.", number(outcome.skippedShortLinks))}
                     </Text>
                   )}
                   {outcome.hosts.map((host) => (

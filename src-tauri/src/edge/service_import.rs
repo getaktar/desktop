@@ -332,22 +332,28 @@ pub struct SkippedShortLink {
     pub path: String,
 }
 
-/// Zipline's `GET /api/user/urls`: short links with an https destination,
-/// and the ones skipped.
-pub fn zipline_short_links(json: &Value) -> (Vec<ShortLink>, Vec<SkippedShortLink>) {
+/// Zipline's `GET /api/user/urls`: every short link with a destination.
+pub fn zipline_urls(json: &Value) -> Vec<ShortLink> {
     let list = json.as_array().or_else(|| json["urls"].as_array());
     let mut links = Vec::new();
-    let mut skipped = Vec::new();
     for url in list.into_iter().flatten() {
         let (Some(code), Some(destination)) = (text(&url["vanity"]).or_else(|| text(&url["code"])), text(&url["destination"])) else { continue };
         let path = encode_old_path(&format!("/go/{code}"));
-        if destination.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("https://")) {
-            links.push(ShortLink { path, destination: destination.to_string(), views: count(&url["views"]).unwrap_or(0) });
-        } else {
-            skipped.push(SkippedShortLink { path });
-        }
+        links.push(ShortLink { path, destination: destination.to_string(), views: count(&url["views"]).unwrap_or(0) });
     }
-    (links, skipped)
+    links
+}
+
+fn is_https(link: &str) -> bool {
+    link.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("https://"))
+}
+
+/// Zipline's short links with an https destination, and the ones skipped
+/// when none of them goes to an imported file (`redirect_entries_counting`
+/// maps those first).
+pub fn zipline_short_links(json: &Value) -> (Vec<ShortLink>, Vec<SkippedShortLink>) {
+    let (links, skipped): (Vec<ShortLink>, Vec<ShortLink>) = zipline_urls(json).into_iter().partition(|link| is_https(&link.destination));
+    (links, skipped.into_iter().map(|link| SkippedShortLink { path: link.path }).collect())
 }
 
 /// A row of the vectors' query on XBackBone's SQLite file.
@@ -666,6 +672,15 @@ pub struct RedirectEntry {
 /// destination. An XBackBone file that wasn't published gets none: its
 /// old links only ever worked for its owner.
 pub fn redirect_entries(base: &str, items: &[ImportItem], done: &BTreeMap<String, String>, short_links: &[ShortLink]) -> Vec<RedirectEntry> {
+    redirect_entries_counting(base, items, done, short_links).0
+}
+
+/// `redirect_entries`, and how many short links were left out because
+/// their target isn't https (the Worker takes https targets only). A short
+/// link's destination is matched with the imported files' old URLs first,
+/// also as https when it's `http://`, so one to an old file still gets the
+/// file's new https link.
+pub fn redirect_entries_counting(base: &str, items: &[ImportItem], done: &BTreeMap<String, String>, short_links: &[ShortLink]) -> (Vec<RedirectEntry>, usize) {
     let mut entries = Vec::new();
     let mut by_old: HashMap<&str, &str> = HashMap::new();
     for item in items.iter().filter(|item| item.published != Some(false)) {
@@ -675,12 +690,21 @@ pub fn redirect_entries(base: &str, items: &[ImportItem], done: &BTreeMap<String
             by_old.insert(old, link);
         }
     }
+    let mut skipped = 0;
     for short in short_links {
-        let encoded = encode_old_url(&short.destination);
-        let target = by_old.get(short.destination.as_str()).or_else(|| encoded.as_deref().and_then(|encoded| by_old.get(encoded))).map_or(short.destination.clone(), |link| (*link).to_string());
+        let as_https = short.destination.get(..7).filter(|start| start.eq_ignore_ascii_case("http://")).map(|_| format!("https://{}", &short.destination[7..]));
+        let imported = [Some(short.destination.clone()), as_https]
+            .into_iter()
+            .flatten()
+            .find_map(|destination| by_old.get(destination.as_str()).or_else(|| encode_old_url(&destination).and_then(|encoded| by_old.get(encoded.as_str()))).copied());
+        let target = imported.map_or(short.destination.clone(), str::to_string);
+        if !is_https(&target) {
+            skipped += 1;
+            continue;
+        }
         entries.push(RedirectEntry { old: format!("{base}{}", short.path), new: target });
     }
-    entries
+    (entries, skipped)
 }
 
 /// The old hosts the redirects are for (lowercased, in order of first use).
@@ -1035,6 +1059,30 @@ mod tests {
             items.extend(zipline_page(page, "https://zip.example.com").0);
         }
         (items, zipline_short_links(&entry["input"]["urls"]).0)
+    }
+
+    #[test]
+    fn short_links_to_an_http_old_file_url_get_its_new_link_before_the_https_check() {
+        let (items, _) = zipline_items();
+        let mut done = BTreeMap::new();
+        done.insert("cm1a".to_string(), "https://files.example.com/2026/screen%20shot.png".to_string());
+        let all = zipline_urls(&vectors()["zipline"]["input"]["urls"]);
+        assert_eq!(all.len(), 3);
+        let mut links = all.clone();
+        links.push(ShortLink { path: "/go/old".into(), destination: "http://zip.example.com/u/Kq3x9.png".into(), views: 1 });
+        let (entries, skipped) = redirect_entries_counting("https://zip.example.com", &items, &done, &links);
+        let short: Vec<(&str, &str)> = entries.iter().filter(|entry| entry.old.contains("/go/")).map(|entry| (entry.old.as_str(), entry.new.as_str())).collect();
+        assert_eq!(
+            short,
+            [
+                ("https://zip.example.com/go/abc", "https://files.example.com/2026/screen%20shot.png"),
+                ("https://zip.example.com/go/docs", "https://example.com/docs?a=1,2"),
+                ("https://zip.example.com/go/old", "https://files.example.com/2026/screen%20shot.png"),
+            ]
+        );
+        // Only the one to http://insecure.example.com/ is left out.
+        assert_eq!(skipped, 1);
+        assert_eq!(redirect_entries("https://zip.example.com", &items, &done, &links), entries);
     }
 
     #[test]
