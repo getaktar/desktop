@@ -361,6 +361,8 @@ pub fn run() {
             edge::commands::edge_remove,
             edge::commands::edge_forget,
             edge::commands::edge_health,
+            edge::commands::edge_save_notifications,
+            edge::commands::edge_stats,
             commands::set_destination_expiry,
             commands::set_destination_link,
             commands::record_temporary_link,
@@ -573,6 +575,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     captures::schedule_cleanup(&core);
     // Link health (docs/checks-and-extras.md, part 2): once a day.
     link_health::schedule(&core);
+    // Aktar Edge's events, as notifications (the Mac repo's
+    // docs/aktar-edge.md, E1): at start and every 15 minutes.
+    edge::events::schedule(&core);
     // Widgets (docs/checks-and-extras.md, part 6): the Store package only.
     widgets::start(&core);
 

@@ -19,6 +19,7 @@
 //! POST   /v1/uploads/{id}/replace?filename=                    (raw file bytes; same key and link)
 //! POST   /v1/uploads/{id}/gif                                  (a video made into a GIF, uploaded as a new upload)
 //! GET    /v1/uploads/{id}/thumbnail?px=&generate=             (PNG; 204 when there's none)
+//! GET    /v1/uploads/{id}/views                               (Aktar Edge: {views, downloads, firstViewedAt}; 404 without Edge)
 //! GET    /v1/destinations/{id}/check                       (Check Bucket: {destinationId, destinationName, checkedAt, results}; 400 "not-s3")
 //! GET    /v1/destinations/{id}/objects?prefix=&continuationToken=
 //! DELETE /v1/destinations/{id}/objects?key=
@@ -132,6 +133,7 @@ pub async fn handle(core: &SharedCore, request: Request) -> Response {
         ("POST", ["uploads", id, "replace"]) => replace_upload(core, &request, id).await,
         ("POST", ["uploads", id, "gif"]) => upload_gif(core, id).await,
         ("GET", ["uploads", id, "thumbnail"]) => upload_thumbnail(core, &request, id).await,
+        ("GET", ["uploads", id, "views"]) => upload_views(core, id).await,
         ("GET", ["watched-folders"]) => Response::json(200, watched_dto(core)),
         ("POST", ["watched-folders", "pause"]) => {
             let body: PauseBody = match decode_optional(&request) {
@@ -203,6 +205,25 @@ async fn short_link(core: &SharedCore, id: &str) -> Response {
         None => None,
     };
     Response::json(200, serde_json::json!({ "shortLink": link.as_ref().map(crate::short_links::ShortLinkDto::new) }))
+}
+
+/// Aktar Edge's counts for an upload (the Mac repo's docs/aktar-edge.md,
+/// "Local API and CLI"): `firstViewedAt` is an ISO date or null.
+async fn upload_views(core: &SharedCore, id: &str) -> Response {
+    let Some(record) = core.history.get_listed(id) else {
+        return Response::error(404, "No upload with that ID.");
+    };
+    match crate::edge::stats::api_views(core, &record).await {
+        crate::edge::stats::ApiViews::Views(views) => Response::json(200, views_json(&views)),
+        crate::edge::stats::ApiViews::NoEdge => Response::error(404, NO_EDGE),
+        crate::edge::stats::ApiViews::Failed(message) => Response::error(502, message),
+    }
+}
+
+const NO_EDGE: &str = "This upload's destination has no Aktar Edge.";
+
+fn views_json(views: &crate::edge::stats::RecordViews) -> serde_json::Value {
+    serde_json::json!({ "views": views.views, "downloads": views.downloads, "firstViewedAt": views.first_viewed_at.map(iso8601) })
 }
 
 /// Makes a short link for the upload, or returns its active one.
@@ -1671,6 +1692,15 @@ mod tests {
         assert_eq!(status, 409);
         assert!(message.contains("lifecycle rules"), "{message}");
         assert_eq!(expiry_from(&request(Some("0")), &webdav, NONE).ok(), Some(Expiry::Never));
+    }
+
+    #[test]
+    fn views_answer_in_the_documented_shape() {
+        let views = crate::edge::stats::RecordViews { views: 4, downloads: 2, first_viewed_at: Some(1_700_000_000_000), counted: true, error: None };
+        assert_eq!(views_json(&views), serde_json::json!({ "views": 4, "downloads": 2, "firstViewedAt": "2023-11-14T22:13:20Z" }));
+        let none = crate::edge::stats::RecordViews::default();
+        assert_eq!(views_json(&none)["firstViewedAt"], serde_json::Value::Null);
+        assert_eq!(NO_EDGE, "This upload's destination has no Aktar Edge.");
     }
 
     #[test]

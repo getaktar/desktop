@@ -1,7 +1,7 @@
-import { Button, Spinner, Text } from "@fluentui/react-components";
+import { Button, Checkbox, Field, Input, Select, Spinner, Text } from "@fluentui/react-components";
 import { useEffect, useState } from "react";
 
-import { api, events, type DestinationConfig, type EdgeHealth } from "../lib/api";
+import { api, events, errorMessage, type DestinationConfig, type EdgeHealth, type EdgeNotify, type EdgeSendFormat, type EdgeSendTo } from "../lib/api";
 import { useLive } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { EdgeSetupDialog, type EdgeAction } from "./EdgeSetupDialog";
@@ -73,6 +73,7 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
                 {t("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one.")}
               </Text>
             )}
+            {health?.hasKey && <EdgeNotifications destinationId={destination!.id} notify={edge.notify ?? null} sendTo={health.sendTo} />}
             <div className="button-row">
               {health && !health.hasKey && <Button onClick={() => setAction("setup")}>{t("Set Up Aktar Edge…")}</Button>}
               <Button appearance="subtle" onClick={() => setAction("remove")}>
@@ -83,6 +84,67 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
         )}
       </div>
       {destination && action && <EdgeSetupDialog open action={action} destination={destination} onClose={() => setAction(null)} />}
+    </>
+  );
+}
+
+/** The notification toggles and "Also send to" (E1). A toggle is saved
+ * right away; the address with its Save button. Both go to the Worker's
+ * config first, so nothing changes when Edge can't take it. */
+function EdgeNotifications({ destinationId, notify, sendTo }: { destinationId: string; notify: EdgeNotify | null; sendTo: EdgeSendTo | null }) {
+  const { t } = useI18n();
+  const saved = { firstView: notify?.firstView !== false, limit: notify?.limit !== false, comments: notify?.comments !== false };
+  const [toggles, setToggles] = useState(saved);
+  const [url, setUrl] = useState(sendTo?.url ?? "");
+  const [format, setFormat] = useState<EdgeSendFormat>(sendTo?.format ?? "ntfy");
+  const [savedSendTo, setSavedSendTo] = useState({ url: sendTo?.url ?? "", format: sendTo?.format ?? "ntfy" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setUrl(sendTo?.url ?? "");
+    setFormat(sendTo?.format ?? "ntfy");
+    setSavedSendTo({ url: sendTo?.url ?? "", format: sendTo?.format ?? "ntfy" });
+  }, [sendTo?.url, sendTo?.format]);
+  useEffect(() => setToggles(saved), [saved.firstView, saved.limit, saved.comments]);
+
+  const save = (nextToggles: typeof toggles, nextUrl: string, nextFormat: EdgeSendFormat) => {
+    setBusy(true);
+    setError(null);
+    return api
+      .edgeSaveNotifications(destinationId, nextToggles, nextUrl.trim() || null, nextFormat)
+      .then(() => {
+        setToggles(nextToggles);
+        setSavedSendTo({ url: nextUrl.trim(), format: nextFormat });
+      })
+      .catch((failure) => setError(errorMessage(failure)))
+      .finally(() => setBusy(false));
+  };
+  const toggle = (key: keyof typeof toggles, on: boolean) => save({ ...toggles, [key]: on }, savedSendTo.url, savedSendTo.format);
+  const sendToChanged = url.trim() !== savedSendTo.url || format !== savedSendTo.format;
+
+  return (
+    <>
+      <Text weight="semibold">{t("Notifications")}</Text>
+      <Checkbox label={t("First view")} checked={toggles.firstView} disabled={busy} onChange={(_, data) => toggle("firstView", !!data.checked)} />
+      <Checkbox label={t("Download limit reached")} checked={toggles.limit} disabled={busy} onChange={(_, data) => toggle("limit", !!data.checked)} />
+      <Checkbox label={t("New comment")} checked={toggles.comments} disabled={busy} onChange={(_, data) => toggle("comments", !!data.checked)} />
+      <Field label={t("Also send to")} hint={t("Aktar Edge sends these notifications there too, also while Aktar is closed.")}>
+        <div className="inline-row">
+          <Input value={url} placeholder="https://ntfy.sh/your-topic" spellCheck={false} disabled={busy} onChange={(_, data) => setUrl(data.value)} />
+          <Select value={format} disabled={busy} aria-label={t("Format")} onChange={(_, data) => setFormat(data.value as EdgeSendFormat)}>
+            <option value="ntfy">ntfy</option>
+            <option value="json">{t("Webhook (JSON)")}</option>
+          </Select>
+          <Button disabled={busy || !sendToChanged} onClick={() => save(toggles, url, format)}>
+            {t("Save")}
+          </Button>
+        </div>
+      </Field>
+      {error && (
+        <Text size={200} className="text-error break">
+          {error}
+        </Text>
+      )}
     </>
   );
 }

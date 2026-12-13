@@ -8,6 +8,7 @@ import { expiryLabel, extensionOf, formatBytes, formatDateTime, recordLink, shor
 import { useI18n, type Translate } from "../../lib/i18n";
 import { fileKind, type Group } from "../../lib/library";
 import { tagColorValue } from "./LibraryBits";
+import { EdgeViewsSection } from "./EdgeViews";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 
 /** What the views group uploads by: their kind, in a few broad sets. */
@@ -242,6 +243,7 @@ export function Inspector(props: {
         <dt>{t("Auto-delete")}</dt>
         <dd>{record.expiresAt ? expiryLabel(record.expiresAt, Date.now(), t) : t("Never")}</dd>
       </dl>
+      <EdgeViewsSection record={record} destinations={props.destinations} compact />
       {(recordTags.length > 0 || recordCollections.length > 0) && (
         <div className="inspector-chips">
           {recordTags.map((tag) => (

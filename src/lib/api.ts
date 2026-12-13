@@ -366,7 +366,7 @@ export interface EdgeSettings {
   turnstileSiteKey?: string | null;
   version?: string | null;
   /** Which events become notifications; a missing field is on. */
-  notify?: { firstView?: boolean | null; limit?: boolean | null; comments?: boolean | null } | null;
+  notify?: EdgeNotify | null;
   comments?: boolean | null;
   linkDays?: number | null;
 }
@@ -411,6 +411,35 @@ export interface EdgeHealth {
   features: string[];
   /** The edge key is on this PC. */
   hasKey: boolean;
+  /** "Also send to", from the Worker's config; null when it couldn't be read. */
+  sendTo: EdgeSendTo | null;
+}
+
+export type EdgeSendFormat = "ntfy" | "json";
+
+export interface EdgeSendTo {
+  url: string | null;
+  format: EdgeSendFormat;
+}
+
+/** Which Aktar Edge events become notifications; a missing field is on. */
+export interface EdgeNotify {
+  firstView?: boolean | null;
+  limit?: boolean | null;
+  comments?: boolean | null;
+}
+
+/** An upload's Aktar Edge counts (docs/aktar-edge.md, E1). */
+export interface EdgeRecordViews {
+  /** The share page's views when it has one, else the file's. */
+  views: number;
+  downloads: number;
+  /** Unix milliseconds, null until the first counted request. */
+  firstViewedAt: number | null;
+  /** False when the link goes straight to the bucket (workers.dev mode). */
+  counted: boolean;
+  /** Why the counts couldn't be read. */
+  error: string | null;
 }
 
 /** The presets a page look can start from; "" is the default. */
@@ -1629,6 +1658,11 @@ export const api = {
     invoke<void>("edge_remove", { destinationId, token, deleteData }),
   edgeForget: (destinationId: string) => invoke<void>("edge_forget", { destinationId }),
   edgeHealth: (destinationId: string) => invoke<EdgeHealth>("edge_health", { destinationId }),
+  /** The notification toggles here and "Also send to" on the Worker. */
+  edgeSaveNotifications: (destinationId: string, notify: EdgeNotify, sendToUrl: string | null, sendToFormat: EdgeSendFormat) =>
+    invoke<void>("edge_save_notifications", { destinationId, notify, sendToUrl, sendToFormat }),
+  /** Counts by record id; records without Edge are left out. */
+  edgeStats: (recordIds: string[]) => invoke<Record<string, EdgeRecordViews>>("edge_stats", { recordIds }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
   /** Why a custom uploader can't be saved (the Request URL, then the

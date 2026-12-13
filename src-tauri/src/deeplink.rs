@@ -118,20 +118,24 @@ pub fn take_library_reveal() -> Option<String> {
     LIBRARY_REVEAL.lock().unwrap().take()
 }
 
+/// Opens the Library on an upload: a widget's thumbnail, an Aktar Edge
+/// notification.
+pub fn reveal_record(core: &SharedCore, id: String) {
+    if core.history.all().iter().any(|record| record.id == id) {
+        *LIBRARY_REVEAL.lock().unwrap() = Some(id);
+    }
+    crate::windows::open(&core.app, AppWindow::Library);
+    // An open Library takes it now; a new one when it has loaded.
+    core.notify(crate::core::events::LIBRARY_REVEAL);
+}
+
 /// aktar://widget/...: also when the link is what started Aktar, as the
 /// widget's button may be what starts it. Showing an upload is harmless
 /// whoever asks; uploading, capturing or recording needs the token from
 /// the widgets' snapshot, which a web page can't read.
 fn widget(core: &SharedCore, url: &Url) {
     match crate::widgets::parse_link(url) {
-        Some(crate::widgets::LinkRequest::Show(id)) => {
-            if core.history.all().iter().any(|record| record.id == id) {
-                *LIBRARY_REVEAL.lock().unwrap() = Some(id);
-            }
-            crate::windows::open(&core.app, AppWindow::Library);
-            // An open Library takes it now; a new one when it has loaded.
-            core.notify(crate::core::events::LIBRARY_REVEAL);
-        }
+        Some(crate::widgets::LinkRequest::Show(id)) => reveal_record(core, id),
         Some(crate::widgets::LinkRequest::Run(action, token)) => {
             let Some(expected) = crate::widgets::token() else { return };
             if !crate::widgets::token_matches(&token, &expected) {

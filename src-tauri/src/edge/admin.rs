@@ -71,7 +71,6 @@ pub struct Status {
 }
 
 /// A key's counts (`POST stats`).
-#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyStats {
@@ -88,7 +87,6 @@ pub struct KeyStats {
 }
 
 /// One of the Worker's events (`GET events`).
-#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     pub id: i64,
@@ -103,10 +101,8 @@ pub struct Event {
 }
 
 /// The most keys one `POST stats` takes.
-#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
 pub const STATS_BATCH: usize = 500;
 /// The most events one `GET events` answers.
-#[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
 pub const EVENTS_BATCH: usize = 500;
 
 /// Talks to one Worker.
@@ -131,7 +127,6 @@ impl Admin {
         decode(self.send(reqwest::Method::PUT, "config", Some(fields)).await?)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
     /// Counts for `keys`; keys without any are left out. Sent in batches
     /// of `STATS_BATCH`.
     pub async fn stats(&self, keys: &[String]) -> Result<HashMap<String, KeyStats>, String> {
@@ -144,7 +139,6 @@ impl Admin {
         Ok(all)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Counts and notifications use it (E1).
     /// Events after `since`, oldest first, and the last id.
     pub async fn events(&self, since: i64, limit: usize) -> Result<(Vec<Event>, i64), String> {
         let path = format!("events?since={}&limit={}", since.max(0), limit.clamp(1, EVENTS_BATCH));

@@ -7,8 +7,8 @@
 //!   Cloudflare API token (never kept), and the multipart body the Worker
 //!   is uploaded with.
 //! - `admin`: the Worker's own API, with the edge key as the bearer token.
-//! - `events`: views, downloads and the notifications made from the
-//!   Worker's events (E1).
+//! - `stats`: views, downloads and the first view of uploads (E1).
+//! - `events`: the notifications made from the Worker's events (E1).
 //! - `commands`: what the windows call.
 //!
 //! The Worker is the `getaktar/edge` repository's `dist/aktar-edge.mjs`,
@@ -19,6 +19,7 @@ pub mod admin;
 pub mod commands;
 pub mod events;
 pub mod installer;
+pub mod stats;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -64,7 +65,6 @@ pub struct EdgeNotify {
     pub comments: Option<bool>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Notifications use it (E1).
 impl EdgeNotify {
     pub fn first_view(&self) -> bool {
         self.first_view != Some(false)
@@ -155,7 +155,6 @@ fn lenient_notify<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<O
 }
 
 impl EdgeSettings {
-    #[cfg_attr(not(test), allow(dead_code))] // Notifications use it (E1).
     pub fn notify(&self) -> EdgeNotify {
         self.notify.clone().unwrap_or_default()
     }

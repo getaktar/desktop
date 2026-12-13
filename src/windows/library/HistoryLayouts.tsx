@@ -22,7 +22,8 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 
 import { FileIcon, useThumbnailURL } from "../../components/FileVisuals";
 import { Preview } from "../../components/Preview";
-import { api, type DestinationConfig, type Job, type UploadRecord } from "../../lib/api";
+import { api, type DestinationConfig, type EdgeRecordViews, type Job, type UploadRecord } from "../../lib/api";
+import { anyEdge, useEdgeViews } from "../../lib/edgeViews";
 import { formatBytes, formatTime, recordLink } from "../../lib/format";
 import type { useSelection } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -359,6 +360,9 @@ function TableLayout(props: HistoryLayoutProps) {
   }, [props.records, type, destination, range, tag, status, sort, locale, props.linkHealth]);
 
   const [shown, more, hasMore] = useIncremental(rows, 300);
+  // Aktar Edge's Views (docs/aktar-edge.md, E1), for the rows shown.
+  const edgeShown = anyEdge(props.destinations);
+  const { views: edgeViews } = useEdgeViews(edgeShown ? shown : [], props.destinations);
   const failed = props.jobs.filter((job) => job.state.kind === "failed");
   const filtered = type !== "all" || destination || range !== "any" || tag || status !== "all";
   const clearFilters = () => {
@@ -480,6 +484,7 @@ function TableLayout(props: HistoryLayoutProps) {
                 <th>{t("Destination")}</th>
                 {header("size", t("Size"), "table-size")}
                 {header("uploaded", t("Uploaded"))}
+                {edgeShown && <th className="table-size">{t("Views")}</th>}
                 <th>{t("Link")}</th>
                 <th>{t("Tags")}</th>
               </tr>
@@ -497,6 +502,7 @@ function TableLayout(props: HistoryLayoutProps) {
                   <td className="secondary">{job.destinationName}</td>
                   <td />
                   <td />
+                  {edgeShown && <td />}
                   <td>
                     <span className="text-error">{t("Failed")}</span> ·{" "}
                     <button type="button" className="link-button" onClick={() => api.retryJob(job.id)}>
@@ -537,6 +543,7 @@ function TableLayout(props: HistoryLayoutProps) {
                     <td className="secondary">{record.destinationName}</td>
                     <td className="table-size">{formatBytes(record.byteSize, locale)}</td>
                     <td className="nowrap">{whenText(record.createdAt, locale, t)}</td>
+                    {edgeShown && <EdgeViewsCell views={edgeViews[record.id]} />}
                     <td>
                       <span className="table-link">
                         {broken ? (
@@ -584,6 +591,15 @@ function TableLayout(props: HistoryLayoutProps) {
       )}
     </div>
   );
+}
+
+/** A row's Views: the number, or a blank cell that says why on hover. */
+function EdgeViewsCell({ views }: { views: EdgeRecordViews | undefined }) {
+  const { t, locale } = useI18n();
+  if (!views) return <td className="table-size" />;
+  if (views.error) return <td className="table-size secondary" title={views.error} />;
+  if (!views.counted) return <td className="table-size secondary" title={t("Not counted: this link goes straight to the bucket.")} />;
+  return <td className="table-size">{views.views.toLocaleString(locale)}</td>;
 }
 
 // MARK: - Wall

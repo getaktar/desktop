@@ -621,7 +621,7 @@ pub fn watch_network(core: &SharedCore) {
 /// The app identity notifications go out under: the package's in the
 /// Microsoft Store build, the app's identifier when installed, PowerShell's
 /// in a dev build (as the short links' Retry notification does).
-fn toast_app_id(core: &SharedCore) -> Result<String, String> {
+pub(crate) fn toast_app_id(core: &SharedCore) -> Result<String, String> {
     #[cfg(windows)]
     if crate::package::is_packaged() {
         return windows::ApplicationModel::AppInfo::Current()

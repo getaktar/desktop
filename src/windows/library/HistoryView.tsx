@@ -85,6 +85,7 @@ import {
   TagsEditor,
 } from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
+import { EdgeViewsSection } from "./EdgeViews";
 import { HistoryLayouts } from "./HistoryLayouts";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 import { BrokenLinksPage, brokenRowLabel } from "./BrokenLinksPage";
@@ -1190,6 +1191,7 @@ function UploadDetail(props: {
         <TagsEditor record={record} tags={props.tags} />
         <CollectionsEditor record={record} collections={props.collections} onNewCollection={props.onNewCollection} />
         <CopiesSection record={record} />
+        <EdgeViewsSection record={record} destinations={props.destinations} />
         <section className="detail-section">
           <Text weight="semibold" className="secondary">
             {t("Details")}

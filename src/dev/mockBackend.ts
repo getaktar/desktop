@@ -14,6 +14,9 @@ import type {
   BucketListing,
   CaptureToolStatus,
   DestinationConfig,
+  EdgeNotify,
+  EdgeRecordViews,
+  EdgeSendTo,
   Job,
   LocalApiState,
   NameRequest,
@@ -32,6 +35,8 @@ import type {
 const storeScene = import.meta.env.VITE_MOCK_SCENE === "store";
 
 const hour = 3_600_000;
+// "Also send to" on the mock Worker (`edge_save_notifications`).
+let mockEdgeSendTo: EdgeSendTo = { url: null, format: "ntfy" };
 const now = Date.now();
 
 const destinations: DestinationConfig[] = [
@@ -1150,7 +1155,36 @@ export function installMockBackend(route: string) {
             error: null,
             features: ["stats", "events", "notify"],
             hasKey: true,
+            sendTo: mockEdgeSendTo,
           };
+        }
+        case "edge_save_notifications": {
+          const url = typeof args.sendToUrl === "string" ? args.sendToUrl.trim() : "";
+          if (url && !url.startsWith("https://")) return Promise.reject("The notify URL must start with https://.");
+          mockEdgeSendTo = { url: url || null, format: args.sendToFormat === "json" ? "json" : "ntfy" };
+          const destination = destinations.find((d) => d.id === args.destinationId);
+          if (destination?.edge) destination.edge = { ...destination.edge, notify: args.notify as EdgeNotify };
+          emit("destinations-changed");
+          return null;
+        }
+        // Counts for D1's uploads (route mode): made up from the record's
+        // place in history, the newest not viewed yet.
+        case "edge_stats": {
+          const answer: Record<string, EdgeRecordViews> = {};
+          for (const id of args.recordIds as string[]) {
+            const index = history.findIndex((record) => record.id === id);
+            const record = history[index];
+            if (!record || !destinations.find((d) => d.id === record.destinationId)?.edge) continue;
+            const views = index === 0 ? 0 : (index * 7) % 40;
+            answer[id] = {
+              views,
+              downloads: Math.floor(views / 3),
+              firstViewedAt: views ? record.createdAt + hour : null,
+              counted: true,
+              error: null,
+            };
+          }
+          return new Promise((resolve) => window.setTimeout(() => resolve(answer), 300));
         }
         case "edge_plan":
           return new Promise((resolve) =>

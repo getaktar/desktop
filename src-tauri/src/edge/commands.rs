@@ -8,7 +8,7 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 use super::installer::{self, Installer, Plan, Stage, StageState};
-use super::{admin, EdgeMode, VersionState};
+use super::{admin, EdgeMode, EdgeNotify, VersionState};
 use crate::core::{events, SharedCore};
 use crate::credentials;
 use crate::destinations::DestinationConfig;
@@ -164,6 +164,24 @@ pub struct Health {
     features: Vec<String>,
     /// The edge key is on this PC (a transfer without it, say).
     has_key: bool,
+    /// "Also send to", from the Worker's config (none when it couldn't be
+    /// read).
+    send_to: Option<SendTo>,
+}
+
+/// The Worker's own notifications (E1, "Also send to").
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendTo {
+    url: Option<String>,
+    /// `ntfy` or `json`.
+    format: String,
+}
+
+impl SendTo {
+    fn new(config: &admin::Config) -> Self {
+        Self { url: config.notify_url.clone(), format: config.notify_format.clone().filter(|format| format == "json").unwrap_or_else(|| "ntfy".into()) }
+    }
 }
 
 /// `GET /_aktar/v1/info` for the section, keeping the version it says.
@@ -172,13 +190,86 @@ pub async fn edge_health(core: Core<'_>, destination_id: String) -> Result<Healt
     let core = core.inner().clone();
     let destination = destination(&core, &destination_id)?;
     let Some(edge) = destination.edge.clone() else { return Err(t!("This destination has no Aktar Edge.")) };
-    let has_key = credentials::load_edge_key(&destination.id).is_some();
+    let key = credentials::load_edge_key(&destination.id);
+    let has_key = key.is_some();
     match admin::info(&edge.url).await {
         Ok(info) => {
             remember_version(&core, &destination.id, &info.version);
-            Ok(Health { state: super::version_state(Some(&info.version)), version: Some(info.version), bundled_version: super::WORKER_VERSION, error: None, features: info.features, has_key })
+            let send_to = match key {
+                Some(key) => admin::Admin::new(&edge.url, &key)?.status().await.ok().map(|status| SendTo::new(&status.config)),
+                None => None,
+            };
+            Ok(Health { state: super::version_state(Some(&info.version)), version: Some(info.version), bundled_version: super::WORKER_VERSION, error: None, features: info.features, has_key, send_to })
         }
-        Err(error) => Ok(Health { version: edge.version.clone(), bundled_version: super::WORKER_VERSION, state: VersionState::Unknown, error: Some(error), features: Vec::new(), has_key }),
+        Err(error) => Ok(Health { version: edge.version.clone(), bundled_version: super::WORKER_VERSION, state: VersionState::Unknown, error: Some(error), features: Vec::new(), has_key, send_to: None }),
+    }
+}
+
+/// The notification toggles and "Also send to": the Worker's config first
+/// (`notifyUrl`, `notifyFormat`, `notifyKinds` from the same toggles), then
+/// the toggles here. Nothing is saved when Edge can't take it.
+#[tauri::command]
+pub async fn edge_save_notifications(core: Core<'_>, destination_id: String, notify: EdgeNotify, send_to_url: Option<String>, send_to_format: String) -> Result<(), String> {
+    let core = core.inner().clone();
+    let destination = destination(&core, &destination_id)?;
+    let Some((edge, key)) = super::edge_with_key(&destination) else {
+        return Err(if destination.edge.is_some() {
+            t!("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one.")
+        } else {
+            t!("This destination has no Aktar Edge.")
+        });
+    };
+    let fields = config_fields(&notify, send_to_url.as_deref(), &send_to_format)?;
+    admin::Admin::new(&edge.url, &key)?.put_config(fields).await?;
+    let notify = (notify != EdgeNotify::default()).then_some(notify);
+    core.destinations.modify(&destination.id, move |destination| {
+        if let Some(edge) = &mut destination.edge {
+            edge.notify = notify;
+        }
+    });
+    core.notify(events::DESTINATIONS_CHANGED);
+    Ok(())
+}
+
+/// `PUT config`'s body: an https URL or null, `ntfy` or `json`, the kinds.
+pub fn config_fields(notify: &EdgeNotify, url: Option<&str>, format: &str) -> Result<serde_json::Value, String> {
+    let url = url.map(str::trim).filter(|url| !url.is_empty());
+    if let Some(url) = url {
+        let parsed = url::Url::parse(url).map_err(|_| t!("The notify URL must start with https://."))?;
+        if parsed.scheme() != "https" || parsed.host_str().is_none_or(str::is_empty) {
+            return Err(t!("The notify URL must start with https://."));
+        }
+    }
+    let format = if format == "json" { "json" } else { "ntfy" };
+    Ok(serde_json::json!({ "notifyUrl": url, "notifyFormat": format, "notifyKinds": notify.kinds() }))
+}
+
+/// Views, downloads and the first view of uploads on destinations with
+/// Edge (the Library's details and Table view), by record id. Records
+/// elsewhere are left out.
+#[tauri::command]
+pub async fn edge_stats(core: Core<'_>, record_ids: Vec<String>) -> Result<std::collections::HashMap<String, super::stats::RecordViews>, String> {
+    let core = core.inner().clone();
+    let records: Vec<crate::history::UploadRecord> = record_ids.iter().take(2000).filter_map(|id| core.history.get(id)).collect();
+    Ok(super::stats::views(&core, &records).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_fields_follow_the_toggles() {
+        let notify = EdgeNotify { first_view: None, limit: Some(false), comments: None };
+        let fields = config_fields(&notify, Some(" https://ntfy.sh/my-topic "), "ntfy").unwrap();
+        assert_eq!(fields, serde_json::json!({ "notifyUrl": "https://ntfy.sh/my-topic", "notifyFormat": "ntfy", "notifyKinds": ["first_view", "comment"] }));
+        // Empty clears it; anything but json is ntfy.
+        let fields = config_fields(&EdgeNotify::default(), Some(""), "json").unwrap();
+        assert_eq!((fields["notifyUrl"].clone(), fields["notifyFormat"].clone()), (serde_json::Value::Null, "json".into()));
+        assert_eq!(config_fields(&EdgeNotify::default(), None, "xml").unwrap()["notifyFormat"], "ntfy");
+        // Only https.
+        assert_eq!(config_fields(&notify, Some("http://ntfy.sh/x"), "ntfy").unwrap_err(), t!("The notify URL must start with https://."));
+        assert!(config_fields(&notify, Some("ntfy.sh/x"), "ntfy").is_err());
     }
 }
 
