@@ -146,6 +146,26 @@ pub async fn edge_remove(core: Core<'_>, destination_id: String, token: String, 
     forget(&core, &destination.id)
 }
 
+/// Add <old host> to Edge… (N4, route mode): a route for another
+/// service's old host to the destination's Worker, kept in `edge.hosts`
+/// so Remove Edge deletes it too. Progress as the `reach` stage.
+#[tauri::command]
+pub async fn edge_add_host(core: Core<'_>, destination_id: String, token: String, host: String) -> Result<(), String> {
+    let core = core.inner().clone();
+    let destination = destination(&core, &destination_id)?;
+    let Some(edge) = destination.edge.clone() else { return Err(t!("This destination has no Aktar Edge.")) };
+    let installer = Installer::new(&token)?;
+    installer.cloudflare.verify().await?;
+    let added = installer.add_host(&edge, &host, &progress(&core)).await?;
+    core.destinations.modify(&destination.id, move |destination| {
+        if let Some(edge) = &mut destination.edge {
+            edge.hosts = super::with_edge_host(edge.hosts.take(), added);
+        }
+    });
+    core.notify(events::DESTINATIONS_CHANGED);
+    Ok(())
+}
+
 /// Forget Edge: this PC only; the Worker keeps running in the account.
 #[tauri::command]
 pub fn edge_forget(core: Core, destination_id: String) -> Result<(), String> {

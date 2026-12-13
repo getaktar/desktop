@@ -39,6 +39,8 @@ export const events = {
   edgeMoveProgress: "edge-move-progress",
   /** A move started, stopped, finished or was forgotten (`edgeMoveState`). */
   edgeMoveChanged: "edge-move-changed",
+  /** How far Import from Another Service is (`ServiceImportPhase`). */
+  serviceImportProgress: "service-import-progress",
 } as const;
 
 /** The payload of `events.pcloudSignedIn`. */
@@ -427,6 +429,45 @@ export interface EdgeCopyProgress {
 }
 
 /** How a run of the move ended. */
+/** Import from Another Service (docs/aktar-edge.md, N4). XBackBone reads
+ * an export folder on this PC. */
+export type ImportService = "zipline" | "chibisafe" | "xbackbone";
+
+/** The format Export Redirect Map… saves. */
+export type RedirectMapFormat = "csv" | "redirects" | "nginx";
+
+export interface ServiceImportProgress {
+  imported: number;
+  failed: number;
+  total: number;
+}
+
+/** The payload of `events.serviceImportProgress`. */
+export type ServiceImportPhase = { kind: "listing"; soFar: number } | ({ kind: "importing" } & ServiceImportProgress) | { kind: "edge" };
+
+/** How an import ended. */
+export interface ServiceImportOutcome extends ServiceImportProgress {
+  cancelled: boolean;
+  failures: { sourceId: string; fileName: string; message: string }[];
+  shortLinks: number;
+  skippedShortLinks: number;
+  /** Lines in the redirect map. */
+  redirects: number;
+  /** The old hosts the redirects are for. */
+  hosts: string[];
+  /** Whether the target's Aktar Edge has the old links; `route` offers
+   * Add <old host> to Edge…. */
+  edge: { kind: "none" } | { kind: "sent"; route: boolean } | { kind: "failed"; message: string; route: boolean };
+}
+
+export interface ServiceImportRequest {
+  service: ImportService;
+  address: string;
+  token: string | null;
+  folder: string | null;
+  targetId: string;
+}
+
 export interface EdgeMoveOutcome extends EdgeCopyProgress {
   cancelled: boolean;
   failures: { key: string; message: string }[];
@@ -1796,6 +1837,14 @@ export const api = {
   edgeMoveStart: (sourceId: string, targetId: string) => invoke<EdgeMoveOutcome>("edge_move_start", { sourceId, targetId }),
   edgeMoveCancel: () => invoke<void>("edge_move_cancel"),
   edgeMoveStopReading: () => invoke<void>("edge_move_stop_reading"),
+  /** Add <old host> to Edge… (N4): a route for an old host to the Worker. */
+  edgeAddHost: (destinationId: string, token: string, host: string) => invoke<void>("edge_add_host", { destinationId, token, host }),
+  serviceImportStart: (request: ServiceImportRequest) => invoke<ServiceImportOutcome>("service_import_start", { request }),
+  serviceImportCancel: () => invoke<void>("service_import_cancel"),
+  serviceImportUnfinished: (service: ImportService, address: string, targetId: string) =>
+    invoke<boolean>("service_import_unfinished", { service, address, targetId }),
+  /** False when the save dialog was cancelled. */
+  serviceImportExportMap: (format: RedirectMapFormat) => invoke<boolean>("service_import_export_map", { format }),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
   /** Aktar Edge's 30 days or 1 year (docs/aktar-edge.md, E3); the 7-day

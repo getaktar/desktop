@@ -113,6 +113,10 @@ const WATCHED_FILTER = "watched";
 function sourceLabel(record: UploadRecord, t: ReturnType<typeof useI18n>["t"]) {
   if (record.source?.startsWith("request:")) return record.sourceName ? t("Request: {0}", record.sourceName) : t("Request");
   if (record.source === "sharex") return "ShareX";
+  // Imported from another service (Aktar Edge, N4).
+  if (record.source === "zipline") return "Zipline";
+  if (record.source === "chibisafe") return "chibisafe";
+  if (record.source === "xbackbone") return "XBackBone";
   if (record.source === "shareOnce") return t("Share Once");
   return record.source?.startsWith("watchedFolder:") ? t("Watched: {0}", record.sourceName ?? "") : null;
 }

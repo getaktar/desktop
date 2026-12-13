@@ -503,6 +503,7 @@ impl Installer {
             notify: previous.as_ref().and_then(|edge| edge.notify.clone()),
             comments: previous.as_ref().and_then(|edge| edge.comments),
             link_days: previous.as_ref().and_then(|edge| edge.link_days),
+            hosts: previous.as_ref().and_then(|edge| edge.hosts.clone()),
             other: previous.map(|edge| edge.other).unwrap_or_default(),
         };
         let turnstile = edge.turnstile_site_key.is_some();
@@ -537,12 +538,17 @@ impl Installer {
         let worker = checked(&edge.worker)?;
         stage(progress, Stage::Reach, async {
             match (edge.mode, &edge.zone_id, &edge.route_id) {
-                (EdgeMode::Route, Some(zone), Some(route)) => self.cloudflare.delete(&format!("zones/{}/workers/routes/{}", checked(zone)?, checked(route)?)).await,
+                (EdgeMode::Route, Some(zone), Some(route)) => self.cloudflare.delete(&format!("zones/{}/workers/routes/{}", checked(zone)?, checked(route)?)).await?,
                 _ => match self.cloudflare.post(&format!("accounts/{account}/workers/scripts/{worker}/subdomain"), json!({ "enabled": false })).await {
-                    Ok(_) | Err(CallError { status: Some(404), .. }) => Ok(()),
-                    Err(error) => Err(error.message),
+                    Ok(_) | Err(CallError { status: Some(404), .. }) => {}
+                    Err(error) => return Err(error.message),
                 },
             }
+            // Routes made by Add <old host> to Edge (N4) go with it.
+            for host in edge.hosts.iter().flatten() {
+                self.cloudflare.delete(&format!("zones/{}/workers/routes/{}", checked(&host.zone_id)?, checked(&host.route_id)?)).await?;
+            }
+            Ok(())
         })
         .await?;
         stage(progress, Stage::Worker, self.cloudflare.delete(&format!("accounts/{account}/workers/scripts/{worker}"))).await?;
@@ -556,6 +562,25 @@ impl Installer {
             progress(Stage::Database, StageState::Skipped);
         }
         Ok(())
+    }
+
+    /// Add <old host> to Edge (N4, route mode): the route `<host>/*` for
+    /// the destination's Worker on the account's zone for the host, so
+    /// another service's old links reach the Worker's redirects. Gives back
+    /// the route for `edge.hosts` (its id reused when it's already this
+    /// Worker's); saving it is the caller's.
+    pub async fn add_host(&self, edge: &EdgeSettings, host: &str, progress: Progress<'_>) -> Result<super::EdgeHost, String> {
+        let host = host.trim().to_ascii_lowercase();
+        stage(progress, Stage::Reach, async {
+            if edge.mode != EdgeMode::Route {
+                return Err(t!("Point {0} at Cloudflare and add it to Edge to keep the old links working.", host));
+            }
+            let zones = self.cloudflare.zones(&edge.account_id).await?;
+            let zone = zone_for(&host, &zones).ok_or_else(|| t!("Point {0} at Cloudflare and add it to Edge to keep the old links working.", host))?;
+            let route_id = self.cloudflare.route(&zone.id, &host, &edge.worker).await?;
+            Ok(super::EdgeHost { host: host.clone(), zone_id: zone.id.clone(), route_id })
+        })
+        .await
     }
 
     /// Step 6: `info` until it answers as Aktar Edge (a new route or
@@ -793,6 +818,46 @@ mod tests {
         let paths: Vec<String> = requests(&log).iter().map(|request| format!("{} {}", request.method, request.path())).collect();
         assert_eq!(paths[0], "POST /accounts/acc1/workers/scripts/aktar-edge-aktar/subdomain");
         assert_eq!(paths.last().unwrap(), "DELETE /accounts/acc1/d1/database/11111111-2222-3333-4444-555555555555");
+    }
+
+    #[tokio::test]
+    async fn adds_an_old_host_and_removes_it_with_edge() {
+        let mut edge = crate::edge::tests::sample();
+        edge.account_id = "acc1".into();
+        edge.zone_id = Some("zone1".into());
+        let (base, log) = serve(|request| match (request.method.as_str(), request.path()) {
+            ("GET", "/zones") => ok(r#"[{"id":"zone1","name":"example.com"},{"id":"zone2","name":"zip.example.org"}]"#),
+            ("GET", "/zones/zone2/workers/routes") => ok("[]"),
+            ("POST", "/zones/zone2/workers/routes") => ok(r#"{"id":"route9"}"#),
+            _ => Reply::json(404, r#"{"success":false,"errors":[{"message":"no such thing"}]}"#),
+        })
+        .await;
+        let (seen, progress) = recorder();
+        let added = make_installer(&base).add_host(&edge, "Zip.Example.org", &progress).await.unwrap();
+        assert_eq!(added, crate::edge::EdgeHost { host: "zip.example.org".into(), zone_id: "zone2".into(), route_id: "route9".into() });
+        assert_eq!(*seen.lock().unwrap(), [(Stage::Reach, StageState::Running), (Stage::Reach, StageState::Done)]);
+        let route = requests(&log).into_iter().find(|request| request.method == "POST").unwrap();
+        assert_eq!(route.json(), json!({ "pattern": "zip.example.org/*", "script": "aktar-edge-aktar" }));
+        assert!(requests(&log).iter().find(|request| request.path() == "/zones").unwrap().target.contains("account.id=acc1"));
+
+        // No zone for it: says to put it on Cloudflare.
+        let error = make_installer(&base).add_host(&edge, "old.example.net", &|_, _| {}).await.unwrap_err();
+        assert_eq!(error, t!("Point {0} at Cloudflare and add it to Edge to keep the old links working.", "old.example.net"));
+        // workers.dev has no routes of its own to add to.
+        let workers_dev = EdgeSettings { mode: EdgeMode::WorkersDev, ..edge.clone() };
+        assert!(make_installer(&base).add_host(&workers_dev, "zip.example.org", &|_, _| {}).await.is_err());
+
+        // Remove Edge deletes the extra routes too, in both modes.
+        let (base, log) = serve(fake_cloudflare(None, None)).await;
+        let with_hosts = EdgeSettings { hosts: Some(vec![added.clone()]), ..edge.clone() };
+        make_installer(&base).remove(&with_hosts, false, &|_, _| {}).await.unwrap();
+        let paths: Vec<String> = requests(&log).iter().map(|request| format!("{} {}", request.method, request.path())).collect();
+        assert_eq!(&paths[..2], ["DELETE /zones/zone1/workers/routes/route1", "DELETE /zones/zone2/workers/routes/route9"]);
+        let (base, log) = serve(|_| ok("{}")).await;
+        let workers_dev = EdgeSettings { mode: EdgeMode::WorkersDev, zone_id: None, route_id: None, ..with_hosts };
+        make_installer(&base).remove(&workers_dev, false, &|_, _| {}).await.unwrap();
+        let paths: Vec<String> = requests(&log).iter().map(|request| format!("{} {}", request.method, request.path())).collect();
+        assert_eq!(&paths[..2], ["POST /accounts/acc1/workers/scripts/aktar-edge-aktar/subdomain", "DELETE /zones/zone2/workers/routes/route9"]);
     }
 
     #[tokio::test]

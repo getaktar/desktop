@@ -52,6 +52,7 @@ import { ProviderGlyph, ProviderPickerDialog } from "../components/ProviderPicke
 import { ConfirmDialog } from "../components/Dialogs";
 import { DestinationForm, fileKindLabel } from "../components/DestinationForm";
 import { Card, CardRow, SettingsPage, SettingsSection, ToggleRow } from "../components/SettingsLayout";
+import { ServiceImportDialog } from "../components/ServiceImportDialog";
 import { ShareXImportDialog, type ImportSource } from "../components/ShareXImportDialog";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
@@ -848,6 +849,8 @@ function DestinationsSettings({
   /** Import from ShareX (its folder or a picked file), or another app's
    * uploaders: the same review. */
   const [shareXImport, setShareXImport] = useState<ImportSource | null>(null);
+  /** Import from Another Service (Aktar Edge, N4). */
+  const [serviceImportOpen, setServiceImportOpen] = useState(false);
   /** PicGo or PicList settings are on this computer. */
   const [hasPicGo, setHasPicGo] = useState(false);
 
@@ -1020,6 +1023,9 @@ function DestinationsSettings({
               {t("Import from Another Device…")}
             </Button>
             {shareXButton}
+            <Button icon={<ArrowImportRegular />} onClick={() => setServiceImportOpen(true)}>
+              {t("Import from Another Service…")}
+            </Button>
           </div>
           {shareXFound}
           {destinations.length > 1 && <UseForSummary destinations={destinations} />}
@@ -1070,6 +1076,7 @@ function DestinationsSettings({
           setFormOpen(true);
         }}
       />
+      <ServiceImportDialog open={serviceImportOpen} destinations={destinations} onClose={() => setServiceImportOpen(false)} />
       <ImportDestinationDialog
         open={importOpen}
         initialLink={pendingImportLink}

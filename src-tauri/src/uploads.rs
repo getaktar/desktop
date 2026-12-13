@@ -108,6 +108,22 @@ pub struct UploadInput {
     /// Move to another destination (`library::copy_to`): the history entry
     /// this file came from, deleted once this upload is done.
     pub moving_from: Option<String>,
+    /// A file imported from another service (the Mac repo's
+    /// docs/aktar-edge.md, N4): like a request's file it only goes into
+    /// the history (no link copied, nothing pasted or notified, no share
+    /// page or Undo), with the service's date and name on the record.
+    pub imported: Option<ImportedSource>,
+}
+
+/// The service an imported file came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedSource {
+    /// The record's date, Unix milliseconds; None keeps the upload's.
+    pub created_at: Option<i64>,
+    /// `zipline`, `chibisafe` or `xbackbone`, the record's `source`.
+    pub source: String,
+    /// The service's name, the record's `source_name`.
+    pub name: String,
 }
 
 /// A typed password, never printed.
@@ -203,6 +219,7 @@ impl UploadInput {
             live_session: None,
             make_gif: None,
             moving_from: None,
+            imported: None,
         }
     }
 
@@ -484,7 +501,7 @@ pub fn enqueue(core: &SharedCore, inputs: Vec<UploadInput>, destination: Option<
 /// kept from before (a capture). Everything but a watched folder's files is
 /// one `quick_share::UploadAction`, which Undo takes back as a whole.
 pub fn enqueue_with(core: &SharedCore, inputs: Vec<UploadInput>, destination: Option<DestinationConfig>, origin: Origin) -> Vec<Queued> {
-    let action = inputs.iter().any(|input| input.watched.is_none() && input.request.is_none()).then(|| quick_share::new_action(core, origin));
+    let action = inputs.iter().any(|input| input.watched.is_none() && input.request.is_none() && input.imported.is_none()).then(|| quick_share::new_action(core, origin));
     let queued = route_and_enqueue(core, inputs, destination, action.as_deref());
     if let Some(action) = &action {
         quick_share::drop_if_empty(core, action);
@@ -1457,10 +1474,11 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     }
     // "Check for sensitive info before uploading" (crate::sensitive), once
     // per job, before anything else changes the file. Not for a replace
-    // (its file is already up) or a collected file request.
+    // (its file is already up), a collected file request or a file
+    // imported from another service (public there already).
     // A folder is checked as the ZIP it becomes (docs/checks-and-extras.md,
     // part 1), read from the folder itself.
-    if checked.is_none() && input.replacing.is_none() && input.request.is_none() {
+    if checked.is_none() && input.replacing.is_none() && input.request.is_none() && input.imported.is_none() {
         let automatic = input.watched.is_some() || input.waited;
         let (path, name) = (input.path.clone(), input.original_filename.clone());
         match crate::sensitive::check(core, &input, &path, &name, automatic).await {
@@ -2062,6 +2080,7 @@ fn gets_own_page(input: &UploadInput) -> bool {
         && input.object_key.is_none()
         && !input.waited
         && input.request.is_none()
+        && input.imported.is_none()
 }
 
 /// Whether an upload to an "Ask for a Password" destination asks: only
@@ -2574,7 +2593,11 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
     };
     let encryption_stored = page.as_ref().and_then(|page| page.encryption.as_ref()).map(|key| (key.encoded_key(), key.encoded_salt()));
     let encryption_ref = encryption_stored.as_ref().map(|(key, salt)| (key.as_str(), salt.as_deref()));
-    let request_source = input.request.as_ref().map(|request| (format!("request:{}", request.request_id), request.title.clone()));
+    let request_source = input
+        .request
+        .as_ref()
+        .map(|request| (format!("request:{}", request.request_id), request.title.clone()))
+        .or_else(|| input.imported.as_ref().map(|imported| (imported.source.clone(), imported.name.clone())));
     let record = match reused {
         Some(record) => Some(record),
         None if replaced => {
@@ -2617,7 +2640,7 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
                 watched_folder: input.watched.as_ref().map(|source| (source.folder_id.as_str(), source.folder_name.as_str())),
                 source: request_source.as_ref().map(|(source, name)| (source.as_str(), name.as_str())),
                 request_note: input.request.as_ref().and_then(|request| request.note.as_deref()),
-                created_at: None,
+                created_at: input.imported.as_ref().and_then(|imported| imported.created_at),
                 share_page_key: page.as_ref().map(|page| page.key.as_str()),
                 encryption: encryption_ref,
             });
@@ -2786,9 +2809,10 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         return;
     }
 
-    // A file someone sent through a request is collected quietly: no
-    // link is copied, nothing is pasted or announced.
-    if input.request.is_some() {
+    // A file someone sent through a request (or imported from another
+    // service) is collected quietly: no link is copied, nothing is pasted
+    // or announced.
+    if input.request.is_some() || input.imported.is_some() {
         drain(core);
         return;
     }
@@ -3328,6 +3352,8 @@ fn fail(core: &SharedCore, job_id: &str, input: &UploadInput, failure: Failure) 
     // when it may work.
     match &input.watched {
         Some(source) => crate::watched::upload_failed(core, source, message, transient),
+        // The import shows its own failures.
+        None if input.imported.is_some() => {}
         None => {
             let detail = format!("{name}: {message}");
             let copied = t!("The copied link won’t work until the file is uploaded.");
@@ -3679,6 +3705,8 @@ mod tests {
         assert!(!gets_own_page(&api) && !asks_for_password(&api));
         let request = UploadInput { request: Some(RequestSource { request_id: "R".into(), title: String::new(), note: None }), ..input.clone() };
         assert!(!gets_own_page(&request) && !asks_for_password(&request));
+        let imported = UploadInput { imported: Some(ImportedSource { created_at: Some(1_000), source: "zipline".into(), name: "Zipline".into() }), waited: true, ..input.clone() };
+        assert!(!gets_own_page(&imported) && !asks_for_password(&imported));
         let folder_file = UploadInput { folder_key: Some("f/a.png".into()), ..input.clone() };
         assert!(!gets_own_page(&folder_file));
         let exact = UploadInput { object_key: Some("a.png".into()), ..input.clone() };

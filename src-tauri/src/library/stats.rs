@@ -350,6 +350,7 @@ fn source_of(record: &UploadRecord) -> &'static str {
         Some(source) if source.starts_with("watchedFolder:") => "watched",
         Some(source) if source.starts_with("request:") => "request",
         Some("sharex") => "imported",
+        Some(source) if crate::edge::service_import::source_name(source).is_some() => "imported",
         _ => "hand",
     }
 }

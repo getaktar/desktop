@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "about": "Shared vectors for N4 (docs/aktar-edge.md, Import from Zipline, XBackBone and chibisafe). Every app parses `input` and must produce `expected` exactly.",
+  "pathEncoding": "Old URL paths are percent-encoded per segment as browsers send them: UTF-8 bytes below 0x21 or above 0x7E and the characters \" # < > ? ` { } % become %XX (uppercase hex); everything else stays. Redirect paths sent to the Worker are these encoded paths.",
+  "zipline": {
+    "base": "https://zip.example.com",
+    "auth": {
+      "header": "Authorization",
+      "value": "<token>"
+    },
+    "requests": {
+      "files": "/api/user/files?page=<n>&perpage=100",
+      "raw": "/api/user/files/<id>/raw",
+      "urls": "/api/user/urls"
+    },
+    "input": {
+      "files": [
+        {
+          "page": [
+            {
+              "id": "cm1a",
+              "name": "Kq3x9.png",
+              "originalName": "screen shot.png",
+              "size": 48213,
+              "type": "image/png",
+              "views": 12,
+              "createdAt": "2025-03-04T10:20:30.000Z"
+            },
+            {
+              "id": "cm1b",
+              "name": "report#1.pdf",
+              "originalName": null,
+              "size": 1000,
+              "type": "application/pdf",
+              "views": 0,
+              "createdAt": "2025-03-05T00:00:00.000Z"
+            }
+          ],
+          "total": 3,
+          "pages": 2
+        },
+        {
+          "page": [
+            {
+              "id": "cm1c",
+              "name": "çay.txt",
+              "originalName": "çay.txt",
+              "size": 5,
+              "type": "text/plain",
+              "views": 3,
+              "createdAt": "2025-04-01T12:00:00.000Z"
+            }
+          ],
+          "total": 3,
+          "pages": 2
+        }
+      ],
+      "urls": [
+        {
+          "id": "u1",
+          "code": "abc",
+          "vanity": null,
+          "destination": "https://zip.example.com/u/Kq3x9.png",
+          "views": 7
+        },
+        {
+          "id": "u2",
+          "code": "def",
+          "vanity": "docs",
+          "destination": "https://example.com/docs?a=1,2",
+          "views": 2
+        },
+        {
+          "id": "u3",
+          "code": "ghi",
+          "vanity": null,
+          "destination": "http://insecure.example.com/",
+          "views": 0
+        }
+      ]
+    },
+    "expected": {
+      "items": [
+        {
+          "sourceId": "cm1a",
+          "fileName": "screen shot.png",
+          "size": 48213,
+          "contentType": "image/png",
+          "createdAt": 1741083630,
+          "views": 12,
+          "download": "https://zip.example.com/api/user/files/cm1a/raw",
+          "oldURLs": [
+            "https://zip.example.com/u/Kq3x9.png",
+            "https://zip.example.com/raw/Kq3x9.png"
+          ]
+        },
+        {
+          "sourceId": "cm1b",
+          "fileName": "report#1.pdf",
+          "size": 1000,
+          "contentType": "application/pdf",
+          "createdAt": 1741132800,
+          "views": 0,
+          "download": "https://zip.example.com/api/user/files/cm1b/raw",
+          "oldURLs": [
+            "https://zip.example.com/u/report%231.pdf",
+            "https://zip.example.com/raw/report%231.pdf"
+          ]
+        },
+        {
+          "sourceId": "cm1c",
+          "fileName": "çay.txt",
+          "size": 5,
+          "contentType": "text/plain",
+          "createdAt": 1743508800,
+          "views": 3,
+          "download": "https://zip.example.com/api/user/files/cm1c/raw",
+          "oldURLs": [
+            "https://zip.example.com/u/%C3%A7ay.txt",
+            "https://zip.example.com/raw/%C3%A7ay.txt"
+          ]
+        }
+      ],
+      "shortLinks": [
+        {
+          "path": "/go/abc",
+          "destination": "https://zip.example.com/u/Kq3x9.png",
+          "views": 7
+        },
+        {
+          "path": "/go/docs",
+          "destination": "https://example.com/docs?a=1,2",
+          "views": 2
+        }
+      ],
+      "skippedShortLinks": [
+        {
+          "path": "/go/ghi",
+          "reason": "not https"
+        }
+      ]
+    }
+  },
+  "chibisafe": {
+    "base": "https://safe.example.com",
+    "auth": {
+      "header": "x-api-key",
+      "value": "<token>"
+    },
+    "requests": {
+      "files": "/api/files?page=<n>&limit=50"
+    },
+    "input": {
+      "files": [
+        {
+          "files": [
+            {
+              "uuid": "7f1c",
+              "name": "aB3dE.jpg",
+              "original": "holiday photo.jpg",
+              "size": 204800,
+              "type": "image/jpeg",
+              "createdAt": "2024-08-09T08:07:06.000Z",
+              "url": "https://cdn.safe.example.com/aB3dE.jpg"
+            },
+            {
+              "uuid": "7f1d",
+              "name": "x9 y.zip",
+              "original": "backup.zip",
+              "size": 10,
+              "type": "application/zip",
+              "createdAt": "2024-08-10T00:00:00.000Z",
+              "url": "https://cdn.safe.example.com/x9 y.zip"
+            }
+          ],
+          "count": 2
+        }
+      ]
+    },
+    "expected": {
+      "items": [
+        {
+          "sourceId": "7f1c",
+          "fileName": "holiday photo.jpg",
+          "size": 204800,
+          "contentType": "image/jpeg",
+          "createdAt": 1723190826,
+          "views": null,
+          "download": "https://cdn.safe.example.com/aB3dE.jpg",
+          "oldURLs": [
+            "https://cdn.safe.example.com/aB3dE.jpg"
+          ]
+        },
+        {
+          "sourceId": "7f1d",
+          "fileName": "backup.zip",
+          "size": 10,
+          "contentType": "application/zip",
+          "createdAt": 1723248000,
+          "views": null,
+          "download": "https://cdn.safe.example.com/x9%20y.zip",
+          "oldURLs": [
+            "https://cdn.safe.example.com/x9%20y.zip"
+          ]
+        }
+      ],
+      "shortLinks": []
+    }
+  },
+  "xbackbone": {
+    "base": "https://xbb.example.com",
+    "database": "resources/database/xbackbone.db",
+    "storage": "storage/",
+    "query": "SELECT uploads.code, uploads.filename, uploads.storage_path, uploads.published, uploads.created_at, users.user_code FROM uploads JOIN users ON users.id = uploads.user_id ORDER BY uploads.id",
+    "input": {
+      "rows": [
+        {
+          "code": "5f8a2b",
+          "filename": "diagram final.png",
+          "storage_path": "a1b2c3/5f8a2b.png",
+          "published": 1,
+          "created_at": "2023-01-02 03:04:05",
+          "user_code": "a1b2c3"
+        },
+        {
+          "code": "9e7d",
+          "filename": "notes",
+          "storage_path": "a1b2c3/9e7d",
+          "published": 0,
+          "created_at": "2023-02-03 00:00:00",
+          "user_code": "a1b2c3"
+        }
+      ]
+    },
+    "expected": {
+      "items": [
+        {
+          "sourceId": "5f8a2b",
+          "fileName": "diagram final.png",
+          "storagePath": "a1b2c3/5f8a2b.png",
+          "published": true,
+          "createdAt": 1672628645,
+          "views": null,
+          "oldURLs": [
+            "https://xbb.example.com/a1b2c3/5f8a2b",
+            "https://xbb.example.com/a1b2c3/5f8a2b.png",
+            "https://xbb.example.com/a1b2c3/5f8a2b/raw"
+          ]
+        },
+        {
+          "sourceId": "9e7d",
+          "fileName": "notes",
+          "storagePath": "a1b2c3/9e7d",
+          "published": false,
+          "createdAt": 1675382400,
+          "views": null,
+          "oldURLs": [
+            "https://xbb.example.com/a1b2c3/9e7d",
+            "https://xbb.example.com/a1b2c3/9e7d/raw"
+          ]
+        }
+      ],
+      "shortLinks": []
+    }
+  },
+  "redirectMap": {
+    "input": [
+      {
+        "old": "https://zip.example.com/u/Kq3x9.png",
+        "new": "https://files.example.com/2026/screen%20shot.png"
+      },
+      {
+        "old": "https://zip.example.com/go/docs",
+        "new": "https://example.com/docs?a=1,2"
+      },
+      {
+        "old": "https://zip.example.com/raw/report%231.pdf",
+        "new": "https://files.example.com/2026/report%231.pdf"
+      }
+    ],
+    "csv": "old URL,new URL\nhttps://zip.example.com/u/Kq3x9.png,https://files.example.com/2026/screen%20shot.png\nhttps://zip.example.com/go/docs,\"https://example.com/docs?a=1,2\"\nhttps://zip.example.com/raw/report%231.pdf,https://files.example.com/2026/report%231.pdf\n",
+    "redirects": "/u/Kq3x9.png https://files.example.com/2026/screen%20shot.png 301\n/go/docs https://example.com/docs?a=1,2 301\n/raw/report%231.pdf https://files.example.com/2026/report%231.pdf 301\n",
+    "nginx": "# Aktar redirect map. Inside the old host's server block add:\n#   if ($aktar_redirect) { return 301 $aktar_redirect; }\nmap $request_uri $aktar_redirect {\n    default \"\";\n    \"/u/Kq3x9.png\" \"https://files.example.com/2026/screen%20shot.png\";\n    \"/go/docs\" \"https://example.com/docs?a=1,2\";\n    \"/raw/report%231.pdf\" \"https://files.example.com/2026/report%231.pdf\";\n}\n"
+  }
+}

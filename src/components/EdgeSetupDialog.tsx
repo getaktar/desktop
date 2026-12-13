@@ -31,8 +31,9 @@ import { useTauriEvent } from "../lib/hooks";
 import { useI18n, type Translate } from "../lib/i18n";
 import { SetupStepper } from "./CloudflareSetupDialog";
 
-/** What the dialog does: Set Up Aktar Edge…, Update Edge… or Remove Edge…. */
-export type EdgeAction = "setup" | "update" | "remove";
+/** What the dialog does: Set Up Aktar Edge…, Update Edge…, Remove Edge…,
+ * or Add <old host> to Edge… after Import from Another Service (N4). */
+export type EdgeAction = "setup" | "update" | "remove" | "addHost";
 
 type Step = "confirm" | "token" | "options" | "working" | "done";
 
@@ -41,21 +42,25 @@ const STAGES: Record<EdgeAction, EdgeStage[]> = {
   setup: ["database", "worker", "reach", "turnstile", "check", "save"],
   update: ["worker", "check"],
   remove: ["reach", "worker", "turnstile", "database"],
+  addHost: ["reach"],
 };
 
 /** The Aktar Edge setup, update and remove sheet, laid out like Set Up
  * Cloudflare R2: a token from a template link, the mode it will use and
  * why, the steps as they run, and the result. The token stays in this
- * dialog only while it's open; Rust does the work and keeps the edge key. */
+ * dialog only while it's open; Rust does the work and keeps the edge key.
+ * `host` is the old host for Add <old host> to Edge…. */
 export function EdgeSetupDialog({
   open,
   action,
   destination,
+  host = "",
   onClose,
 }: {
   open: boolean;
   action: EdgeAction;
   destination: DestinationConfig;
+  host?: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -151,6 +156,8 @@ export function EdgeSetupDialog({
       } else if (action === "update") {
         const done = await api.edgeUpdate(destination.id, trimmedToken);
         if (current === session.current) setResult(done);
+      } else if (action === "addHost") {
+        await api.edgeAddHost(destination.id, trimmedToken, host);
       } else {
         await api.edgeRemove(destination.id, trimmedToken, deleteData);
       }
@@ -172,13 +179,19 @@ export function EdgeSetupDialog({
 
   const failedStage = (Object.entries(progress) as [EdgeStage, EdgeStageState][]).find(([, state]) => state === "failed")?.[0];
   const workersDev = (plan?.mode ?? destination.edge?.mode) === "workersDev";
-  const stepTitles = action === "update" ? [t("API token"), t("Update"), t("Done")] : [t("API token"), t("Options"), t("Set Up"), t("Done")];
-  const stepIndex =
+  const stepTitles =
     action === "update"
+      ? [t("API token"), t("Update"), t("Done")]
+      : action === "addHost"
+        ? [t("API token"), t("Set Up"), t("Done")]
+        : [t("API token"), t("Options"), t("Set Up"), t("Done")];
+  const stepIndex =
+    action === "update" || action === "addHost"
       ? { confirm: 0, token: 0, options: 0, working: 1, done: 2 }[step]
       : { confirm: 0, token: 0, options: 1, working: 2, done: 3 }[step];
   const busy = isChecking || (step === "working" && error === null);
-  const title = action === "setup" ? t("Set Up Aktar Edge") : action === "update" ? t("Update Edge") : t("Remove Edge");
+  const title =
+    action === "setup" ? t("Set Up Aktar Edge") : action === "update" ? t("Update Edge") : action === "addHost" ? t("Add {0} to Edge", host) : t("Remove Edge");
 
   const submit = () => {
     if (step === "confirm") setStep("token");
@@ -244,7 +257,9 @@ export function EdgeSetupDialog({
             {step === "token" && (
               <DialogContent className="dialog-stack">
                 <Text>
-                  {t("Aktar Edge runs in your own Cloudflare account. Aktar needs an API token to set it up, update or remove it, only while it does.")}
+                  {action === "addHost"
+                    ? t("Aktar adds a route for {0} to this destination’s Worker, so the old links reach their new places.", host)
+                    : t("Aktar Edge runs in your own Cloudflare account. Aktar needs an API token to set it up, update or remove it, only while it does.")}
                 </Text>
                 <div className="cloudflare-section">
                   <Text weight="semibold">{t("1. Create a token")}</Text>
@@ -317,7 +332,7 @@ export function EdgeSetupDialog({
                 {STAGES[action].map((stage) => (
                   <div key={stage} className="cloudflare-stage">
                     <StageIcon state={progress[stage]} />
-                    <Text>{stageTitle(stage, action, workersDev, t)}</Text>
+                    <Text>{action === "addHost" ? t("Add a route on {0}", host) : stageTitle(stage, action, workersDev, t)}</Text>
                   </div>
                 ))}
                 {error && (
@@ -344,6 +359,13 @@ export function EdgeSetupDialog({
                   </>
                 ) : action === "remove" ? (
                   <Text weight="semibold">{t("Aktar Edge was removed.")}</Text>
+                ) : action === "addHost" ? (
+                  <>
+                    <Text weight="semibold">{t("Old links on {0} go through Aktar Edge now.", host)}</Text>
+                    <Text size={200} className="secondary">
+                      {t("{0} has to point at Cloudflare (proxied) for its requests to reach the Worker.", host)}
+                    </Text>
+                  </>
                 ) : (
                   result && <EdgeResult result={result} updated={action === "update"} />
                 )}
@@ -379,7 +401,7 @@ export function EdgeSetupDialog({
                   >
                     {step === "confirm" || (step === "token" && action === "setup")
                       ? t("Continue")
-                      : action === "setup"
+                      : action === "setup" || action === "addHost"
                         ? t("Set Up")
                         : action === "update"
                           ? t("Update")

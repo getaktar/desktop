@@ -13,6 +13,8 @@
 //!   made on this PC for each upload.
 //! - `feedback`: comments and reactions on share pages (E4).
 //! - `moving`: Move and Keep Links, and Edge on a non-R2 destination (O4).
+//! - `service_import`: Import from Zipline, XBackBone and chibisafe, old
+//!   links redirected (N4); `import_commands` wires it to the app.
 //! - `commands`: what the windows call.
 //!
 //! The Worker is the `getaktar/edge` repository's `dist/aktar-edge.mjs`,
@@ -23,9 +25,11 @@ pub mod admin;
 pub mod commands;
 pub mod events;
 pub mod feedback;
+pub mod import_commands;
 pub mod installer;
 pub mod links;
 pub mod moving;
+pub mod service_import;
 pub mod stats;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -133,8 +137,59 @@ pub struct EdgeSettings {
     /// The default long link for the destination's copied link (E3).
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_u32")]
     pub link_days: Option<u32>,
+    /// Routes made by Add <old host> to Edge (N4) for another service's
+    /// old host, on the same Worker; Remove Edge deletes them too.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_hosts")]
+    pub hosts: Option<Vec<EdgeHost>>,
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A Workers route for an old host on the destination's Worker (N4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeHost {
+    pub host: String,
+    pub zone_id: String,
+    pub route_id: String,
+}
+
+/// `hosts`, leniently: entries without a host, zone or route are left
+/// out, and none left reads as no list.
+fn lenient_hosts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<EdgeHost>>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let hosts: Vec<EdgeHost> = value
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value::<EdgeHost>(entry).ok())
+        .collect();
+    Ok(clean_hosts(hosts))
+}
+
+/// Hosts lowercased with plain ids, one route per host; None when none is
+/// left.
+fn clean_hosts(hosts: Vec<EdgeHost>) -> Option<Vec<EdgeHost>> {
+    let plain = |text: &str| !text.is_empty() && text.len() <= 128 && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    let mut kept: Vec<EdgeHost> = Vec::new();
+    for mut entry in hosts {
+        entry.host = entry.host.trim().to_ascii_lowercase();
+        let host_ok = !entry.host.is_empty() && entry.host.len() <= 253 && entry.host.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'.');
+        if !host_ok || !plain(&entry.zone_id) || !plain(&entry.route_id) {
+            continue;
+        }
+        kept.retain(|existing| existing.host != entry.host);
+        kept.push(entry);
+    }
+    (!kept.is_empty()).then_some(kept)
+}
+
+/// The hosts with `added` in them, in place of an earlier route for the
+/// same host.
+pub fn with_edge_host(hosts: Option<Vec<EdgeHost>>, added: EdgeHost) -> Option<Vec<EdgeHost>> {
+    let mut list = hosts.unwrap_or_default();
+    list.push(added);
+    clean_hosts(list)
 }
 
 fn default_mode() -> EdgeMode {
@@ -191,6 +246,7 @@ impl EdgeSettings {
         if self.link_days.is_some_and(|days| days != 30 && days != 365) {
             self.link_days = None;
         }
+        self.hosts = self.hosts.take().and_then(clean_hosts);
         Some(self)
     }
 }
@@ -395,6 +451,7 @@ pub(crate) mod tests {
             notify: None,
             comments: None,
             link_days: None,
+            hosts: None,
             other: Default::default(),
         }
     }
@@ -487,6 +544,31 @@ pub(crate) mod tests {
         // Not https, or no names: dropped.
         assert!(EdgeSettings { url: "http://files.example.com".into(), ..sample() }.sanitized().is_none());
         assert!(EdgeSettings { worker: "a/b".into(), ..sample() }.sanitized().is_none());
+    }
+
+    #[test]
+    fn extra_hosts_round_trip_and_read_leniently() {
+        let edge: EdgeSettings = serde_json::from_value(serde_json::json!({
+            "url": "https://files.example.com", "mode": "route", "accountId": "acc", "worker": "aktar-edge-aktar", "databaseId": "db",
+            "hosts": [
+                { "host": "Zip.Example.com", "zoneId": "zone2", "routeId": "r2" },
+                { "host": "bad host", "zoneId": "z", "routeId": "r" },
+                { "host": "x.example.com" },
+                5
+            ]
+        }))
+        .unwrap();
+        assert_eq!(edge.hosts, Some(vec![EdgeHost { host: "zip.example.com".into(), zone_id: "zone2".into(), route_id: "r2".into() }]));
+        let written = serde_json::to_value(edge.clone().sanitized().unwrap()).unwrap();
+        assert_eq!(written["hosts"], serde_json::json!([{ "host": "zip.example.com", "zoneId": "zone2", "routeId": "r2" }]));
+        // An older file without it, or with nothing usable, has none.
+        let plain: EdgeSettings = serde_json::from_value(serde_json::json!({ "url": "https://f.example.com", "accountId": "a", "worker": "w", "databaseId": "d", "hosts": "no" })).unwrap();
+        assert_eq!(plain.hosts, None);
+        assert!(serde_json::to_value(&plain).unwrap().get("hosts").is_none());
+        // Adding the same host again replaces its route.
+        let hosts = with_edge_host(edge.hosts.clone(), EdgeHost { host: "ZIP.example.com".into(), zone_id: "zone2".into(), route_id: "r3".into() });
+        assert_eq!(hosts.as_ref().map(|hosts| hosts[0].route_id.as_str()), Some("r3"));
+        assert_eq!(with_edge_host(hosts, EdgeHost { host: "old.example.org".into(), zone_id: "z9".into(), route_id: "r9".into() }).unwrap().len(), 2);
     }
 
     #[test]

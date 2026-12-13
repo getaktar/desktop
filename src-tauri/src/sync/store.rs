@@ -699,7 +699,7 @@ const REQUEST: &str = "request:";
 fn import_name(source: &str) -> String {
     match source {
         "sharex" => "ShareX".into(),
-        other => other.to_string(),
+        other => crate::edge::service_import::source_name(other).map_or_else(|| other.to_string(), str::to_string),
     }
 }
 

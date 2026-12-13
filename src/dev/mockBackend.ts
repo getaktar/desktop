@@ -41,6 +41,8 @@ const mockEdgeLinks: { recordId: string; link: EdgeLinkView }[] = [];
 // Move and Keep Links on the mock Edge (`edge_move_start`, O4).
 let mockMove: { sourceId: string; targetId: string; phase: "copying" | "finished"; startedAt: number; running: boolean } | null = null;
 let mockMoveCancelled = false;
+// Import from Another Service on the mock (`service_import_start`, N4).
+let mockImportCancelled = false;
 // "Also send to" on the mock Worker (`edge_save_notifications`).
 let mockEdgeSendTo: EdgeSendTo = { url: null, format: "ntfy" };
 // Comments and reactions on the mock Worker's pages (E4), by record id.
@@ -1336,6 +1338,58 @@ export function installMockBackend(route: string) {
             await emit("destinations-changed");
             await emit("edge-move-changed");
             return { total, copied, failed: 0, listing: false, cancelled: !finished, failures: [], finished };
+          })();
+        // Import from Another Service (docs/aktar-edge.md, N4): a few dozen
+        // files from a mock Zipline, with a short link.
+        case "edge_add_host":
+          return (async () => {
+            await emit("edge-progress", { stage: "reach", state: "running" });
+            await new Promise((resolve) => window.setTimeout(resolve, 500));
+            await emit("edge-progress", { stage: "reach", state: "done" });
+            return null;
+          })();
+        case "service_import_unfinished":
+          return false;
+        case "service_import_cancel":
+          mockImportCancelled = true;
+          return null;
+        case "service_import_export_map":
+          return true;
+        case "service_import_start":
+          return (async () => {
+            mockImportCancelled = false;
+            const request = args.request as { service: string; address: string; targetId: string };
+            const total = 36;
+            await emit("service-import-progress", { kind: "listing", soFar: total });
+            let imported = 0;
+            while (imported < total && !mockImportCancelled) {
+              imported += 1;
+              await emit("service-import-progress", { kind: "importing", imported, failed: 0, total });
+              await new Promise((resolve) => window.setTimeout(resolve, 80));
+            }
+            const target = destinations.find((d) => d.id === request.targetId);
+            if (target?.edge && !mockImportCancelled) {
+              await emit("service-import-progress", { kind: "edge" });
+              await new Promise((resolve) => window.setTimeout(resolve, 400));
+            }
+            let host = "zip.example.com";
+            try {
+              host = new URL(/:\/\//.test(request.address) ? request.address : `https://${request.address}`).hostname;
+            } catch {
+              // The mock's own host.
+            }
+            return {
+              imported,
+              failed: 0,
+              total,
+              cancelled: mockImportCancelled,
+              failures: [],
+              shortLinks: request.service === "zipline" ? 1 : 0,
+              skippedShortLinks: 0,
+              redirects: imported * 2,
+              hosts: [host],
+              edge: target?.edge ? { kind: "sent", route: target.edge.mode === "route" } : { kind: "none" },
+            };
           })();
         case "edge_install":
         case "edge_update":

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::t;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+const LONG_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What `/_aktar/v1/info` says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +251,20 @@ impl Admin {
         decode(self.send(reqwest::Method::PUT, "origins", Some(json!({ "origins": origins }))).await?)
     }
 
+    /// `PUT redirects` (N4): old paths on an old host to new links, up to
+    /// 5000 at a time (they replace by host and path). How many were saved.
+    pub async fn put_redirects(&self, items: &[super::service_import::EdgeRedirect]) -> Result<usize, String> {
+        let answer = self.send_long(reqwest::Method::PUT, "redirects", json!({ "items": items })).await?;
+        Ok(answer["saved"].as_u64().map_or(items.len(), |saved| saved as usize))
+    }
+
+    /// `POST stats/import` (N4): views from another service, added to each
+    /// key's counts, up to 5000 at a time.
+    pub async fn import_stats(&self, items: &[super::service_import::EdgeStat]) -> Result<usize, String> {
+        let answer = self.send_long(reqwest::Method::POST, "stats/import", json!({ "items": items })).await?;
+        Ok(answer["imported"].as_u64().map_or(items.len(), |imported| imported as usize))
+    }
+
     async fn send(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<Value, String> {
         match self.send_with_status(method, route, body).await? {
             (404, value) => Err(error_message(404, &value)),
@@ -260,7 +275,23 @@ impl Admin {
     /// The answer of a successful request, or a 404's status and body;
     /// other errors as messages.
     async fn send_with_status(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<(u16, Value), String> {
+        self.send_timed(method, route, body, None).await
+    }
+
+    /// A big batch, which the Worker writes in many statements: given a
+    /// minute.
+    async fn send_long(&self, method: reqwest::Method, route: &str, body: Value) -> Result<Value, String> {
+        match self.send_timed(method, route, Some(body), Some(LONG_TIMEOUT)).await? {
+            (404, value) => Err(error_message(404, &value)),
+            (_, value) => Ok(value),
+        }
+    }
+
+    async fn send_timed(&self, method: reqwest::Method, route: &str, body: Option<Value>, timeout: Option<Duration>) -> Result<(u16, Value), String> {
         let mut request = self.client.request(method, format!("{}/_aktar/v1/admin/{route}", self.base)).bearer_auth(&self.key);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         if let Some(body) = body {
             request = request.header("Content-Type", "application/json").body(body.to_string());
         }
