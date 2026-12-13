@@ -1311,7 +1311,7 @@ export function installMockBackend(route: string) {
         case "edge_move_start":
           return (async () => {
             mockMoveCancelled = false;
-            mockMove = { sourceId: args.sourceId as string, targetId: args.targetId as string, phase: "copying", startedAt: Date.now(), running: true };
+            mockMove = { sourceId: args.sourceId as string, targetId: args.targetId as string, phase: "copying", startedAt: Math.floor(Date.now() / 1000), running: true };
             await emit("edge-move-changed");
             const total = 240;
             for (let listed = 0; listed <= total; listed += 80) {

@@ -523,7 +523,7 @@ pub enum MovePhase {
 }
 
 /// edge-move.json: `{sourceId, targetId, phase, startedAt}` (Unix
-/// milliseconds).
+/// seconds, like every time in docs/aktar-edge.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveState {
@@ -918,7 +918,7 @@ mod tests {
         let mut source = r2_source();
         source.edge = Some(EdgeSettings { link_days: Some(365), ..sample() });
         let target = s3("B2", "https://s3.eu-central-003.backblazeb2.com");
-        let state = MoveState { source_id: source.id.clone(), target_id: target.id.clone(), phase: MovePhase::Copying, started_at: 1_700_000_000_000 };
+        let state = MoveState { source_id: source.id.clone(), target_id: target.id.clone(), phase: MovePhase::Copying, started_at: 1_700_000_000 };
         let deps = FakeFinish::default();
         let finished = finish(&source, &target, &state, &deps).unwrap();
         assert_eq!(finished.phase, MovePhase::Finished);
@@ -944,15 +944,15 @@ mod tests {
 
     #[test]
     fn state_reads_leniently_and_follows_the_destinations() {
-        let state = decode_state(br#"{"sourceId":"SRC","targetId":"B2","phase":"copying","startedAt":1700000000000,"newer":true}"#).unwrap();
-        assert_eq!(state, MoveState { source_id: "SRC".into(), target_id: "B2".into(), phase: MovePhase::Copying, started_at: 1_700_000_000_000 });
+        let state = decode_state(br#"{"sourceId":"SRC","targetId":"B2","phase":"copying","startedAt":1700000000,"newer":true}"#).unwrap();
+        assert_eq!(state, MoveState { source_id: "SRC".into(), target_id: "B2".into(), phase: MovePhase::Copying, started_at: 1_700_000_000 });
         assert_eq!(decode_state(br#"{"sourceId":"SRC","targetId":"B2","phase":"finished"}"#).unwrap().started_at, 0);
         assert_eq!(decode_state(br#"{"sourceId":"SRC","targetId":"B2","phase":"paused"}"#), None);
         assert_eq!(decode_state(br#"{"sourceId":"","targetId":"B2","phase":"copying"}"#), None);
         assert_eq!(decode_state(b"[]"), None);
         assert_eq!(decode_state(b"not json"), None);
         let written = serde_json::to_value(&state).unwrap();
-        assert_eq!(written, serde_json::json!({ "sourceId": "SRC", "targetId": "B2", "phase": "copying", "startedAt": 1_700_000_000_000i64 }));
+        assert_eq!(written, serde_json::json!({ "sourceId": "SRC", "targetId": "B2", "phase": "copying", "startedAt": 1_700_000_000i64 }));
 
         let directory = std::env::temp_dir().join(format!("aktar-edge-move-{}", crate::util::new_id()));
         std::fs::create_dir_all(&directory).unwrap();

@@ -540,7 +540,7 @@ async fn run_move(core: &SharedCore, source_id: &str, target_id: &str) -> Result
     let state = file
         .load()
         .filter(|state| state.source_id == source.id && state.target_id == target.id && state.phase == MovePhase::Copying)
-        .unwrap_or_else(|| MoveState { source_id: source.id.clone(), target_id: target.id.clone(), phase: MovePhase::Copying, started_at: crate::util::now_millis() });
+        .unwrap_or_else(|| MoveState { source_id: source.id.clone(), target_id: target.id.clone(), phase: MovePhase::Copying, started_at: crate::util::now_millis() / 1000 });
     file.save(&state);
     core.notify(MOVE_CHANGED_EVENT);
 
