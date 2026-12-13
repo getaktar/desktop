@@ -7,6 +7,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-13
+
+### Changed
+
+- A new look across the app: new colors and status colors, a darker link
+  color in dark mode, and on Linux the system font with Breeze corners and
+  type sizes.
+- The panel has a new destination card, drop zone tiles, status strips and
+  rows; Recent Captures tiles use the platform's thumbnail corners.
+- A new welcome screen with Connect Storage, import and the guided
+  Cloudflare R2 setup. Connect Storage and Add Destination open a provider
+  grid (R2 quick setup, S3-compatible, other protocols), and the R2 setup
+  has four steps with a bucket list.
+- The destination form has an Essentials tab and an Advanced tab with a
+  section sidebar that marks changed sections, sign-in and public link
+  headings, uploader import and JSON editing, a capability grid for Test
+  Connection and an import summary.
+- Settings has nine pages: Recording and Capture tools have their own.
+  Destinations show provider tiles and a Default badge, and a Use For
+  summary moves a kind of file to a destination. Output picks the format
+  with tabs, inserts template variables and shows a live preview.
+- The Library has a view menu with 12 layouts, and at the smallest window
+  its toolbar drops labels from the right and inspectors move under their
+  view. Linux gets a Breeze menu button for View.
+- Redesigned windows and dialogs: update window, trim editor, quick
+  access, pin, sensitive info review with blur per item, recording bar,
+  capture overlay (Area, Window and Screen switch in the toolbar), editor
+  (color and stroke width in a strip under the tools), Request Files, Share
+  Text Once, gallery tiles, statistics per day, bucket details, Broken
+  Links (with Ignore), Clean Up filters, Check Bucket, QR share, watched
+  folders and the Wayland shortcuts page with CLI flags.
+- Copy Text from Screen and Read QR Code show their result in a corner
+  card with a preview, a format switch for text, and Open Link and Copy
+  for codes. The card doesn't take the focus.
+- Search help is grouped cards with term chips that add a filter or a date
+  to the search.
+- Transcripts play the file next to their lines: click a time to jump
+  there, edit lines and save them back, and export as VTT, SRT or text with
+  the edits.
+- Merge Images shows a live preview with the combined size.
+- File Explorer menu items and the Linux file manager actions for Upload
+  and Watch with Aktar have descriptions.
+- Reduce motion is respected, picker labels are shorter, long file names
+  are cut in the middle, and tile labels shrink to fit.
+- The share page template follows the new design.
+
+### Added
+
+- Library Board: drag a file to another destination's column to copy it
+  there. The Storage map can move old files to another destination.
+- Board copies and Storage map moves show their progress: the file being
+  read back is dimmed in its column and shows in the target column with a
+  bar and Copying..., or Copying 2 of 3... / Moving 2 of 3... for more than
+  one file, then its upload's own progress until it's done. The Storage
+  map's Free up card shows the bar and count while a move runs.
+
+### Fixed
+
+- Dialogs have their own widths again: Show Transcript, Combine, Clean Up,
+  the Access Log and the zoom view were stuck at 600 px, and narrow ones
+  (QR code, names, imports) grew to it.
+- Dialog subtitles sit on their own line under the title, transcript lines
+  take the height of their text, and the version in Settings lines up with
+  the page names.
+- Storage map: blocks stay inside the map, blocks too small for a label
+  drop it instead of showing cut letters, and long destination names end
+  in an ellipsis in the legend and wrap in the side panel title.
+- Broken Links rows cut file names in the middle and keep their action
+  buttons whole; a middle-cut name keeps its spaces.
+- Retry next to a failed upload stays on one line in a narrow Library
+  column.
+- Long text no longer overflows its ellipsis, and the panel's destination
+  tile has the right size.
+
 ## [0.24.1] - 2026-12-13
 
 ### Fixed
