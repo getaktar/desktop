@@ -490,10 +490,12 @@ async fn ensure_share_page(core: &SharedCore, record: &crate::history::UploadRec
     let page_key = crate::share_page::page_key(&record.object_key);
     let write_key = core.history.page_write_key(&destination.id, &page_key);
     storage.put_page(&write_key, crate::share_page::build_page(&page)).await.map_err(|error| Response::error(502, error.to_string()))?;
+    // Comments and reactions on new share pages, as for pages made at upload.
+    crate::edge::feedback::page_written(&destination, &page_key, false);
     core.history.set_share_page(std::slice::from_ref(&record.id), &page_key);
     core.notify(crate::core::events::HISTORY_CHANGED);
     let url = core.history.get(&record.id).and_then(|record| record.share_url).ok_or_else(|| Response::error(502, "The page was written but has no link."))?;
-    Ok((url, true))
+    Ok((crate::edge::feedback::new_page_link(&destination, &page_key, false).unwrap_or(url), true))
 }
 
 async fn create_share_page(core: &SharedCore, id: &str) -> Response {
