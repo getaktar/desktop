@@ -82,10 +82,10 @@ export function EdgeFeedbackSection({ record, destinations }: { record: UploadRe
         {feedback?.comments.map((comment) => (
           <div key={comment.id} className="copy-row">
             <div>
-              <Text size={200} className="secondary">
+              <Text block size={200} className="secondary">
                 {`${comment.name || t("Anonymous")} · ${formatDateTime(comment.at, locale)}`}
               </Text>
-              <Text as="p" className="selectable break" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+              <Text as="p" block className="selectable break" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
                 {comment.body}
               </Text>
             </div>
