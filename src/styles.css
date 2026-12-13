@@ -202,6 +202,14 @@ body {
   min-width: 0;
 }
 
+/* A link or button next to a shrinking status text keeps its label on one line
+   ("Retry" next to a long error in a narrow Library column). */
+.inline-row > .fui-Link,
+.inline-row > .fui-Button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* "Images go to Screenshots" under the panel's destination picker. */
 .routing-hints {
   display: flex;
