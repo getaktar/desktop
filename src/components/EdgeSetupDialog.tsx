@@ -296,6 +296,11 @@ export function EdgeSetupDialog({
                   </Field>
                 )}
                 <EdgeModeExplanation plan={plan} />
+                {plan.sealedKeys && (
+                  <Text size={200} className="secondary">
+                    {t("Your access keys for this bucket are kept in the Worker, encrypted with the edge key.")}
+                  </Text>
+                )}
                 <Text size={200} className="secondary">
                   {t("Worker")}: <span className="mono">{plan.worker}</span>
                 </Text>

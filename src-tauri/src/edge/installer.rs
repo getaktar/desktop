@@ -329,6 +329,9 @@ pub struct Plan {
     pub host: Option<String>,
     pub zone: Option<Zone>,
     pub worker: String,
+    /// A non-R2 destination (O4): no R2 binding, and its access keys go to
+    /// the Worker, sealed with the edge key.
+    pub sealed_keys: bool,
 }
 
 /// The public base URL's host and whether it has a path after it.
@@ -383,7 +386,13 @@ pub async fn plan(cloudflare: &Cloudflare, destination: &DestinationConfig, acco
         .unwrap_or_else(|| accounts[0].id.clone());
     let zones = cloudflare.zones(&account_id).await.unwrap_or_default();
     let (mode, reason, host, zone) = choose_mode(&destination.public_base_url, &zones);
-    Ok(Plan { accounts, account_id, mode, reason, host, zone, worker: worker_name(&destination.bucket) })
+    // Without an R2 binding the Worker reads the bucket through its S3
+    // API, and only route mode keeps the destination's links (O4).
+    let sealed_keys = destination.preset != crate::destinations::ProviderPreset::CloudflareR2;
+    if sealed_keys && mode != EdgeMode::Route {
+        return Err(super::moving::no_zone_message());
+    }
+    Ok(Plan { accounts, account_id, mode, reason, host, zone, worker: worker_name(&destination.bucket), sealed_keys })
 }
 
 // MARK: - Install, update, remove
@@ -429,14 +438,17 @@ impl Installer {
 
     /// Steps 1 to 6; the caller saves the result (step 7). `key` is the
     /// destination's edge key when it has one already (kept, so links
-    /// signed with it stay valid).
-    pub async fn install(&self, destination: &DestinationConfig, plan: &Plan, key: Option<String>, progress: Progress<'_>) -> Result<Installed, String> {
+    /// signed with it stay valid). `self_origin` is a non-R2 destination
+    /// as the Worker's only origin (O4): the Worker is uploaded without
+    /// the R2 binding, and gets it after the check.
+    pub async fn install(&self, destination: &DestinationConfig, plan: &Plan, key: Option<String>, self_origin: Option<super::moving::OriginInput>, progress: Progress<'_>) -> Result<Installed, String> {
         let account = plan.account_id.as_str();
         let worker = worker_name(&destination.bucket);
         let previous = destination.edge.clone();
         let database_id = stage(progress, Stage::Database, self.cloudflare.database(account, &worker)).await?;
         let key = key.filter(|key| super::is_edge_key(key)).unwrap_or_else(super::new_edge_key);
-        let bindings = Bindings { database_id: &database_id, bucket: Some(destination.bucket.as_str()), edge_key: &key };
+        let bucket = self_origin.is_none().then_some(destination.bucket.as_str());
+        let bindings = Bindings { database_id: &database_id, bucket, edge_key: &key };
         stage(progress, Stage::Worker, self.cloudflare.upload(account, &worker, &bindings)).await?;
 
         let (url, zone_id, route_id) = stage(progress, Stage::Reach, async {
@@ -471,6 +483,9 @@ impl Installer {
                 admin.put_config(json!({ "turnstileSiteKey": site_key, "turnstileSecret": secret })).await?;
             }
             let status = admin.status().await?;
+            if let Some(origin) = &self_origin {
+                admin.put_origins(std::slice::from_ref(origin)).await?;
+            }
             Ok::<_, String>((info.version, status.counts.last_event))
         })
         .await?;
@@ -496,13 +511,15 @@ impl Installer {
 
     /// Update Edge: the bundled Worker uploaded again with the same
     /// bindings and key, then checked. Never one older than what runs.
-    pub async fn update(&self, destination: &DestinationConfig, edge: &EdgeSettings, key: &str, progress: Progress<'_>) -> Result<String, String> {
+    /// `r2_bucket` is the bucket bound as `BUCKET`, none when every origin
+    /// is S3 (`moving::r2_binding_bucket`).
+    pub async fn update(&self, edge: &EdgeSettings, key: &str, r2_bucket: Option<&str>, progress: Progress<'_>) -> Result<String, String> {
         if let Ok(info) = admin::info(self.base(&edge.url)).await {
             if super::version_state(Some(&info.version)) == super::VersionState::NewerThanApp {
                 return Err(t!("Edge is newer than this app. Update Aktar to manage it."));
             }
         }
-        let bindings = Bindings { database_id: &edge.database_id, bucket: Some(destination.bucket.as_str()), edge_key: key };
+        let bindings = Bindings { database_id: &edge.database_id, bucket: r2_bucket, edge_key: key };
         stage(progress, Stage::Worker, self.cloudflare.upload(&edge.account_id, &edge.worker, &bindings)).await?;
         stage(progress, Stage::Check, async {
             let info = self.wait_for_worker(&edge.url).await?;
@@ -658,6 +675,7 @@ mod tests {
             ("GET", "/_aktar/v1/info") => Reply::json(200, r#"{"app":"aktar-edge","version":"1.0.0","schema":1,"features":[]}"#),
             ("PUT", "/_aktar/v1/admin/config") => Reply::json(200, r#"{"notifyKinds":[],"hasTurnstileSecret":true}"#),
             ("GET", "/_aktar/v1/admin/status") => Reply::json(200, r#"{"version":"1.0.0","counts":{"lastEvent":7}}"#),
+            ("PUT", "/_aktar/v1/admin/origins") => Reply::json(200, r#"{"origins":[{"id":"s3-b2dest","kind":"s3","hasSecret":true}],"r2":false}"#),
             (_, path) if path.starts_with("/zones/zone1/workers/routes/") || path.starts_with("/accounts/acc1/") => ok("null"),
             _ => Reply::json(404, r#"{"success":false,"errors":[{"message":"no such thing"}]}"#),
         }
@@ -678,7 +696,7 @@ mod tests {
         let plan = plan(&installer.cloudflare, &destination(), None).await.unwrap();
         assert_eq!((plan.mode, plan.account_id.as_str(), plan.worker.as_str()), (EdgeMode::Route, "acc1", "aktar-edge-aktar"));
         let (seen, progress) = recorder();
-        let installed = installer.install(&destination(), &plan, None, &progress).await.unwrap();
+        let installed = installer.install(&destination(), &plan, None, None, &progress).await.unwrap();
         assert_eq!(installed.edge.url, "https://files.example.com");
         assert_eq!(installed.edge.mode, EdgeMode::Route);
         assert_eq!(installed.edge.database_id, "db-uuid-1");
@@ -710,14 +728,14 @@ mod tests {
         let installer = make_installer(&base);
         let plan = plan(&installer.cloudflare, &destination(), None).await.unwrap();
         let (seen, progress) = recorder();
-        let error = installer.install(&destination(), &plan, Some("edge_kept-key-0000000000".into()), &progress).await.unwrap_err();
+        let error = installer.install(&destination(), &plan, Some("edge_kept-key-0000000000".into()), None, &progress).await.unwrap_err();
         assert_eq!(error, t!("Another Worker already answers on {0}.", "files.example.com"));
         assert!(seen.lock().unwrap().contains(&(Stage::Reach, StageState::Failed)));
 
         // Its own route is reused.
         let (base, log) = serve(fake_cloudflare(Some("aktar-edge-aktar"), None)).await;
         let installer = make_installer(&base);
-        let installed = installer.install(&destination(), &plan, Some("edge_kept-key-0000000000".into()), &|_, _| {}).await.unwrap();
+        let installed = installer.install(&destination(), &plan, Some("edge_kept-key-0000000000".into()), None, &|_, _| {}).await.unwrap();
         assert_eq!(installed.key, "edge_kept-key-0000000000");
         assert_eq!(installed.edge.route_id.as_deref(), Some("r0"));
         assert!(!requests(&log).iter().any(|request| request.method == "POST" && request.path() == "/zones/zone1/workers/routes"));
@@ -731,7 +749,7 @@ mod tests {
         let installer = make_installer(&base);
         let plan = plan(&installer.cloudflare, &r2dev, None).await.unwrap();
         assert_eq!((plan.mode, plan.reason), (EdgeMode::WorkersDev, ModeReason::R2Dev));
-        let installed = installer.install(&r2dev, &plan, None, &|_, _| {}).await.unwrap();
+        let installed = installer.install(&r2dev, &plan, None, None, &|_, _| {}).await.unwrap();
         assert_eq!(installed.edge.url, "https://aktar-edge-aktar.me.workers.dev");
         assert_eq!(installed.edge.mode, EdgeMode::WorkersDev);
         assert!(installed.edge.route_id.is_none());
@@ -740,7 +758,7 @@ mod tests {
 
         // No workers.dev subdomain yet: says where to turn it on.
         let (base, _) = serve(fake_cloudflare(None, None)).await;
-        let error = make_installer(&base).install(&r2dev, &plan, None, &|_, _| {}).await.unwrap_err();
+        let error = make_installer(&base).install(&r2dev, &plan, None, None, &|_, _| {}).await.unwrap_err();
         assert!(error.contains("workers.dev"), "{error}");
     }
 
@@ -782,7 +800,7 @@ mod tests {
         let (base, log) = serve(fake_cloudflare(None, None)).await;
         let mut edge = crate::edge::tests::sample();
         edge.account_id = "acc1".into();
-        let version = make_installer(&base).update(&destination(), &edge, "edge_kept-key-0000000000", &|_, _| {}).await.unwrap();
+        let version = make_installer(&base).update(&edge, "edge_kept-key-0000000000", Some("aktar"), &|_, _| {}).await.unwrap();
         assert_eq!(version, "1.0.0");
         let upload = requests(&log).into_iter().find(|request| request.method == "PUT" && request.path().ends_with("/scripts/aktar-edge-aktar")).unwrap();
         let text = upload.text();
@@ -793,8 +811,55 @@ mod tests {
             _ => ok("{}"),
         })
         .await;
-        let error = make_installer(&base).update(&destination(), &edge, "edge_kept-key-0000000000", &|_, _| {}).await.unwrap_err();
+        let error = make_installer(&base).update(&edge, "edge_kept-key-0000000000", Some("aktar"), &|_, _| {}).await.unwrap_err();
         assert_eq!(error, t!("Edge is newer than this app. Update Aktar to manage it."));
         assert!(!requests(&log).iter().any(|request| request.method == "PUT"));
+    }
+
+    fn b2() -> DestinationConfig {
+        serde_json::from_value(json!({
+            "id": "B2DEST", "name": "B2", "preset": "backblazeB2", "endpoint": "https://s3.eu-central-003.backblazeb2.com", "region": "eu-central-003",
+            "bucket": "aktar", "publicBaseURL": "https://files.example.com", "objectPathTemplate": "{filename}", "forcePathStyle": false, "isDefault": false
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn sets_up_on_a_non_r2_destination_without_the_r2_binding() {
+        let (base, log) = serve(fake_cloudflare(None, None)).await;
+        let installer = make_installer(&base);
+        let plan = plan(&installer.cloudflare, &b2(), None).await.unwrap();
+        assert!(plan.sealed_keys);
+        assert_eq!(plan.mode, EdgeMode::Route);
+        let credentials: crate::credentials::StorageCredentials = serde_json::from_value(json!({ "accessKeyId": "AKID", "secretAccessKey": "SECRET" })).unwrap();
+        let origin = crate::edge::moving::origin_for(&b2(), &credentials).unwrap();
+        let installed = installer.install(&b2(), &plan, None, Some(origin), &|_, _| {}).await.unwrap();
+        assert_eq!(installed.edge.mode, EdgeMode::Route);
+        let sent = requests(&log);
+        let upload = sent.iter().find(|request| request.method == "PUT" && request.path().ends_with("/scripts/aktar-edge-aktar")).unwrap();
+        let text = upload.text();
+        assert!(!text.contains("r2_bucket") && text.contains("EDGE_KEY"), "{text}");
+        // The destination as the only origin, with its keys, after the check.
+        let origins = sent.iter().position(|request| request.method == "PUT" && request.path() == "/_aktar/v1/admin/origins").unwrap();
+        let status = sent.iter().position(|request| request.path() == "/_aktar/v1/admin/status").unwrap();
+        assert!(origins > status);
+        let body = sent[origins].json();
+        assert_eq!(body["origins"].as_array().unwrap().len(), 1);
+        assert_eq!(body["origins"][0]["id"], "s3-b2dest");
+        assert_eq!(body["origins"][0]["secretAccessKey"], "SECRET");
+        // Update leaves the binding out too.
+        let version = installer.update(&installed.edge, &installed.key, None, &|_, _| {}).await.unwrap();
+        assert_eq!(version, "1.0.0");
+        let uploads: Vec<String> = requests(&log).iter().filter(|request| request.method == "PUT" && request.path().ends_with("/scripts/aktar-edge-aktar")).map(|request| request.text()).collect();
+        assert!(!uploads.last().unwrap().contains("r2_bucket"));
+
+        // A domain that isn't on a zone of the account: no setup.
+        let mut elsewhere = b2();
+        elsewhere.public_base_url = "https://files.other.org".into();
+        assert_eq!(plan_error(&installer, &elsewhere).await, crate::edge::moving::no_zone_message());
+    }
+
+    async fn plan_error(installer: &Installer, destination: &DestinationConfig) -> String {
+        plan(&installer.cloudflare, destination, None).await.unwrap_err()
     }
 }

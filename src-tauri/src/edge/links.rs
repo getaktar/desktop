@@ -187,6 +187,19 @@ impl LinkStore {
         }
     }
 
+    /// Move and Keep Links (O4): links made on `from` now belong to `to`.
+    pub fn repoint_destination(&self, from: &str, to: &str) {
+        let mut links = self.links.lock().unwrap();
+        let mut changed = false;
+        for link in links.iter_mut().filter(|link| link.destination_id.as_deref() == Some(from)) {
+            link.destination_id = Some(to.to_string());
+            changed = true;
+        }
+        if changed {
+            self.save(&links);
+        }
+    }
+
     /// Takes every link of a record out of the list.
     pub fn remove_record(&self, record_id: &str) -> Vec<EdgeLink> {
         let mut links = self.links.lock().unwrap();

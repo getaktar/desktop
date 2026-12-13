@@ -878,6 +878,16 @@ impl History {
         }
     }
 
+    /// Aktar Edge's Move and Keep Links (docs/aktar-edge.md, O4): every
+    /// upload of `from_id` now belongs to `to` with the same key and link
+    /// (the files were copied there and the links' host moved with them).
+    pub fn repoint_destination(&self, from_id: &str, to: &DestinationConfig) {
+        let connection = self.connection.lock().unwrap();
+        if let Err(error) = connection.execute("UPDATE uploads SET destination_id = ?1, destination_name = ?2 WHERE destination_id = ?3", params![to.id, to.name, from_id]) {
+            log::error!("Could not update upload history: {error}");
+        }
+    }
+
     /// Uploads to `destination_id` stop expiring: its bucket no longer has
     /// Aktar's rules, so those files stay for good, and neither the history
     /// nor Aktar's own sweep may treat them as due. Ones Aktar deletes
@@ -1348,6 +1358,38 @@ mod tests {
         history.set_app_expiry(&by_app.id, None, false);
         let cleared = history.get(&by_app.id).unwrap();
         assert_eq!((cleared.expires_at, cleared.expiry_by_app), (None, false));
+    }
+
+    #[test]
+    fn a_moved_destinations_uploads_keep_their_keys_and_links() {
+        let connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let source = destination();
+        let record = history.insert(NewRecord {
+            local_filename: "a.png",
+            object_key: "2026/a.png",
+            public_url: "https://img.example.com/2026/a.png",
+            destination: &source,
+            mime_type: "image/png",
+            byte_size: 5,
+            expire_after_days: None,
+            content_hash: None,
+            watched_folder: None,
+            source: None,
+            request_note: None,
+            created_at: None,
+            share_page_key: Some("2026/a.png.html"),
+            encryption: None,
+        });
+        let mut target = destination();
+        target.id = "B2".into();
+        target.name = "Backblaze".into();
+        history.repoint_destination(&source.id, &target);
+        let moved = history.get(&record.id).unwrap();
+        assert_eq!((moved.destination_id.as_str(), moved.destination_name.as_str()), ("B2", "Backblaze"));
+        assert_eq!((moved.object_key.as_str(), moved.public_url.as_str()), ("2026/a.png", "https://img.example.com/2026/a.png"));
+        assert_eq!(moved.share_page_key.as_deref(), Some("2026/a.png.html"));
     }
 
     #[test]

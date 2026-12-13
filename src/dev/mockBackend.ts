@@ -38,6 +38,9 @@ const storeScene = import.meta.env.VITE_MOCK_SCENE === "store";
 const hour = 3_600_000;
 // Edge links made on the mock Edge (`edge_limited_link`, E2 and E3).
 const mockEdgeLinks: { recordId: string; link: EdgeLinkView }[] = [];
+// Move and Keep Links on the mock Edge (`edge_move_start`, O4).
+let mockMove: { sourceId: string; targetId: string; phase: "copying" | "finished"; startedAt: number; running: boolean } | null = null;
+let mockMoveCancelled = false;
 // "Also send to" on the mock Worker (`edge_save_notifications`).
 let mockEdgeSendTo: EdgeSendTo = { url: null, format: "ntfy" };
 // Comments and reactions on the mock Worker's pages (E4), by record id.
@@ -1281,10 +1284,59 @@ export function installMockBackend(route: string) {
                   host: "files.example.com",
                   zone: null,
                   worker: "aktar-edge-team-backups",
+                  sealedKeys: false,
                 }),
               500,
             ),
           );
+        // Same links, different bucket (docs/aktar-edge.md, O4): a move that
+        // lists and copies a few hundred files on the mock buckets.
+        case "edge_setup_option": {
+          const destination = destinations.find((d) => d.id === args.destinationId);
+          if (!destination || kindOfPreset(destination.preset) !== "s3") return null;
+          return destination.preset === "cloudflareR2" ? { kind: "r2" } : { kind: "unavailable", reason: "Aktar Edge needs this destination’s public domain on Cloudflare." };
+        }
+        case "edge_move_targets":
+          return destinations
+            .filter((d) => d.id !== args.destinationId)
+            .map((d) => ({ id: d.id, name: d.name, problem: d.edge ? "This destination has its own Aktar Edge." : kindOfPreset(d.preset) === "s3" ? null : "Pick an S3-compatible destination." }));
+        case "edge_move_state":
+          return mockMove;
+        case "edge_move_cancel":
+          mockMoveCancelled = true;
+          return null;
+        case "edge_move_stop_reading":
+          mockMove = null;
+          return emit("edge-move-changed").then(() => null);
+        case "edge_move_start":
+          return (async () => {
+            mockMoveCancelled = false;
+            mockMove = { sourceId: args.sourceId as string, targetId: args.targetId as string, phase: "copying", startedAt: Date.now(), running: true };
+            await emit("edge-move-changed");
+            const total = 240;
+            for (let listed = 0; listed <= total; listed += 80) {
+              await emit("edge-move-progress", { total: listed, copied: 0, failed: 0, listing: true });
+              await new Promise((resolve) => window.setTimeout(resolve, 250));
+            }
+            let copied = 0;
+            while (copied < total && !mockMoveCancelled) {
+              copied = Math.min(total, copied + 12);
+              await emit("edge-move-progress", { total, copied, failed: 0, listing: false });
+              await new Promise((resolve) => window.setTimeout(resolve, 120));
+            }
+            const finished = copied === total;
+            const source = destinations.find((d) => d.id === args.sourceId);
+            const target = destinations.find((d) => d.id === args.targetId);
+            if (finished && source && target) {
+              target.edge = source.edge;
+              target.publicBaseURL = source.publicBaseURL;
+              source.edge = null;
+            }
+            mockMove = { ...mockMove!, phase: finished ? "finished" : "copying", running: false };
+            await emit("destinations-changed");
+            await emit("edge-move-changed");
+            return { total, copied, failed: 0, listing: false, cancelled: !finished, failures: [], finished };
+          })();
         case "edge_install":
         case "edge_update":
         case "edge_remove": {

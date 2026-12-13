@@ -77,6 +77,16 @@ impl EventState {
         crate::util::write_json_atomically(&self.path, &*cursors);
     }
 
+    /// Move and Keep Links (O4): the same Worker's events now belong to
+    /// `to`.
+    pub fn rename(&self, from: &str, to: &str) {
+        let mut cursors = self.cursors.lock().unwrap();
+        if let Some(cursor) = cursors.remove(from) {
+            cursors.insert(to.to_string(), cursor);
+            crate::util::write_json_atomically(&self.path, &*cursors);
+        }
+    }
+
     pub fn remove(&self, destination_id: &str) {
         let mut cursors = self.cursors.lock().unwrap();
         if cursors.remove(destination_id).is_some() {

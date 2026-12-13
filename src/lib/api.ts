@@ -35,6 +35,10 @@ export const events = {
   libraryReveal: "library-reveal",
   /** A step of an Aktar Edge setup, update or removal (`EdgeProgress`). */
   edgeProgress: "edge-progress",
+  /** How far Move and Keep Links is (`EdgeCopyProgress`). */
+  edgeMoveProgress: "edge-move-progress",
+  /** A move started, stopped, finished or was forgotten (`edgeMoveState`). */
+  edgeMoveChanged: "edge-move-changed",
 } as const;
 
 /** The payload of `events.pcloudSignedIn`. */
@@ -386,6 +390,48 @@ export interface EdgePlan {
   host: string | null;
   zone: CloudflareItem | null;
   worker: string;
+  /** A non-R2 destination (O4): its access keys go to the Worker,
+   * encrypted with the edge key. */
+  sealedKeys: boolean;
+}
+
+/** Whether the Aktar Edge section offers Set Up Aktar Edge (O4): on R2, on
+ * another S3-compatible destination with a domain of its own, or not with
+ * why. Null for kinds without the section. */
+export type EdgeSetupOption = { kind: "r2" } | { kind: "s3" } | { kind: "unavailable"; reason: string };
+
+/** A destination Move and Keep Links' picker lists; `problem` says why it
+ * can't take the files. */
+export interface EdgeMoveTarget {
+  id: string;
+  name: string;
+  problem: string | null;
+}
+
+/** The move this PC started (edge-move.json). */
+export interface EdgeMoveState {
+  sourceId: string;
+  targetId: string;
+  phase: "copying" | "finished";
+  startedAt: number;
+  /** Copying right now; else it waits for Continue Move…. */
+  running: boolean;
+}
+
+/** The payload of `events.edgeMoveProgress`. */
+export interface EdgeCopyProgress {
+  total: number;
+  copied: number;
+  failed: number;
+  listing: boolean;
+}
+
+/** How a run of the move ended. */
+export interface EdgeMoveOutcome extends EdgeCopyProgress {
+  cancelled: boolean;
+  failures: { key: string; message: string }[];
+  /** The target took over. */
+  finished: boolean;
 }
 
 export interface EdgeSetupResult {
@@ -1743,6 +1789,13 @@ export const api = {
   edgePageFeedback: (recordId: string) => invoke<EdgePageFeedback>("edge_page_feedback", { recordId }),
   edgeSetPageFeedback: (recordId: string, on: boolean) => invoke<void>("edge_set_page_feedback", { recordId, on }),
   edgeDeleteComment: (recordId: string, commentId: number) => invoke<void>("edge_delete_comment", { recordId, commentId }),
+  /** Same links, different bucket (docs/aktar-edge.md, O4). */
+  edgeSetupOption: (destinationId: string) => invoke<EdgeSetupOption | null>("edge_setup_option", { destinationId }),
+  edgeMoveTargets: (destinationId: string) => invoke<EdgeMoveTarget[]>("edge_move_targets", { destinationId }),
+  edgeMoveState: () => invoke<EdgeMoveState | null>("edge_move_state"),
+  edgeMoveStart: (sourceId: string, targetId: string) => invoke<EdgeMoveOutcome>("edge_move_start", { sourceId, targetId }),
+  edgeMoveCancel: () => invoke<void>("edge_move_cancel"),
+  edgeMoveStopReading: () => invoke<void>("edge_move_stop_reading"),
   setDestinationExpiry: (id: string, days: number) => invoke<void>("set_destination_expiry", { id, days }),
   setDestinationLink: (id: string, seconds: number | null) => invoke<void>("set_destination_link", { id, seconds }),
   /** Aktar Edge's 30 days or 1 year (docs/aktar-edge.md, E3); the 7-day

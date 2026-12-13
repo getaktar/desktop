@@ -3,11 +3,14 @@
 //! "Also set up Aktar Edge". The pasted Cloudflare token only passes
 //! through these commands; the edge key never goes to a window.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::Serialize;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 use super::installer::{self, Installer, Plan, Stage, StageState};
+use super::moving::{self, MovePhase, MoveState};
 use super::{admin, EdgeMode, EdgeNotify, VersionState};
 use crate::core::{events, SharedCore};
 use crate::credentials;
@@ -52,7 +55,7 @@ pub fn edge_open_workers_dashboard(app: tauri::AppHandle) -> Result<(), String> 
 pub async fn edge_plan(core: Core<'_>, destination_id: String, token: String, account_id: Option<String>) -> Result<Plan, String> {
     let destination = destination(&core, &destination_id)?;
     if !super::can_set_up(&destination) {
-        return Err(t!("Aktar Edge needs a Cloudflare R2 destination."));
+        return Err(super::cannot_set_up_message(&destination));
     }
     installer::plan(&installer::Cloudflare::new(&token)?, &destination, account_id.as_deref()).await
 }
@@ -74,13 +77,21 @@ pub async fn edge_install(core: Core<'_>, destination_id: String, token: String,
     let core = core.inner().clone();
     let destination = destination(&core, &destination_id)?;
     if !super::can_set_up(&destination) {
-        return Err(t!("Aktar Edge needs a Cloudflare R2 destination."));
+        return Err(super::cannot_set_up_message(&destination));
     }
     let installer = Installer::new(&token)?;
     let plan = installer::plan(&installer.cloudflare, &destination, account_id.as_deref()).await?;
+    // A non-R2 destination is the Worker's only origin, read with its
+    // own keys (O4).
+    let self_origin = if plan.sealed_keys {
+        let keys = credentials::load(&destination.id).map_err(|error| error.to_string())?;
+        Some(moving::origin_for(&destination, &keys)?)
+    } else {
+        None
+    };
     let report = progress(&core);
     let key = credentials::load_edge_key(&destination.id);
-    let installed = installer.install(&destination, &plan, key, &report).await?;
+    let installed = installer.install(&destination, &plan, key, self_origin, &report).await?;
     report(Stage::Save, StageState::Running);
     let saved = save(&core, &destination.id, &installed);
     report(Stage::Save, if saved.is_ok() { StageState::Done } else { StageState::Failed });
@@ -108,7 +119,10 @@ pub async fn edge_update(core: Core<'_>, destination_id: String, token: String) 
     };
     let installer = Installer::new(&token)?;
     installer.cloudflare.verify().await?;
-    let version = installer.update(&destination, &edge, &key, &progress(&core)).await?;
+    let destinations = core.destinations.all();
+    let state = move_state(&core, &destinations);
+    let r2_bucket = moving::r2_binding_bucket(&destination, state.as_ref(), &destinations);
+    let version = installer.update(&edge, &key, r2_bucket.as_deref(), &progress(&core)).await?;
     let updated = core.destinations.modify(&destination.id, |destination| {
         if let Some(edge) = &mut destination.edge {
             edge.version = Some(version.clone());
@@ -397,6 +411,217 @@ pub async fn edge_delete_comment(core: Core<'_>, record_id: String, comment_id: 
     let core = core.inner().clone();
     let record = core.history.get(&record_id).ok_or_else(|| t!("This upload’s destination was removed."))?;
     super::feedback::delete_comment(&core, &record, comment_id).await
+}
+
+// MARK: - Same links, different bucket (O4)
+
+/// Emitted while Move and Keep Links copies: `moving::CopyProgress`.
+pub const MOVE_PROGRESS_EVENT: &str = "edge-move-progress";
+/// Emitted when edge-move.json changes or a move starts or stops.
+pub const MOVE_CHANGED_EVENT: &str = "edge-move-changed";
+
+/// One move at a time; Cancel stops the one running.
+static MOVE_RUNNING: AtomicBool = AtomicBool::new(false);
+static MOVE_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Clears `MOVE_RUNNING` however the move ends.
+struct RunningMove;
+
+impl Drop for RunningMove {
+    fn drop(&mut self) {
+        MOVE_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn state_file(core: &SharedCore) -> Result<moving::StateFile, String> {
+    use tauri::Manager;
+    let directory = core.app.path().app_local_data_dir().map_err(|error| error.to_string())?;
+    Ok(moving::StateFile::new(&directory))
+}
+
+/// The move this PC started, while both destinations are there.
+fn move_state(core: &SharedCore, destinations: &[DestinationConfig]) -> Option<MoveState> {
+    moving::live_state(state_file(core).ok()?.load(), destinations)
+}
+
+/// Whether the Aktar Edge section offers Set Up Aktar Edge on this
+/// destination, or why not; none for kinds without the section.
+#[tauri::command]
+pub fn edge_setup_option(core: Core, destination_id: String) -> Option<moving::SetupOption> {
+    core.destinations.all().into_iter().find(|destination| destination.id == destination_id).and_then(|destination| moving::setup_option(&destination))
+}
+
+/// A destination the move's picker lists, disabled with why.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveTarget {
+    id: String,
+    name: String,
+    problem: Option<String>,
+}
+
+/// Every other destination for Move and Keep Links' picker.
+#[tauri::command]
+pub fn edge_move_targets(core: Core, destination_id: String) -> Vec<MoveTarget> {
+    core.destinations
+        .all()
+        .into_iter()
+        .filter(|destination| destination.id != destination_id)
+        .map(|destination| MoveTarget { problem: moving::target_problem(&destination, &destination_id).map(moving::TargetProblem::message), id: destination.id, name: destination.name })
+        .collect()
+}
+
+/// The saved move as the Edge sections show it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveStateView {
+    #[serde(flatten)]
+    state: MoveState,
+    /// Copying right now (else it waits for Continue Move…).
+    running: bool,
+}
+
+#[tauri::command]
+pub fn edge_move_state(core: Core) -> Option<MoveStateView> {
+    let destinations = core.destinations.all();
+    move_state(&core, &destinations).map(|state| MoveStateView { state, running: MOVE_RUNNING.load(Ordering::SeqCst) })
+}
+
+/// How a run of the move ended.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveOutcome {
+    #[serde(flatten)]
+    result: moving::CopyResult,
+    /// The target took over (else: cancelled, or some files failed and
+    /// Try Again copies the rest).
+    finished: bool,
+}
+
+/// Move and Keep Links… and Continue Move…: the target in front of the
+/// Worker's origins, every object copied, then (when nothing failed) the
+/// target takes over. Progress comes as `edge-move-progress` events.
+#[tauri::command]
+pub async fn edge_move_start(core: Core<'_>, source_id: String, target_id: String) -> Result<MoveOutcome, String> {
+    if MOVE_RUNNING.swap(true, Ordering::SeqCst) {
+        return Err(t!("A move is already running."));
+    }
+    let _running = RunningMove;
+    MOVE_CANCEL.store(false, Ordering::SeqCst);
+    let core = core.inner().clone();
+    core.notify(MOVE_CHANGED_EVENT);
+    let outcome = run_move(&core, &source_id, &target_id).await;
+    drop(_running);
+    core.notify(MOVE_CHANGED_EVENT);
+    outcome
+}
+
+async fn run_move(core: &SharedCore, source_id: &str, target_id: &str) -> Result<MoveOutcome, String> {
+    let source = destination(core, source_id)?;
+    let target = destination(core, target_id)?;
+    if !moving::can_move(&source) {
+        return Err(t!("This destination has no Aktar Edge."));
+    }
+    if let Some(problem) = moving::target_problem(&target, &source.id) {
+        return Err(problem.message());
+    }
+    let Some((edge, key)) = super::edge_with_key(&source) else {
+        return Err(t!("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one."));
+    };
+    let source_keys = credentials::load(&source.id).map_err(|error| error.to_string())?;
+    let target_keys = credentials::load(&target.id).map_err(|error| error.to_string())?;
+    let origin = moving::origin_for(&target, &target_keys)?;
+
+    // Step 2: the target first, what's read now as the fallback.
+    let admin = admin::Admin::new(&edge.url, &key)?;
+    let current = admin.origins().await?;
+    admin.put_origins(&moving::move_origins(origin, &current.origins, current.r2)).await?;
+    let file = state_file(core)?;
+    let state = file
+        .load()
+        .filter(|state| state.source_id == source.id && state.target_id == target.id && state.phase == MovePhase::Copying)
+        .unwrap_or_else(|| MoveState { source_id: source.id.clone(), target_id: target.id.clone(), phase: MovePhase::Copying, started_at: crate::util::now_millis() });
+    file.save(&state);
+    core.notify(MOVE_CHANGED_EVENT);
+
+    // Step 3.
+    let temp = std::env::temp_dir().join("Aktar").join(format!("edge-move-{}", crate::util::new_id()));
+    let store = moving::S3MoveStore { source: crate::storage::S3Provider::new(source.clone(), source_keys), target: crate::storage::S3Provider::new(target.clone(), target_keys), temp: temp.clone() };
+    let reporter = core.clone();
+    let report = move |progress: moving::CopyProgress| reporter.emit(MOVE_PROGRESS_EVENT, progress);
+    let result = moving::copy_objects(&store, &report, &MOVE_CANCEL).await;
+    let _ = std::fs::remove_dir_all(&temp);
+    let result = result?;
+    if result.cancelled || result.progress.failed > 0 {
+        return Ok(MoveOutcome { result, finished: false });
+    }
+
+    // Step 4, with the destinations as they are now.
+    let source = destination(core, source_id)?;
+    let target = destination(core, target_id)?;
+    moving::finish(&source, &target, &state, &CoreFinish { core, file: &file })?;
+    core.notify(events::DESTINATIONS_CHANGED);
+    core.notify(events::HISTORY_CHANGED);
+    core.notify(crate::library::events::LIBRARY_CHANGED);
+    Ok(MoveOutcome { result, finished: true })
+}
+
+/// Finishing a move on this PC.
+struct CoreFinish<'a> {
+    core: &'a SharedCore,
+    file: &'a moving::StateFile,
+}
+
+impl moving::FinishDeps for CoreFinish<'_> {
+    fn save_destination(&self, destination: DestinationConfig) {
+        self.core.destinations.update(destination);
+    }
+
+    fn move_edge_key(&self, from: &str, to: &str) -> Result<(), String> {
+        let key = credentials::load_edge_key(from).ok_or_else(|| t!("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one."))?;
+        credentials::save_edge_key(to, &key).map_err(|error| error.to_string())?;
+        credentials::delete_edge_key(from).map_err(|error| error.to_string())
+    }
+
+    fn repoint_records(&self, from: &str, target: &DestinationConfig) {
+        self.core.history.repoint_destination(from, target);
+        self.core.edge_links.repoint_destination(from, &target.id);
+        self.core.edge_events.rename(from, &target.id);
+    }
+
+    fn save_state(&self, state: &MoveState) {
+        self.file.save(state);
+    }
+}
+
+/// Cancel on the move's sheet: it stops after the files being copied.
+#[tauri::command]
+pub fn edge_move_cancel() {
+    MOVE_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// Stop Reading the Old Bucket: the target alone in the Worker's origins,
+/// and the move forgotten.
+#[tauri::command]
+pub async fn edge_move_stop_reading(core: Core<'_>) -> Result<(), String> {
+    let core = core.inner().clone();
+    let destinations = core.destinations.all();
+    let file = state_file(&core)?;
+    let Some(state) = move_state(&core, &destinations).filter(|state| state.phase == MovePhase::Finished) else {
+        file.clear();
+        core.notify(MOVE_CHANGED_EVENT);
+        return Ok(());
+    };
+    let target = destination(&core, &state.target_id)?;
+    let Some((edge, key)) = super::edge_with_key(&target) else {
+        return Err(t!("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one."));
+    };
+    let keys = credentials::load(&target.id).map_err(|error| error.to_string())?;
+    let origin = moving::origin_for(&target, &keys)?;
+    admin::Admin::new(&edge.url, &key)?.put_origins(&[origin]).await?;
+    file.clear();
+    core.notify(MOVE_CHANGED_EVENT);
+    Ok(())
 }
 
 /// Keeps the version `info` said, when it changed.

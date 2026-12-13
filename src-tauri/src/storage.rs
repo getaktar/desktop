@@ -657,12 +657,19 @@ impl S3Provider {
     /// Downloads the object at `key` to `destination`, streamed, stopping
     /// past `max_bytes`. False when there's no such object.
     pub async fn download(&self, key: &str, destination: &Path, max_bytes: u64) -> Result<bool, StorageError> {
+        Ok(self.download_with_type(key, destination, max_bytes).await?.is_some())
+    }
+
+    /// `download`, with the content type the object was stored with
+    /// (Some(None) when it has none); None when there's no such object.
+    pub async fn download_with_type(&self, key: &str, destination: &Path, max_bytes: u64) -> Result<Option<Option<String>>, StorageError> {
         use tokio::io::AsyncWriteExt;
         let mut output = match self.client.get_object().bucket(self.bucket()).key(key).send().await {
             Ok(output) => output,
-            Err(error) if is_missing(&error) => return Ok(false),
+            Err(error) if is_missing(&error) => return Ok(None),
             Err(error) => return Err(map_error(error, self.bucket())),
         };
+        let content_type = output.content_type().map(str::to_string);
         let too_large = || StorageError::Unknown("The object is too large.".into());
         if output.content_length().is_some_and(|length| length < 0 || length as u64 > max_bytes) {
             return Err(too_large());
@@ -679,7 +686,7 @@ impl S3Provider {
             file.write_all(&chunk).await.map_err(|error| StorageError::Unknown(error.to_string()))?;
         }
         file.flush().await.map_err(|error| StorageError::Unknown(error.to_string()))?;
-        Ok(true)
+        Ok(Some(content_type))
     }
 
     /// One level under `prefix`: its folders and the objects directly in it.

@@ -12,6 +12,7 @@
 //! - `links`: download limits and one-time links (E2), and the Edge links
 //!   made on this PC for each upload.
 //! - `feedback`: comments and reactions on share pages (E4).
+//! - `moving`: Move and Keep Links, and Edge on a non-R2 destination (O4).
 //! - `commands`: what the windows call.
 //!
 //! The Worker is the `getaktar/edge` repository's `dist/aktar-edge.mjs`,
@@ -24,6 +25,7 @@ pub mod events;
 pub mod feedback;
 pub mod installer;
 pub mod links;
+pub mod moving;
 pub mod stats;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -33,7 +35,7 @@ use rand::rngs::SysRng;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
-use crate::destinations::{DestinationConfig, ProviderPreset};
+use crate::destinations::DestinationConfig;
 
 /// The Worker this app sets up and updates to.
 pub const WORKER_SCRIPT: &str = include_str!("../../resources/aktar-edge.mjs");
@@ -193,11 +195,20 @@ impl EdgeSettings {
     }
 }
 
-/// Whether the setup is offered: Cloudflare R2 with its account id. Only
-/// S3-compatible destinations keep an `edge` object (`sanitize`); others
-/// come with moving buckets (O4).
+/// Whether the setup is offered: Cloudflare R2 with its account id, or
+/// another S3-compatible destination whose public links are on a domain
+/// of its own (O4, `moving::setup_option`). Only S3-compatible
+/// destinations keep an `edge` object (`sanitize`).
 pub fn can_set_up(destination: &DestinationConfig) -> bool {
-    destination.preset == ProviderPreset::CloudflareR2 && destination.account_id.as_deref().is_some_and(|id| !id.trim().is_empty())
+    matches!(moving::setup_option(destination), Some(moving::SetupOption::R2 | moving::SetupOption::S3))
+}
+
+/// Why the setup isn't offered, for the commands that refuse it.
+pub fn cannot_set_up_message(destination: &DestinationConfig) -> String {
+    match moving::setup_option(destination) {
+        Some(moving::SetupOption::Unavailable(reason)) => reason,
+        _ => crate::t!("Aktar Edge needs a Cloudflare R2 destination."),
+    }
 }
 
 // MARK: - Names

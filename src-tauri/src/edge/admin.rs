@@ -239,6 +239,17 @@ impl Admin {
         self.send(reqwest::Method::DELETE, &format!("comments?id={id}"), None).await.map(|_| ())
     }
 
+    /// The origins the Worker reads from (O4), without their secrets, and
+    /// whether it has the R2 binding.
+    pub async fn origins(&self) -> Result<super::moving::Origins, String> {
+        decode(self.send(reqwest::Method::GET, "origins", None).await?)
+    }
+
+    /// Replaces the origins (1 to 4); secrets left out are kept by id.
+    pub async fn put_origins(&self, origins: &[super::moving::OriginInput]) -> Result<super::moving::Origins, String> {
+        decode(self.send(reqwest::Method::PUT, "origins", Some(json!({ "origins": origins }))).await?)
+    }
+
     async fn send(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> Result<Value, String> {
         match self.send_with_status(method, route, body).await? {
             (404, value) => Err(error_message(404, &value)),

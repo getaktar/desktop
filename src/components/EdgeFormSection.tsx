@@ -1,9 +1,22 @@
 import { Button, Checkbox, Field, Input, Select, Spinner, Text } from "@fluentui/react-components";
 import { useEffect, useState } from "react";
 
-import { api, events, errorMessage, type DestinationConfig, type EdgeHealth, type EdgeNotify, type EdgeSendFormat, type EdgeSendTo } from "../lib/api";
-import { useLive } from "../lib/hooks";
+import {
+  api,
+  events,
+  errorMessage,
+  type DestinationConfig,
+  type EdgeCopyProgress,
+  type EdgeHealth,
+  type EdgeMoveState,
+  type EdgeNotify,
+  type EdgeSendFormat,
+  type EdgeSendTo,
+  type EdgeSetupOption,
+} from "../lib/api";
+import { useLive, useTauriEvent } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
+import { copyProgressText, EdgeMoveDialog } from "./EdgeMoveDialog";
 import { EdgeSetupDialog, type EdgeAction } from "./EdgeSetupDialog";
 
 /** The destination form's Aktar Edge section (Advanced tab, the Mac repo's
@@ -19,6 +32,14 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
   const [health, setHealth] = useState<EdgeHealth | null>(null);
   const [checking, setChecking] = useState(false);
   const [action, setAction] = useState<EdgeAction | null>(null);
+  // Move and Keep Links (O4): the sheet, and a move this PC started.
+  const [moving, setMoving] = useState<{ continueTo: string | null } | null>(null);
+  const [moveState] = useLive(api.edgeMoveState, [events.edgeMoveChanged, events.destinationsChanged], null as EdgeMoveState | null);
+  const [setupOption] = useLive(
+    () => (destinationId ? api.edgeSetupOption(destinationId) : Promise.resolve(null)),
+    [events.destinationsChanged],
+    null as EdgeSetupOption | null,
+  );
 
   const edgeURL = edge?.url ?? null;
   useEffect(() => {
@@ -47,11 +68,17 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
             <Text size={200} className="secondary">
               {t("Counts, download limits, longer private links and comments, run by a Worker in your own Cloudflare account.")}
             </Text>
-            <div>
-              <Button disabled={!destination} onClick={() => setAction("setup")}>
-                {t("Set Up Aktar Edge…")}
-              </Button>
-            </div>
+            {destination && setupOption?.kind === "unavailable" ? (
+              <Text size={200} className="secondary">
+                {setupOption.reason}
+              </Text>
+            ) : (
+              <div>
+                <Button disabled={!destination} onClick={() => setAction("setup")}>
+                  {t("Set Up Aktar Edge…")}
+                </Button>
+              </div>
+            )}
             {!destination && (
               <Text size={200} className="secondary">
                 {t("Save this destination first, then set up Aktar Edge.")}
@@ -73,6 +100,9 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
                 {t("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one.")}
               </Text>
             )}
+            {health?.hasKey && destination && (
+              <EdgeMoveLine destination={destination} destinations={destinations} state={moveState} onMove={(continueTo) => setMoving({ continueTo })} />
+            )}
             {health?.hasKey && <EdgeComments destinationId={destination!.id} on={edge.comments === true} turnstile={!!edge.turnstileSiteKey} />}
             {health?.hasKey && <EdgeNotifications destinationId={destination!.id} notify={edge.notify ?? null} sendTo={health.sendTo} />}
             <div className="button-row">
@@ -85,7 +115,83 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
         )}
       </div>
       {destination && action && <EdgeSetupDialog open action={action} destination={destination} onClose={() => setAction(null)} />}
+      {destination && moving && <EdgeMoveDialog open source={destination} continueTo={moving.continueTo} onClose={() => setMoving(null)} />}
     </>
+  );
+}
+
+/** Move and Keep Links… in route mode (O4), or the move this PC started:
+ * "Moving to <target>…" with its progress or Continue Move…, and once the
+ * target took over, Stop Reading the Old Bucket. */
+function EdgeMoveLine({
+  destination,
+  destinations,
+  state,
+  onMove,
+}: {
+  destination: DestinationConfig;
+  destinations: DestinationConfig[];
+  state: EdgeMoveState | null;
+  onMove: (continueTo: string | null) => void;
+}) {
+  const { t, locale } = useI18n();
+  const [progress, setProgress] = useState<EdgeCopyProgress | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useTauriEvent<EdgeCopyProgress>(events.edgeMoveProgress, (event) => setProgress(event.payload));
+  const name = (id: string) => destinations.find((candidate) => candidate.id === id)?.name ?? "";
+  const stopReading = () => {
+    setBusy(true);
+    setError(null);
+    api
+      .edgeMoveStopReading()
+      .catch((failure) => setError(errorMessage(failure)))
+      .finally(() => setBusy(false));
+  };
+  const errorLine = error && (
+    <Text size={200} className="text-error break">
+      {error}
+    </Text>
+  );
+
+  if (state?.sourceId === destination.id && state.phase === "copying") {
+    return (
+      <>
+        <Text size={200}>{t("Moving to {0}…", name(state.targetId))}</Text>
+        {state.running ? (
+          progress && (
+            <Text size={200} className="secondary">
+              {copyProgressText(progress, t, locale)}
+            </Text>
+          )
+        ) : (
+          <div>
+            <Button onClick={() => onMove(state.targetId)}>{t("Continue Move…")}</Button>
+          </div>
+        )}
+      </>
+    );
+  }
+  if (state?.targetId === destination.id && state.phase === "finished") {
+    return (
+      <>
+        <Text size={200}>
+          {t("Edge still reads files it can’t find on {0} from the old bucket. Once you stop that, the old bucket’s files can be deleted.", destination.name)}
+        </Text>
+        <div>
+          <Button disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined} onClick={stopReading}>
+            {t("Stop Reading the Old Bucket")}
+          </Button>
+        </div>
+        {errorLine}
+      </>
+    );
+  }
+  if (destination.edge?.mode !== "route" || state) return null;
+  return (
+    <div>
+      <Button onClick={() => onMove(null)}>{t("Move and Keep Links…")}</Button>
+    </div>
   );
 }
 
