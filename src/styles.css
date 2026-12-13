@@ -5696,6 +5696,17 @@ html.overlay .app {
     display: none;
   }
 }
+/* The same for a narrow block: no single cut letters. */
+@container (max-width: 130px) {
+  .treemap-label > span {
+    display: none;
+  }
+}
+@container (max-width: 80px) {
+  .treemap-label {
+    display: none;
+  }
+}
 .treemap-dark {
   color: #fff;
 }
@@ -5737,8 +5748,19 @@ html.overlay .app {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 200px;
+}
+.treemap-legend-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.treemap-legend-more {
+  color: var(--colorNeutralForeground3);
 }
 .legend-dot {
+  flex-shrink: 0;
   width: 10px;
   height: 10px;
   border-radius: 3px;
@@ -5746,6 +5768,9 @@ html.overlay .app {
 .storage-side {
   padding: 20px 16px;
   gap: 4px;
+}
+.storage-side-title {
+  overflow-wrap: anywhere;
 }
 .free-up-card {
   display: flex;

@@ -1057,9 +1057,9 @@ function StorageLayout(props: GlobalLayoutProps) {
                 {props.destinations
                   .filter((destination) => byDestination.has(destination.id))
                   .map((destination) => (
-                    <span key={destination.id} className="treemap-legend-item">
+                    <span key={destination.id} className="treemap-legend-item" title={destination.name}>
                       <span className="legend-dot" style={{ background: destinationColors[props.destinations.indexOf(destination) % destinationColors.length] }} />
-                      {destination.name}
+                      <span className="treemap-legend-name">{destination.name}</span>
                     </span>
                   ))}
               </span>
@@ -1073,7 +1073,7 @@ function StorageLayout(props: GlobalLayoutProps) {
       <aside className="layout-side storage-side">
         {selected && (
           <>
-            <Text weight="semibold" size={400}>
+            <Text weight="semibold" size={400} className="storage-side-title">
               {t("{0} in {1}", kindGroupLabel(selected.group, t), selected.destination.name)}
             </Text>
             <Text size={200} className="secondary">
