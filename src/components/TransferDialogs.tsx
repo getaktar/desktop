@@ -37,6 +37,7 @@ import { ConnectionTestResult } from "./ConnectionTestResult";
 import { fileKindLabel } from "./DestinationForm";
 import { ConfirmDialog } from "./Dialogs";
 import { QrSvg } from "./QrCodeDialog";
+import { dialogSubmit } from "../lib/forms";
 
 /** How long "Share to Another Device" stays open with its code. */
 const SHARE_LIFETIME_MS = 10 * 60 * 1000;
@@ -682,13 +683,12 @@ export function ImportDestinationDialog({
       <Dialog open={open && stage !== "duplicate"} onOpenChange={(_, data) => !data.open && close()}>
         <DialogSurface className="import-surface">
           <form
-            onSubmit={(event) => {
-              event.preventDefault();
+            onSubmit={dialogSubmit(() => {
               if (stage === "link" && link.trim()) submitLink(link);
               if (stage === "code") submitCode();
               if (stage === "review") saveReviewed();
               if (stage === "result") finish();
-            }}
+            })}
           >
             <DialogBody>
               <DialogTitle>{t("Import from Another Device")}</DialogTitle>

@@ -34,6 +34,7 @@ import {
 import { formatDateTime } from "../../lib/format";
 import { useFlag, useTauriEvent } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
+import { dialogSubmit } from "../../lib/forms";
 
 /** The Default token's name, as on the Mac: a name, so not translated. */
 const DEFAULT_TOKEN_NAME = "Default";
@@ -158,11 +159,10 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
     <Dialog open={open} onOpenChange={(_, data) => !data.open && close()}>
       <DialogSurface>
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             if (created) close();
             else if (!busy && name.trim()) void create();
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>{t("New Token")}</DialogTitle>

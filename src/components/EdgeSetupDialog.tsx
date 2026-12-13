@@ -30,6 +30,7 @@ import {
 import { useTauriEvent } from "../lib/hooks";
 import { useI18n, type Translate } from "../lib/i18n";
 import { SetupStepper } from "./CloudflareSetupDialog";
+import { dialogSubmit } from "../lib/forms";
 
 /** What the dialog does: Set Up Aktar Edge…, Update Edge…, Remove Edge…,
  * or Add <old host> to Edge… after Import from Another Service (N4). */
@@ -204,10 +205,9 @@ export function EdgeSetupDialog({
     <Dialog open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface className="cloudflare-surface">
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             submit();
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>

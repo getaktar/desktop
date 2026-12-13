@@ -109,6 +109,7 @@ import { capturesApi, imageUrl, stepsApi, useRecentCaptures, useSteps, type Capt
 import { recordingApi, useRecordingStatus, videoLength } from "../lib/recording";
 import aktarMark from "../assets/aktar-mark.png";
 import { MiddleText } from "../components/MiddleText";
+import { dialogSubmit } from "../lib/forms";
 
 export default function Panel() {
   const { t } = useI18n();
@@ -832,10 +833,9 @@ function NameDialog({ request, onResolved }: { request: NameRequest | null; onRe
     <Dialog open={request !== null} onOpenChange={(_, data) => !data.open && resolve(null)}>
       <DialogSurface className="name-surface">
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             resolve(value);
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>{t("Name This Upload")}</DialogTitle>
@@ -897,10 +897,9 @@ function PasswordDialog({ request, onResolved }: { request: PasswordRequest | nu
     <Dialog open={request !== null} onOpenChange={(_, data) => !data.open && resolve(null)}>
       <DialogSurface className="name-surface">
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             resolve(value === "" ? null : value);
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>{t("Password for This Upload")}</DialogTitle>

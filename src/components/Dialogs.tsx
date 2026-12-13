@@ -19,6 +19,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useI18n } from "../lib/i18n";
+import { dialogSubmit } from "../lib/forms";
 
 export function ConfirmDialog(props: {
   open: boolean;
@@ -119,12 +120,11 @@ export function PromptDialog(props: {
     <Dialog open={props.open} onOpenChange={(_, data) => !data.open && props.onCancel()}>
       <DialogSurface>
         <form
-          onSubmit={async (event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(async () => {
             const reason = props.validate ? await props.validate(value) : null;
             setInvalid(reason);
             if (!reason) props.onConfirm(value);
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>{props.title}</DialogTitle>

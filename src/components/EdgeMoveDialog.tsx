@@ -20,6 +20,7 @@ import { api, errorMessage, events, type DestinationConfig, type EdgeCopyProgres
 import { useTauriEvent } from "../lib/hooks";
 import { useI18n, type Translate } from "../lib/i18n";
 import { SetupStepper } from "./CloudflareSetupDialog";
+import { dialogSubmit } from "../lib/forms";
 
 type Step = "pick" | "confirm" | "copying" | "result";
 
@@ -144,12 +145,11 @@ export function EdgeMoveDialog({
     <Dialog open={open} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface className="cloudflare-surface">
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             if (step === "pick" && target && !target.problem) setStep("confirm");
             else if (step === "confirm" && targetId) start(targetId);
             else if (step === "result" && outcome?.finished) onClose();
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>

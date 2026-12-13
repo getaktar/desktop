@@ -41,6 +41,7 @@ import { useSettings } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { HookEditor } from "./HookEditor";
 import { isLinux } from "../lib/platform";
+import { dialogSubmit } from "../lib/forms";
 
 const MB = 1024 * 1024;
 
@@ -142,10 +143,9 @@ export function WatchedFolderForm({
       <Dialog open onOpenChange={(_, data) => !data.open && onClose()}>
         <DialogSurface className="destination-form">
           <form
-            onSubmit={(event) => {
-              event.preventDefault();
+            onSubmit={dialogSubmit(() => {
               save();
-            }}
+            })}
           >
             <DialogBody>
               <DialogTitle className="watch-form-title">

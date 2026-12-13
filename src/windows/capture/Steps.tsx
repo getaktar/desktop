@@ -27,6 +27,7 @@ import { ConfirmDialog } from "../../components/Dialogs";
 import { errorMessage } from "../../lib/api";
 import { captureEvents, capturesApi, imageUrl, stepsApi, useSteps, type Step } from "../../lib/captures";
 import { useI18n } from "../../lib/i18n";
+import { dialogSubmit } from "../../lib/forms";
 
 /** The page's limit for a caption (docs/share-pages.md, part 8). */
 const CAPTION_LIMIT = 500;
@@ -228,10 +229,9 @@ function FinishDialog(props: {
     <Dialog open={props.open} onOpenChange={(_, data) => !data.open && props.onCancel()}>
       <DialogSurface>
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             props.onUpload(title, markdown);
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>{t("Upload {0} steps as a guide", props.count)}</DialogTitle>

@@ -108,6 +108,7 @@ import { emptyPageLook, hasPageLookProblem, pageLookDraft, PageLookFormSection, 
 import { ShortcutRecorder } from "./ShortcutRecorder";
 import { ShortLinksFormSection } from "./ShortLinksFormSection";
 import { EdgeFormSection } from "./EdgeFormSection";
+import { isOwnSubmit } from "../lib/forms";
 import {
   MoreDestinationsFormSection,
   UploadProviderFormSection,
@@ -1157,7 +1158,9 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (canSave) void save();
+            // Sheets opened from this form (Edge, Add Webhook) have forms of
+            // their own; their submits never save the destination.
+            if (canSave && isOwnSubmit(event)) void save();
           }}
         >
           <DialogBody>

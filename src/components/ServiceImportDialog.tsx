@@ -39,6 +39,7 @@ import { useTauriEvent } from "../lib/hooks";
 import { useI18n, type Translate } from "../lib/i18n";
 import { SetupStepper } from "./CloudflareSetupDialog";
 import { EdgeSetupDialog } from "./EdgeSetupDialog";
+import { dialogSubmit } from "../lib/forms";
 
 type Step = "setup" | "import" | "result";
 
@@ -227,11 +228,10 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
       <Dialog open={open} onOpenChange={(_, data) => !data.open && close()}>
         <DialogSurface className="cloudflare-surface">
           <form
-            onSubmit={(event) => {
-              event.preventDefault();
+            onSubmit={dialogSubmit(() => {
               if (step === "setup") run();
               else if (step === "result") onClose();
-            }}
+            })}
           >
             <DialogBody>
               <DialogTitle>

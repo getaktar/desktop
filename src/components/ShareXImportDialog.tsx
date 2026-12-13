@@ -23,6 +23,7 @@ import { useI18n, type Translate } from "../lib/i18n";
 import { sharex, type PrefilledUploader, type ShareXImported, type ShareXReview, type ShareXReviewUploader } from "../lib/sharex";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import { secretLocationText } from "./ShortLinksFormSection";
+import { dialogSubmit } from "../lib/forms";
 
 function withBold(text: string) {
   return text.split("**").map((part, index) => (index % 2 === 1 ? <strong key={index}>{part}</strong> : part));
@@ -282,12 +283,11 @@ export function ShareXImportDialog({
     <Dialog open={open && !(pick && !review && !error && !loading)} onOpenChange={(_, data) => !data.open && onClose()}>
       <DialogSurface className="import-surface">
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             if (imported) onClose();
             else if (single) void continueToForm();
             else submit();
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle className="watch-form-title">

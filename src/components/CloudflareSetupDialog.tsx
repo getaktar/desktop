@@ -23,6 +23,7 @@ import { providerName } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import { isLinux } from "../lib/platform";
+import { dialogSubmit } from "../lib/forms";
 
 type Step = "token" | "options" | "publicLink" | "working" | "saved";
 
@@ -348,13 +349,12 @@ export function CloudflareSetupDialog({
     <Dialog open={open} onOpenChange={(_, data) => !data.open && close()}>
       <DialogSurface className="cloudflare-surface">
         <form
-          onSubmit={(event) => {
-            event.preventDefault();
+          onSubmit={dialogSubmit(() => {
             if (step === "token") checkToken();
             if (step === "options" && canChooseBucket) setStep("publicLink");
             if (step === "publicLink") runSetup();
             if (step === "saved") close();
-          }}
+          })}
         >
           <DialogBody>
             <DialogTitle>
