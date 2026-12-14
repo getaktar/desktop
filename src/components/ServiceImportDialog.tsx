@@ -371,7 +371,7 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
 
               {step === "result" && outcome && (
                 <DialogContent className="dialog-stack">
-                  <Text weight="semibold">{importSummary(t, outcome.imported, outcome.failed, outcome.shortLinks, number)}</Text>
+                  <Text weight="semibold">{importSummary(t, outcome.imported, outcome.failed, service === "zipline" ? outcome.shortLinks : null, number)}</Text>
                   {outcome.skippedShortLinks > 0 && (
                     <Text size={200} className="secondary">
                       {outcome.skippedShortLinks === 1
