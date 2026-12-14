@@ -391,7 +391,7 @@ export function HistoryView({
             { label: t("Copy HTML"), onClick: () => copyAll([record], "html") },
             ...temporaryLinkMenu(record, destinations, t, showLinkError, undefined, edgeLinkActions),
           ]),
-      ...limitedLinkMenu(record, destinations, t, () => setLimitedRecord(record)),
+      ...limitedLinkMenu(record, destinations, t, () => setLimitedRecord(record), usedUp),
       ...(usedUp ? [] : [{ label: t("Show QR Code"), onClick: () => setQrRecord(record) }]),
       "divider",
       ...(usedUp ? [] : [{ label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
@@ -1139,7 +1139,7 @@ function UploadDetail(props: {
     ...shortLinkMenu(record, props.destinations, t, showLinkError, usedUp),
     { label: t("Copy Object Key"), onClick: () => api.copyText(record.objectKey) },
     ...(usedUp ? [] : temporaryLinkMenu(record, props.destinations, t, showLinkError, undefined, props.edgeLinkActions)),
-    ...limitedLinkMenu(record, props.destinations, t, props.onLimitedLink),
+    ...limitedLinkMenu(record, props.destinations, t, props.onLimitedLink, usedUp),
     ...(usedUp ? [] : [{ label: t("Show QR Code"), onClick: props.onShowQr }, "divider" as const, { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
     "divider",
     ...props.libraryMenu,
@@ -1271,9 +1271,10 @@ function UploadDetail(props: {
  * and link (docs/mirror-destinations.md, "Library"). */
 /** Limited Link… (docs/aktar-edge.md, E2) for an upload on a destination
  * with Aktar Edge, unless the upload is itself limited. */
-function limitedLinkMenu(record: UploadRecord, destinations: DestinationConfig[], t: Translate, onClick: () => void): MenuEntry[] {
+function limitedLinkMenu(record: UploadRecord, destinations: DestinationConfig[], t: Translate, onClick: () => void, usedUp = false): MenuEntry[] {
   const destination = destinationOf(record, destinations);
-  if (!destination?.edge || isLimitedKey(record.objectKey)) return [];
+  // A used-up file was deleted with its last download: nothing to limit.
+  if (!destination?.edge || usedUp || isLimitedKey(record.objectKey)) return [];
   return [{ label: t("Limited Link…"), onClick }];
 }
 
