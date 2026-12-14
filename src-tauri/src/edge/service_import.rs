@@ -1222,6 +1222,9 @@ mod tests {
         assert!(!sends_token_to("https://safe.example.com", "https://cdn.safe.example.com/a.jpg"));
         assert!(!sends_token_to("https://safe.example.com", "http://safe.example.com/a.jpg"));
         assert_eq!(parse_service_date("2025-03-04T10:20:30.000Z"), Some(1_741_083_630));
+        // Milliseconds (chibisafe v7's `.812Z`) floor to whole seconds.
+        assert_eq!(parse_service_date("2026-12-09T08:00:00.812Z"), Some(1_796_803_200));
+        assert_eq!(parse_service_date("2026-12-09T08:00:00.999"), Some(1_796_803_200));
         assert_eq!(parse_service_date("2023-01-02 03:04:05"), Some(1_672_628_645));
         assert_eq!(parse_service_date("soon"), None);
         assert_eq!(download_file_name("a/b\\c.png"), "a_b_c.png");

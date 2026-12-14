@@ -233,7 +233,7 @@
       "input": {
         "files": [
           {
-            "count": 2,
+            "count": 3,
             "results": [
               {
                 "uuid": "9a01",
@@ -258,6 +258,18 @@
                   "originalFilename": null,
                   "size": 12,
                   "mimeType": "text/plain"
+                }
+              },
+              {
+                "uuid": "9a03",
+                "identifier": "Mn4pX",
+                "filename": "Mn4pX.md",
+                "createdAt": "2026-12-09T08:00:00.812Z",
+                "isOwner": true,
+                "fileMetadata": {
+                  "originalFilename": "Résumé café.md",
+                  "size": 40,
+                  "mimeType": null
                 }
               }
             ]
@@ -291,6 +303,18 @@
             "download": "https://safe.example.com/Zz%209.txt",
             "oldURLs": [
               "https://safe.example.com/Zz%209.txt"
+            ]
+          },
+          {
+            "sourceId": "9a03",
+            "fileName": "Résumé café.md",
+            "size": 40,
+            "contentType": null,
+            "createdAt": 1796803200,
+            "views": null,
+            "download": "https://safe.example.com/Mn4pX.md",
+            "oldURLs": [
+              "https://safe.example.com/Mn4pX.md"
             ]
           }
         ],
