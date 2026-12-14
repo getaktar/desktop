@@ -2671,7 +2671,7 @@
   "This destination has no public base URL, so Edge gets its own workers.dev address.": "Bu hedefin genel temel URL’si yok, bu yüzden Edge kendi workers.dev adresini alır.",
   "This destination isn’t on this device.": "Bu hedef bu cihazda yok.",
   "This destination was removed.": "Bu hedef kaldırıldı.",
-  "This destination’s Public Base URL isn’t a valid web address. Fix it in Settings > Destinations.": "Bu hedefin Herkese Açık Temel URL'si geçerli bir web adresi değil. Ayarlar > Hedefler'den düzelt.",
+  "This destination’s Public Base URL isn’t a valid web address. Fix it in Settings > Destinations.": "Bu hedefin Genel Temel URL'si geçerli bir web adresi değil. Ayarlar > Hedefler'den düzelt.",
   "This destination’s bucket has no rule for that duration yet. Open the destination in Aktar’s settings and click Check Again under Auto-Delete.": "Bu hedefin bucket'ında bu süre için henüz kural yok. Aktar ayarlarında hedefi açın ve Otomatik Silme altında Tekrar Kontrol Et'e tıklayın.",
   "This destination’s edge key isn’t on this PC. Set up Edge again to make a new one.": "Bu hedefin Edge anahtarı bu bilgisayarda yok. Yeni bir anahtar için Edge’i yeniden kur.",
   "This destination’s keys are missing.": "Bu hedefin anahtarları eksik.",
