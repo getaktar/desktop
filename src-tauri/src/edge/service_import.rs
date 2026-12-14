@@ -620,11 +620,17 @@ pub struct ImportState {
     /// Source ids whose views Edge has (sent once: the Worker adds them up).
     #[serde(default)]
     pub counted: Vec<String>,
+    /// The last run went through every file with none failed and wasn't
+    /// stopped. The state is kept after that too (so importing the same
+    /// address again skips files still in history); this only tells the
+    /// sheet not to say an earlier import stopped.
+    #[serde(default)]
+    pub finished: bool,
 }
 
 impl ImportState {
     pub fn new(service: ImportService, base: &str, target_id: &str) -> Self {
-        Self { service, base: base.to_string(), target_id: target_id.to_string(), done: BTreeMap::new(), keys: BTreeMap::new(), counted: Vec::new() }
+        Self { service, base: base.to_string(), target_id: target_id.to_string(), done: BTreeMap::new(), keys: BTreeMap::new(), counted: Vec::new(), finished: false }
     }
 }
 
@@ -650,6 +656,7 @@ pub fn decode_state(bytes: &[u8]) -> Option<ImportState> {
         done: strings(&value["done"]),
         keys: strings(&value["keys"]),
         counted: value["counted"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(str::to_string)).collect(),
+        finished: value["finished"].as_bool().unwrap_or(false),
     })
 }
 
@@ -657,6 +664,28 @@ pub fn decode_state(bytes: &[u8]) -> Option<ImportState> {
 /// destination; a new one otherwise.
 pub fn resume_state(saved: Option<ImportState>, service: ImportService, base: &str, target_id: &str) -> ImportState {
     saved.filter(|saved| saved.service == service && saved.base == base && saved.target_id == target_id).unwrap_or_else(|| ImportState::new(service, base, target_id))
+}
+
+/// Done files of this listing whose history record was deleted (one in
+/// the Trash still counts: it can be restored) are imported again, so
+/// their `done` and `keys` entries go; `counted` stays (the Worker has
+/// their views already). How many done files are still in history, which
+/// this run skips as already imported.
+pub fn forget_deleted(items: &[ImportItem], state: &mut ImportState, in_history: &dyn Fn(&str) -> bool) -> usize {
+    let mut kept = 0;
+    for item in items {
+        let id = &item.source_id;
+        if !state.done.contains_key(id) {
+            continue;
+        }
+        if state.keys.get(id).is_some_and(|key| !key.is_empty() && in_history(key)) {
+            kept += 1;
+        } else {
+            state.done.remove(id);
+            state.keys.remove(id);
+        }
+    }
+    kept
 }
 
 /// Reads and writes one import's state file.
@@ -677,9 +706,6 @@ impl StateFile {
         crate::util::write_json_atomically(&self.path, state);
     }
 
-    pub fn clear(&self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 // MARK: - The import
@@ -1377,6 +1403,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn importing_again_skips_files_still_in_history_and_reimports_deleted_ones() {
+        let (items, _) = zipline_items();
+        let cancel = AtomicBool::new(false);
+        let mut state = ImportState::new(ImportService::Zipline, "https://zip.example.com", "DEST");
+        let first = FakeTransfer { fails: HashSet::new(), seen: Mutex::new(Vec::new()), cancel_after: None };
+        assert_eq!(forget_deleted(&items, &mut state, &|_| true), 0);
+        run_import(&items, &mut state, &first, &|_| {}, &|_| {}, &cancel).await;
+        assert_eq!(first.seen.lock().unwrap().len(), 3);
+        state.counted.push("cm1a".into());
+
+        // Every record still in history: nothing goes up again.
+        let mut again = state.clone();
+        assert_eq!(forget_deleted(&items, &mut again, &|_| true), 3);
+        let second = FakeTransfer { fails: HashSet::new(), seen: Mutex::new(Vec::new()), cancel_after: None };
+        let result = run_import(&items, &mut again, &second, &|_| {}, &|_| {}, &cancel).await;
+        assert!(second.seen.lock().unwrap().is_empty());
+        assert_eq!(result.progress, ImportProgress { imported: 3, failed: 0, total: 3 });
+        assert_eq!(again, state);
+
+        // The record of the first file was deleted: only it goes up again,
+        // its entries replaced; its views aren't sent twice.
+        let deleted = state.keys["cm1a"].clone();
+        let mut third = state.clone();
+        third.keys.insert("gone".into(), "gone.png".into());
+        third.done.insert("gone".into(), "https://files.example.com/gone.png".into());
+        assert_eq!(forget_deleted(&items, &mut third, &|key| key != deleted), 2);
+        assert!(!third.done.contains_key("cm1a") && !third.keys.contains_key("cm1a"));
+        // A done id the service no longer lists is left alone.
+        assert!(third.done.contains_key("gone"));
+        let transfer = FakeTransfer { fails: HashSet::new(), seen: Mutex::new(Vec::new()), cancel_after: None };
+        run_import(&items, &mut third, &transfer, &|_| {}, &|_| {}, &cancel).await;
+        assert_eq!(*transfer.seen.lock().unwrap(), ["cm1a"]);
+        assert_eq!(third.keys["cm1a"], deleted);
+        assert_eq!(third.counted, ["cm1a"]);
+        assert!(stat_items(&items, &third).iter().all(|(_, id)| id != "cm1a"));
+
+        // A done id without a key can't be found in history: imported again.
+        let mut keyless = state.clone();
+        keyless.keys.insert("cm1b".into(), String::new());
+        assert_eq!(forget_deleted(&items, &mut keyless, &|_| true), 2);
+        assert!(!keyless.done.contains_key("cm1b"));
+    }
+
+    #[tokio::test]
     async fn cancel_stops_before_the_next_file() {
         static CANCEL: AtomicBool = AtomicBool::new(false);
         let (items, _) = zipline_items();
@@ -1402,7 +1472,7 @@ mod tests {
         state.counted.push("a".into());
         let bytes = serde_json::to_vec(&state).unwrap();
         let written: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(written, json!({ "service": "xbackbone", "base": "https://xbb.example.com", "targetId": "DEST", "done": { "a": "https://n/a" }, "keys": { "a": "a.png" }, "counted": ["a"] }));
+        assert_eq!(written, json!({ "service": "xbackbone", "base": "https://xbb.example.com", "targetId": "DEST", "done": { "a": "https://n/a" }, "keys": { "a": "a.png" }, "counted": ["a"], "finished": false }));
         assert_eq!(decode_state(&bytes), Some(state.clone()));
         // An older state without keys or counted, and stray values.
         let older = decode_state(br#"{"service":"zipline","base":"https://z","targetId":"T","done":{"x":"https://n/x","y":5}}"#).unwrap();
@@ -1422,8 +1492,8 @@ mod tests {
         file.save(&state);
         assert!(folder.join(state_file_name(ImportService::Zipline, "https://zip.example.com")).is_file());
         assert_eq!(file.load(), Some(state));
-        file.clear();
-        assert_eq!(file.load(), None);
+        // A finished import's state reads back as finished.
+        assert!(decode_state(br#"{"service":"zipline","base":"https://z","targetId":"T","done":{},"finished":true}"#).unwrap().finished);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

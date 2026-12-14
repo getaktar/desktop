@@ -41,7 +41,7 @@ import { useI18n, type Translate } from "../lib/i18n";
 import { SetupStepper } from "./CloudflareSetupDialog";
 import { EdgeSetupDialog } from "./EdgeSetupDialog";
 import { dialogSubmit } from "../lib/forms";
-import { importSummary } from "../lib/importSummary";
+import { alreadyImportedText, importSummary } from "../lib/importSummary";
 
 type Step = "setup" | "import" | "result";
 
@@ -371,7 +371,12 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
 
               {step === "result" && outcome && (
                 <DialogContent className="dialog-stack">
-                  <Text weight="semibold">{importSummary(t, outcome.imported, outcome.failed, service === "zipline" ? outcome.shortLinks : null, number)}</Text>
+                  <Text weight="semibold">
+                    {/* Files skipped as already imported aren't counted as imported now. */}
+                    {[importSummary(t, outcome.imported - outcome.alreadyImported, outcome.failed, service === "zipline" ? outcome.shortLinks : null, number), alreadyImportedText(t, outcome.alreadyImported, number)]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </Text>
                   {outcome.skippedShortLinks > 0 && (
                     <Text size={200} className="secondary">
                       {outcome.skippedShortLinks === 1

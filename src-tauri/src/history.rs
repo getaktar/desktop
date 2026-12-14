@@ -591,6 +591,18 @@ impl History {
             .unwrap_or_default()
     }
 
+    /// Whether a record of the object at `object_key` in `destination_id`
+    /// is in history, one in the trash included (it can be restored). An
+    /// import from another service skips a file it brought in before while
+    /// this holds.
+    pub fn has_object(&self, destination_id: &str, object_key: &str) -> bool {
+        self.connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT EXISTS(SELECT 1 FROM uploads WHERE destination_id = ?1 AND object_key = ?2)", params![destination_id, object_key], |row| row.get::<_, bool>(0))
+            .unwrap_or(false)
+    }
+
     /// Uploads that went to `object_key` in `destination_id`, newest first.
     /// One in the trash isn't at its key any more.
     pub fn with_object(&self, destination_id: &str, object_key: &str) -> Vec<UploadRecord> {
@@ -1509,6 +1521,10 @@ mod tests {
         assert!(history.with_content(&destination.id, "h").is_empty());
         assert!(!history.page_used_by_others(&destination.id, "2026/a.png.html", "2026/b.png"));
         assert!(history.get_listed(&record.id).is_none());
+        // Still a record of the key for an import from another service (it
+        // can be restored), on this destination only.
+        assert!(history.has_object(&destination.id, "2026/a.png"));
+        assert!(!history.has_object("D2", "2026/a.png"));
         let trashed = history.trashed(&destination.id);
         assert_eq!(trashed.len(), 1);
         assert_eq!((trashed[0].trashed_at, trashed[0].trash_key.as_deref()), (Some(1_000), Some(".aktar-trash/2026-12-04/2026/a.png")));
@@ -1519,6 +1535,10 @@ mod tests {
         assert_eq!((restored.object_key.as_str(), restored.public_url.as_str()), ("2026/a-2.png", "https://img.example.com/2026/a-2.png"));
         assert_eq!(restored.share_url.as_deref(), Some("https://img.example.com/2026/a.png.html"));
         assert_eq!(history.all().len(), 1);
+        // Deleted: no record of the key any more.
+        assert!(history.has_object(&destination.id, "2026/a-2.png"));
+        history.delete(&record.id);
+        assert!(!history.has_object(&destination.id, "2026/a-2.png"));
     }
 
     #[test]

@@ -449,6 +449,9 @@ export type ServiceImportPhase = { kind: "listing"; soFar: number } | ({ kind: "
 
 /** How an import ended. */
 export interface ServiceImportOutcome extends ServiceImportProgress {
+  /** Files an earlier import of this address brought in whose records are
+   * still in history, skipped this time. */
+  alreadyImported: number;
   cancelled: boolean;
   failures: { sourceId: string; fileName: string; message: string }[];
   shortLinks: number;

@@ -13,3 +13,10 @@ export function importSummary(t: Translate, imported: number, failed: number, sh
   const links = shortLinks === 1 ? "1 short link" : "{2} short links";
   return t(`Imported ${files}, {1} failed, ${links}.`, number(imported), number(failed), number(shortLinks));
 }
+
+/** "{n} were already imported.": files an earlier import of the same
+ * address brought in that are still in history; null for none. */
+export function alreadyImportedText(t: Translate, count: number, number: (value: number) => string = String): string | null {
+  if (count <= 0) return null;
+  return count === 1 ? t("1 was already imported.") : t("{0} were already imported.", number(count));
+}

@@ -80,6 +80,9 @@ pub enum EdgeOutcome {
 pub struct ImportOutcome {
     #[serde(flatten)]
     progress: ImportProgress,
+    /// Files an earlier import of this address brought in whose records
+    /// are still in history, skipped this time.
+    already_imported: usize,
     cancelled: bool,
     failures: Vec<ImportFailure>,
     /// Short links made redirects, and the ones skipped (not https).
@@ -132,12 +135,12 @@ pub fn service_import_cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
 
-/// Whether an earlier import of this address into this destination left
-/// files to go.
+/// Whether an earlier import of this address into this destination
+/// stopped with files to go (a finished one's state is kept too).
 #[tauri::command]
 pub fn service_import_unfinished(core: Core, service: ImportService, address: String, target_id: String) -> bool {
     let (Some(base), Ok(directory)) = (import::normalize_base(&address), data_directory(&core)) else { return false };
-    import::StateFile::new(&directory, service, &base).load().is_some_and(|state| state.target_id == target_id && !state.done.is_empty())
+    import::StateFile::new(&directory, service, &base).load().is_some_and(|state| state.target_id == target_id && !state.done.is_empty() && !state.finished)
 }
 
 /// Export Redirect Map…: the last import's map in `format`, where the
@@ -196,6 +199,12 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
         }
     };
 
+    // Files imported before are skipped while their records are still in
+    // history on the target; deleted ones are imported again.
+    let already_imported = import::forget_deleted(&items, &mut state, &|key| core.history.has_object(&target.id, key));
+    state.finished = false;
+    file.save(&state);
+
     let temp = std::env::temp_dir().join("Aktar").join(format!("service-import-{}", crate::util::new_id()));
     let transfer = AppTransfer { core, service, http: http.as_ref(), folder: folder.as_deref(), target_id: &target.id, temp: &temp };
     let result = import::run_import(&items, &mut state, &transfer, &|state| file.save(state), &|progress| emit(Phase::Importing { progress }), &CANCEL).await;
@@ -206,6 +215,7 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
     *LAST_ENTRIES.lock().unwrap() = entries.clone();
     let mut outcome = ImportOutcome {
         progress: result.progress,
+        already_imported,
         cancelled: result.cancelled,
         failures: result.failures.into_iter().take(FAILURES_SHOWN).collect(),
         short_links: short_links.len() - skipped,
@@ -232,8 +242,11 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
         // The state stays, so a second run sends them.
         return Ok(outcome);
     }
+    // The state stays after a clean run too, so importing the same address
+    // again skips the files still in history.
     if outcome.progress.failed == 0 {
-        file.clear();
+        state.finished = true;
+        file.save(&state);
     }
     Ok(outcome)
 }

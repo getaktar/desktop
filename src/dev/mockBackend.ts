@@ -1383,6 +1383,7 @@ export function installMockBackend(route: string) {
               imported,
               failed: 0,
               total,
+              alreadyImported: 0,
               cancelled: mockImportCancelled,
               failures: [],
               shortLinks: request.service === "zipline" ? 1 : 0,
