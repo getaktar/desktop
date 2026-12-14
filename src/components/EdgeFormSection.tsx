@@ -91,7 +91,7 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
                 {t("Save this destination first, then set up Aktar Edge.")}
               </Text>
             )}
-            {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && (
+            {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && !destination.publicBaseURL.trim() && (
               <Text size={200}>{movedAwayText(destination, destinations, moveState.targetId, t)}</Text>
             )}
           </>
