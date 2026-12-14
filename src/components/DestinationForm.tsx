@@ -589,6 +589,21 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
     if (!initial && pickedPreset === "pcloud") setBucket(defaultPcloudFolder);
   }, [open, existing, prefilled]);
 
+  // The saved destination as it is now: an Edge sheet opened from this
+  // form (Move and Keep Links) can make another destination the default
+  // and take this one's Public Base URL. The header follows, and the field
+  // takes the new address so Save doesn't put the old one back.
+  const saved = existing ? (allDestinations.find((destination) => destination.id === existing.id) ?? existing) : null;
+  const savedPublicBaseURL = useRef(existing?.publicBaseURL ?? null);
+  useEffect(() => {
+    savedPublicBaseURL.current = existing?.publicBaseURL ?? null;
+  }, [open, existing]);
+  useEffect(() => {
+    if (!saved || savedPublicBaseURL.current === null || saved.publicBaseURL === savedPublicBaseURL.current) return;
+    savedPublicBaseURL.current = saved.publicBaseURL;
+    setPublicBaseURL(saved.publicBaseURL);
+  }, [saved?.publicBaseURL]);
+
   // The custom uploader's problem, as the Rust side sees it (the https
   // rule, the templates' syntax).
   useEffect(() => {
@@ -797,7 +812,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
     objectPathTemplate: objectPathTemplate.trim() || defaultObjectPathTemplate,
     forcePathStyle: isS3 && forcePathStyle,
     s3Provider: preset === "customS3" ? (pickedProvider?.id ?? null) : null,
-    isDefault: existing?.isDefault ?? false,
+    isDefault: saved?.isDefault ?? false,
     outputMode,
     expiryDays,
     temporaryLink,
@@ -1173,7 +1188,7 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
                 <div>
                   <Text weight="semibold">{name.trim() || (existing ? t("Edit Destination") : t("Add Destination"))}</Text>
                   <Text size={200} className="secondary">
-                    {existing?.isDefault ? `${providerName(preset, t)} · ${t("default destination")}` : providerName(preset, t)}
+                    {saved?.isDefault ? `${providerName(preset, t)} · ${t("default destination")}` : providerName(preset, t)}
                   </Text>
                 </div>
               </div>
