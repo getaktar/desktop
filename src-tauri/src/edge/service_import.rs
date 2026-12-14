@@ -326,6 +326,42 @@ pub fn chibisafe_page(json: &Value, base: &str) -> (Vec<ImportItem>, usize) {
     (items, total)
 }
 
+/// chibisafe v7's listing (`GET /api/v1/files`) from `offset`. Tried
+/// first; a 404 there means v6 (`files_path`).
+pub fn chibisafe_v7_path(offset: usize) -> String {
+    format!("/api/v1/files?limit=50&offset={offset}")
+}
+
+/// One page of chibisafe v7's `GET /api/v1/files`: its files and how many
+/// there are in all. There's no `url`: a file's link is `<base>/<filename>`;
+/// its name `fileMetadata.originalFilename`, else `filename`.
+pub fn chibisafe_v7_page(json: &Value, base: &str) -> (Vec<ImportItem>, usize) {
+    let items: Vec<ImportItem> = json["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            let id = id_of(&file["uuid"])?;
+            let name = text(&file["filename"])?;
+            let metadata = &file["fileMetadata"];
+            let url = format!("{base}{}", encode_old_path(&format!("/{name}")));
+            Some(ImportItem {
+                source_id: id,
+                file_name: text(&metadata["originalFilename"]).unwrap_or(name).to_string(),
+                size: count(&metadata["size"]),
+                content_type: text(&metadata["mimeType"]).map(str::to_string),
+                created_at: text(&file["createdAt"]).and_then(parse_service_date),
+                views: None,
+                download: Download::Url(url.clone()),
+                published: None,
+                old_urls: vec![url],
+            })
+        })
+        .collect();
+    let total = count(&json["count"]).map_or(items.len(), |total| total as usize);
+    (items, total)
+}
+
 /// A short link skipped because its destination isn't https (the Worker
 /// takes https targets only).
 #[cfg(test)]
@@ -467,6 +503,8 @@ pub fn storage_file(folder: &Path, storage_path: &str) -> Option<PathBuf> {
 /// back the parsed JSON.
 pub(crate) trait ServiceApi: Sync {
     async fn get_json(&self, path: &str) -> Result<Value, String>;
+    /// `get_json`, with None when the service answers 404.
+    async fn get_json_unless_missing(&self, path: &str) -> Result<Option<Value>, String>;
 }
 
 /// Stops a listing that never ends.
@@ -475,6 +513,11 @@ const MAX_PAGES: usize = 10_000;
 /// Every file of Zipline or chibisafe, page by page as the vectors'
 /// requests have it; `listed` hears how many so far.
 pub(crate) async fn list_items<A: ServiceApi>(service: ImportService, base: &str, api: &A, listed: &(dyn Fn(usize) + Sync)) -> Result<Vec<ImportItem>, String> {
+    if service == ImportService::Chibisafe {
+        if let Some(items) = chibisafe_v7_items(base, api, listed).await? {
+            return Ok(items);
+        }
+    }
     let mut items: Vec<ImportItem> = Vec::new();
     let mut seen = HashSet::new();
     for page in 1..=MAX_PAGES {
@@ -495,6 +538,34 @@ pub(crate) async fn list_items<A: ServiceApi>(service: ImportService, base: &str
         }
     }
     Ok(items)
+}
+
+/// chibisafe v7's files, by offset until its `count`; None when the first
+/// request answers 404 (a v6 server, which `list_items` reads instead).
+async fn chibisafe_v7_items<A: ServiceApi>(base: &str, api: &A, listed: &(dyn Fn(usize) + Sync)) -> Result<Option<Vec<ImportItem>>, String> {
+    let mut items: Vec<ImportItem> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut offset = 0;
+    for request in 0..MAX_PAGES {
+        let path = chibisafe_v7_path(offset);
+        let json = if request == 0 {
+            match api.get_json_unless_missing(&path).await? {
+                Some(json) => json,
+                None => return Ok(None),
+            }
+        } else {
+            api.get_json(&path).await?
+        };
+        let (found, total) = chibisafe_v7_page(&json, base);
+        let returned = json["results"].as_array().map_or(0, Vec::len);
+        items.extend(found.into_iter().filter(|item| seen.insert(item.source_id.clone())));
+        listed(items.len());
+        offset += returned;
+        if returned == 0 || offset >= total {
+            break;
+        }
+    }
+    Ok(Some(items))
 }
 
 // MARK: - State
@@ -891,16 +962,42 @@ mod tests {
         }
     }
 
+    /// `pages` by page number; `v7` (chibisafe v7) by request, or None
+    /// for a v6 server that answers 404 there.
     struct FakeApi {
         pages: Vec<Value>,
+        v7: Option<Vec<Value>>,
         asked: Mutex<Vec<String>>,
+    }
+
+    impl FakeApi {
+        fn v6(pages: Vec<Value>) -> Self {
+            FakeApi { pages, v7: None, asked: Mutex::new(Vec::new()) }
+        }
+
+        fn v7(pages: Vec<Value>) -> Self {
+            FakeApi { pages: Vec::new(), v7: Some(pages), asked: Mutex::new(Vec::new()) }
+        }
     }
 
     impl ServiceApi for FakeApi {
         async fn get_json(&self, path: &str) -> Result<Value, String> {
-            self.asked.lock().unwrap().push(path.to_string());
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(path.to_string());
+            if path.starts_with("/api/v1/files") {
+                let request = asked.iter().filter(|earlier| earlier.starts_with("/api/v1/files")).count();
+                return self.v7.as_ref().and_then(|pages| pages.get(request - 1)).cloned().ok_or_else(|| "no such page".to_string());
+            }
             let page: usize = path.split("page=").nth(1).and_then(|rest| rest.split('&').next()).and_then(|page| page.parse().ok()).unwrap_or(1);
             self.pages.get(page - 1).cloned().ok_or_else(|| "no such page".to_string())
+        }
+
+        async fn get_json_unless_missing(&self, path: &str) -> Result<Option<Value>, String> {
+            if path.starts_with("/api/v1/files") && self.v7.is_none() {
+                self.asked.lock().unwrap().push(path.to_string());
+                return Ok(None);
+            }
+            self.get_json(path).await.map(Some)
         }
     }
 
@@ -911,19 +1008,50 @@ mod tests {
             let entry = &vectors[key];
             let base = entry["base"].as_str().unwrap();
             assert_eq!(auth_header(service), entry["auth"]["header"].as_str().unwrap());
-            let api = FakeApi { pages: entry["input"]["files"].as_array().unwrap().clone(), asked: Mutex::new(Vec::new()) };
+            let api = FakeApi::v6(entry["input"]["files"].as_array().unwrap().clone());
             let items = list_items(service, base, &api, &|_| {}).await.unwrap();
             let written: Vec<Value> = items.iter().map(as_json).collect();
             assert_eq!(Value::Array(written), entry["expected"]["items"], "{key}");
-            // The pages it asked for, as the vectors' requests have them.
+            // The pages it asked for, as the vectors' requests have them:
+            // chibisafe's v7 listing first, which a v6 server answers 404.
             let pattern = entry["requests"]["files"].as_str().unwrap();
-            let expected: Vec<String> = (1..=api.pages.len()).map(|page| pattern.replace("<n>", &page.to_string())).collect();
+            let mut expected: Vec<String> = (1..=api.pages.len()).map(|page| pattern.replace("<n>", &page.to_string())).collect();
+            if service == ImportService::Chibisafe {
+                expected.insert(0, entry["requests"]["v7Files"].as_str().unwrap().replace("<offset>", "0"));
+            }
             assert_eq!(*api.asked.lock().unwrap(), expected);
             if service == ImportService::Zipline {
                 let raw = entry["requests"]["raw"].as_str().unwrap();
                 assert_eq!(items[0].download, Download::Url(format!("{base}{}", raw.replace("<id>", "cm1a"))));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn chibisafe_v7_matches_the_vectors() {
+        let entry = &vectors()["chibisafe"];
+        let base = entry["base"].as_str().unwrap();
+        let v7 = &entry["v7"];
+        let api = FakeApi::v7(v7["input"]["files"].as_array().unwrap().clone());
+        let items = list_items(ImportService::Chibisafe, base, &api, &|_| {}).await.unwrap();
+        let written: Vec<Value> = items.iter().map(as_json).collect();
+        assert_eq!(Value::Array(written), v7["expected"]["items"]);
+        let asked: Vec<Value> = api.asked.lock().unwrap().iter().map(|path| Value::String(path.clone())).collect();
+        assert_eq!(Value::Array(asked), v7["expected"]["requests"]);
+        assert_eq!(chibisafe_v7_path(0), entry["requests"]["v7Files"].as_str().unwrap().replace("<offset>", "0"));
+    }
+
+    #[tokio::test]
+    async fn chibisafe_v7_pages_by_offset_until_its_count() {
+        let file = |uuid: &str| json!({ "uuid": uuid, "filename": format!("{uuid}.png"), "fileMetadata": { "originalFilename": null, "size": 1, "mimeType": "image/png" } });
+        let first: Vec<Value> = (0..50).map(|index| file(&format!("a{index}"))).collect();
+        let api = FakeApi::v7(vec![json!({ "count": 52, "results": first }), json!({ "count": 52, "results": [file("b0"), file("b1")] })]);
+        let listed = Mutex::new(Vec::new());
+        let items = list_items(ImportService::Chibisafe, "https://safe.example.com", &api, &|count| listed.lock().unwrap().push(count)).await.unwrap();
+        assert_eq!(items.len(), 52);
+        assert_eq!(*api.asked.lock().unwrap(), ["/api/v1/files?limit=50&offset=0", "/api/v1/files?limit=50&offset=50"]);
+        assert_eq!(*listed.lock().unwrap(), [50, 52]);
+        assert_eq!(items[51].old_urls, ["https://safe.example.com/b1.png"]);
     }
 
     #[test]

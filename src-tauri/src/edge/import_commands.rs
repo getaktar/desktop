@@ -287,6 +287,13 @@ impl HttpService {
     /// address, the service's refusals worded for the app.
     async fn get(&self, url: &str, json: bool) -> Result<reqwest::Response, String> {
         let name = self.service.name();
+        self.get_unless_missing(url, json, false).await?.ok_or_else(|| t!("{0} answered with HTTP {1}.", name, 404))
+    }
+
+    /// `get`, with None for a 404 when `missing_ok` (chibisafe v6 has no
+    /// v7 listing).
+    async fn get_unless_missing(&self, url: &str, json: bool, missing_ok: bool) -> Result<Option<reqwest::Response>, String> {
+        let name = self.service.name();
         let mut current = url::Url::parse(url).map_err(|_| t!("This address doesn’t answer like {0}.", name))?;
         for _ in 0..=MAX_REDIRECTS {
             let mut request = self.client.get(current.clone());
@@ -309,10 +316,13 @@ impl HttpService {
             if status.as_u16() == 401 || status.as_u16() == 403 {
                 return Err(t!("{0} refused the API token.", name));
             }
+            if missing_ok && status.as_u16() == 404 {
+                return Ok(None);
+            }
             if !status.is_success() {
                 return Err(t!("{0} answered with HTTP {1}.", name, status.as_u16()));
             }
-            return Ok(response);
+            return Ok(Some(response));
         }
         Err(t!("{0} couldn’t be reached. {1}", name, "").trim().to_string())
     }
@@ -334,11 +344,24 @@ impl HttpService {
     }
 }
 
+impl HttpService {
+    async fn json_of(&self, response: reqwest::Response) -> Result<Value, String> {
+        let bytes = response.bytes().await.map_err(|error| t!("{0} couldn’t be reached. {1}", self.service.name(), error.without_url()).trim().to_string())?;
+        serde_json::from_slice(&bytes).map_err(|_| t!("This address doesn’t answer like {0}.", self.service.name()))
+    }
+}
+
 impl import::ServiceApi for HttpService {
     async fn get_json(&self, path: &str) -> Result<Value, String> {
         let response = self.get(&format!("{}{path}", self.base), true).await?;
-        let bytes = response.bytes().await.map_err(|error| t!("{0} couldn’t be reached. {1}", self.service.name(), error.without_url()).trim().to_string())?;
-        serde_json::from_slice(&bytes).map_err(|_| t!("This address doesn’t answer like {0}.", self.service.name()))
+        self.json_of(response).await
+    }
+
+    async fn get_json_unless_missing(&self, path: &str) -> Result<Option<Value>, String> {
+        match self.get_unless_missing(&format!("{}{path}", self.base), true, true).await? {
+            Some(response) => self.json_of(response).await.map(Some),
+            None => Ok(None),
+        }
     }
 }
 
@@ -520,7 +543,7 @@ mod tests {
             "/api/files" => Reply::json(200, r#"{"files":[],"count":0}"#),
             "/file.bin" => Reply { status: 302, content_type: "text/plain", body: String::new(), headers: vec![("Location".into(), "http://localhost:1/never".into())] },
             "/raw.bin" => Reply::text(200, "hello"),
-            "/locked" => Reply::json(401, "{}"),
+            "/locked" | "/api/v1/locked" => Reply::json(401, "{}"),
             "/html" => Reply::text(200, "<html>"),
             _ => Reply::json(404, "{}"),
         })
@@ -540,6 +563,15 @@ mod tests {
         let sent = requests(&log);
         assert!(sent.iter().all(|request| request.header("x-api-key") == Some("secret-token")));
         assert_eq!(sent[0].header("accept"), Some("application/json"));
+
+        // chibisafe v7: the key in x-api-key only, never Authorization; a
+        // refused key says so, and v6's 404 on the v7 listing is no error.
+        let before = requests(&log).len();
+        assert_eq!(api.get_json_unless_missing("/api/v1/locked").await.unwrap_err(), t!("{0} refused the API token.", "chibisafe"));
+        assert_eq!(api.get_json_unless_missing("/api/v1/files?limit=50&offset=0").await.unwrap(), None);
+        for request in &requests(&log)[before..] {
+            assert_eq!((request.header("x-api-key"), request.header("authorization")), (Some("secret-token"), None));
+        }
 
         // Zipline's header, and none for another host.
         let zipline = HttpService::new(ImportService::Zipline, &base, "zip-token").unwrap();
