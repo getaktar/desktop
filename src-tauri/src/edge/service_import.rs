@@ -623,8 +623,9 @@ pub struct ImportState {
     /// The last run went through every file with none failed and wasn't
     /// stopped. The state is kept after that too (so importing the same
     /// address again skips files still in history); this only tells the
-    /// sheet not to say an earlier import stopped.
-    #[serde(default)]
+    /// sheet not to say an earlier import stopped. Written only when true
+    /// (`finished?: true`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub finished: bool,
 }
 
@@ -1472,7 +1473,7 @@ mod tests {
         state.counted.push("a".into());
         let bytes = serde_json::to_vec(&state).unwrap();
         let written: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(written, json!({ "service": "xbackbone", "base": "https://xbb.example.com", "targetId": "DEST", "done": { "a": "https://n/a" }, "keys": { "a": "a.png" }, "counted": ["a"], "finished": false }));
+        assert_eq!(written, json!({ "service": "xbackbone", "base": "https://xbb.example.com", "targetId": "DEST", "done": { "a": "https://n/a" }, "keys": { "a": "a.png" }, "counted": ["a"] }));
         assert_eq!(decode_state(&bytes), Some(state.clone()));
         // An older state without keys or counted, and stray values.
         let older = decode_state(br#"{"service":"zipline","base":"https://z","targetId":"T","done":{"x":"https://n/x","y":5}}"#).unwrap();
@@ -1492,7 +1493,10 @@ mod tests {
         file.save(&state);
         assert!(folder.join(state_file_name(ImportService::Zipline, "https://zip.example.com")).is_file());
         assert_eq!(file.load(), Some(state));
-        // A finished import's state reads back as finished.
+        // A finished import's state says so, and reads back as finished.
+        let mut finished = ImportState::new(ImportService::Zipline, "https://z", "T");
+        finished.finished = true;
+        assert_eq!(serde_json::to_value(&finished).unwrap()["finished"], json!(true));
         assert!(decode_state(br#"{"service":"zipline","base":"https://z","targetId":"T","done":{},"finished":true}"#).unwrap().finished);
         let _ = std::fs::remove_dir_all(&folder);
     }
