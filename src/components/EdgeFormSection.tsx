@@ -237,14 +237,14 @@ function EdgeNotifications({ destinationId, notify, sendTo }: { destinationId: s
   const saved = { firstView: notify?.firstView !== false, limit: notify?.limit !== false, comments: notify?.comments !== false };
   const [toggles, setToggles] = useState(saved);
   const [url, setUrl] = useState(sendTo?.url ?? "");
-  const [format, setFormat] = useState<EdgeSendFormat>(sendTo?.format ?? "ntfy");
-  const [savedSendTo, setSavedSendTo] = useState({ url: sendTo?.url ?? "", format: sendTo?.format ?? "ntfy" });
+  const [format, setFormat] = useState<EdgeSendFormat>(sendTo?.format ?? "json");
+  const [savedSendTo, setSavedSendTo] = useState({ url: sendTo?.url ?? "", format: sendTo?.format ?? "json" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setUrl(sendTo?.url ?? "");
-    setFormat(sendTo?.format ?? "ntfy");
-    setSavedSendTo({ url: sendTo?.url ?? "", format: sendTo?.format ?? "ntfy" });
+    setFormat(sendTo?.format ?? "json");
+    setSavedSendTo({ url: sendTo?.url ?? "", format: sendTo?.format ?? "json" });
   }, [sendTo?.url, sendTo?.format]);
   useEffect(() => setToggles(saved), [saved.firstView, saved.limit, saved.comments]);
 
@@ -271,7 +271,7 @@ function EdgeNotifications({ destinationId, notify, sendTo }: { destinationId: s
       <Checkbox label={t("New comment")} checked={toggles.comments} disabled={busy} onChange={(_, data) => toggle("comments", !!data.checked)} />
       <Field label={t("Also send to")} hint={t("Aktar Edge sends these notifications there too, also while Aktar is closed.")}>
         <div className="inline-row">
-          <Input className="grow" value={url} placeholder="https://ntfy.sh/your-topic" spellCheck={false} disabled={busy} onChange={(_, data) => setUrl(data.value)} />
+          <Input className="grow" value={url} placeholder={format === "ntfy" ? "https://ntfy.sh/your-topic" : "https://example.com/webhook"} spellCheck={false} disabled={busy} onChange={(_, data) => setUrl(data.value)} />
           <Select value={format} disabled={busy} aria-label={t("Format")} onChange={(_, data) => setFormat(data.value as EdgeSendFormat)}>
             <option value="ntfy">ntfy</option>
             <option value="json">{t("Webhook (JSON)")}</option>

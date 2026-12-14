@@ -222,7 +222,17 @@ pub struct SendTo {
 
 impl SendTo {
     fn new(config: &admin::Config) -> Self {
-        Self { url: config.notify_url.clone(), format: config.notify_format.clone().filter(|format| format == "json").unwrap_or_else(|| "ntfy".into()) }
+        Self { url: config.notify_url.clone(), format: send_format(config.notify_format.as_deref()).into() }
+    }
+}
+
+/// The Worker's format for "Also send to": `json` unless it says `ntfy`,
+/// as the Worker itself defaults (src/config.ts).
+fn send_format(format: Option<&str>) -> &'static str {
+    if format == Some("ntfy") {
+        "ntfy"
+    } else {
+        "json"
     }
 }
 
@@ -678,6 +688,14 @@ pub fn remember_version(core: &SharedCore, id: &str, version: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn also_send_to_defaults_to_json_like_the_worker() {
+        assert_eq!(send_format(None), "json");
+        assert_eq!(send_format(Some("json")), "json");
+        assert_eq!(send_format(Some("ntfy")), "ntfy");
+        assert_eq!(send_format(Some("other")), "json");
+    }
 
     #[test]
     fn config_fields_follow_the_toggles() {
