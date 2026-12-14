@@ -1672,7 +1672,7 @@
   "One per file": "Her dosya için bir tane",
   "One-time link": "Tek seferlik bağlantı",
   "One-time link: it stops working after the first download.": "Tek seferlik bağlantı: ilk indirmeden sonra çalışmaz.",
-  "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": "Yalnızca Edge bağlantıları ve paylaşım sayfaları sayılır. Bu dosyanın kendi bağlantısı doğrudan bucket’a gidiyor.",
+  "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": "Yalnızca Edge bağlantıları ve paylaşım sayfaları sayılır. Bu dosyanın kendi bağlantısı doğrudan bucket’a gider.",
   "Only available when the original file stays in the folder.": "Yalnızca asıl dosya klasörde kaldığında kullanılabilir.",
   "Only destinations that encrypt too can hold copies of encrypted files.": "Şifreli dosyaların kopyalarını yalnızca şifreleme de yapan hedefler tutabilir.",
   "Only failures": "Yalnızca hatalar",

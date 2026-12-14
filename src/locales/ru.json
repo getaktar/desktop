@@ -1672,7 +1672,7 @@
   "One per file": "Одно на файл",
   "One-time link": "Одноразовая ссылка",
   "One-time link: it stops working after the first download.": "Одноразовая ссылка: перестаёт работать после первой загрузки.",
-  "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": "Учитываются только ссылки Edge и страницы для обмена. Собственная ссылка этого файла ведёт прямо в бакет.",
+  "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": "Учитываются только ссылки Edge и страницы для отправки. Собственная ссылка этого файла ведёт прямо в бакет.",
   "Only available when the original file stays in the folder.": "Доступно, только если исходный файл остается в папке.",
   "Only destinations that encrypt too can hold copies of encrypted files.": "Копии зашифрованных файлов могут хранить только места назначения, которые тоже шифруют.",
   "Only failures": "Только ошибки",

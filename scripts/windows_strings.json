@@ -28589,20 +28589,20 @@
     "ko": "파일 {0}개를 가져왔습니다. 실패 {1}개."
   },
   "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": {
-    "tr": "Yalnızca Edge bağlantıları ve paylaşım sayfaları sayılır. Bu dosyanın kendi bağlantısı doğrudan bucket’a gidiyor.",
-    "de": "Nur Edge-Links und Freigabeseiten werden gezählt. Der eigene Link dieser Datei geht direkt zum Bucket.",
+    "tr": "Yalnızca Edge bağlantıları ve paylaşım sayfaları sayılır. Bu dosyanın kendi bağlantısı doğrudan bucket’a gider.",
+    "de": "Gezählt werden nur Edge-Links und Freigabeseiten. Der eigene Link dieser Datei geht direkt zum Bucket.",
     "fr": "Seuls les liens Edge et les pages de partage sont comptés. Le lien propre à ce fichier va directement au bucket.",
     "es": "Solo se cuentan los enlaces de Edge y las páginas para compartir. El enlace propio de este archivo va directamente al bucket.",
     "pt-BR": "Só links do Edge e páginas de compartilhamento são contados. O link próprio deste arquivo vai direto para o bucket.",
-    "it": "Vengono conteggiati solo i link Edge e le pagine di condivisione. Il link proprio di questo file va direttamente al bucket.",
+    "it": "Vengono conteggiati solo i link Edge e le pagine di condivisione. Il link di questo file va direttamente al bucket.",
     "nl": "Alleen Edge-links en deelpagina’s worden geteld. De eigen link van dit bestand gaat rechtstreeks naar de bucket.",
     "pl": "Liczone są tylko linki Edge i strony udostępniania. Własny link tego pliku prowadzi prosto do bucketu.",
-    "ru": "Учитываются только ссылки Edge и страницы для обмена. Собственная ссылка этого файла ведёт прямо в бакет.",
+    "ru": "Учитываются только ссылки Edge и страницы для отправки. Собственная ссылка этого файла ведёт прямо в бакет.",
     "uk": "Враховуються лише посилання Edge і сторінки для поширення. Власне посилання цього файлу веде прямо до бакета.",
     "id": "Hanya tautan Edge dan halaman berbagi yang dihitung. Tautan file ini sendiri langsung menuju bucket.",
     "vi": "Chỉ liên kết Edge và trang chia sẻ được đếm. Liên kết riêng của tệp này đi thẳng tới bucket.",
     "ja": "カウントされるのは Edge リンクと共有ページだけです。このファイル自体のリンクはバケットへ直接アクセスします。",
-    "zh-Hans": "只统计 Edge 链接和共享页面。此文件自身的链接直接指向存储桶。",
+    "zh-Hans": "只统计 Edge 链接和分享页面。此文件自身的链接直接指向存储桶。",
     "zh-Hant": "只計算 Edge 連結和分享頁面。此檔案本身的連結直接指向儲存貯體。",
     "ko": "Edge 링크와 공유 페이지만 집계됩니다. 이 파일 자체의 링크는 버킷으로 바로 연결됩니다."
   }

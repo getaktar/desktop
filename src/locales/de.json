@@ -1672,7 +1672,7 @@
   "One per file": "Eine pro Datei",
   "One-time link": "Einmal-Link",
   "One-time link: it stops working after the first download.": "Einmal-Link: Er funktioniert nach dem ersten Download nicht mehr.",
-  "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": "Nur Edge-Links und Freigabeseiten werden gezählt. Der eigene Link dieser Datei geht direkt zum Bucket.",
+  "Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.": "Gezählt werden nur Edge-Links und Freigabeseiten. Der eigene Link dieser Datei geht direkt zum Bucket.",
   "Only available when the original file stays in the folder.": "Nur verfügbar, wenn die Originaldatei im Ordner bleibt.",
   "Only destinations that encrypt too can hold copies of encrypted files.": "Nur Ziele, die ebenfalls verschlüsseln, können Kopien verschlüsselter Dateien aufnehmen.",
   "Only failures": "Nur Fehler",
