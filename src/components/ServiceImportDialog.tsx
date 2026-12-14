@@ -390,7 +390,10 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
                         : t("{0} short links aren’t https addresses and were skipped.", number(outcome.skippedShortLinks))}
                     </Text>
                   )}
-                  {outcome.hosts.map((host) => (
+                  {/* The old hosts and the note to point them at Cloudflare only
+                      when the old links went to the target's Aktar Edge; without
+                      Edge the redirect map below is the way. */}
+                  {edgeSent && target?.edge && outcome.hosts.map((host) => (
                     <div key={host} className="cloudflare-section">
                       <Text>
                         {t("Old links")}: <span className="mono">{host}</span>
@@ -398,7 +401,7 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
                       <Text size={200} className="secondary">
                         {t("Point {0} at Cloudflare and add it to Edge to keep the old links working.", host)}
                       </Text>
-                      {edgeSent && routeEdge && target && (
+                      {routeEdge && target.edge?.mode === "route" && (
                         <div>
                           <Button icon={<GlobeRegular />} onClick={() => setAddingHost(host)}>
                             {t("Add {0} to Edge…", host)}
