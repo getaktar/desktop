@@ -1055,6 +1055,20 @@ mod tests {
         assert_eq!(redirect_map(&entries, RedirectMapFormat::Nginx), entry["nginx"].as_str().unwrap());
     }
 
+    #[test]
+    fn redirect_map_file_names_are_kept_by_the_save_dialog() {
+        let names: Vec<&str> = [RedirectMapFormat::Csv, RedirectMapFormat::Redirects, RedirectMapFormat::Nginx].iter().map(|format| format.file_name()).collect();
+        assert_eq!(names, ["redirects.csv", "_redirects", "redirects.nginx.conf"]);
+        // A filter's extension is the name's own, so the dialog adds none;
+        // `_redirects` has no filter at all.
+        for format in [RedirectMapFormat::Csv, RedirectMapFormat::Redirects, RedirectMapFormat::Nginx] {
+            match format.filter() {
+                Some((_, extensions)) => assert!(extensions.iter().any(|extension| format.file_name().ends_with(&format!(".{extension}"))), "{}", format.file_name()),
+                None => assert!(!format.file_name().contains('.')),
+            }
+        }
+    }
+
     fn zipline_items() -> (Vec<ImportItem>, Vec<ShortLink>) {
         let entry = &vectors()["zipline"];
         let mut items = Vec::new();
