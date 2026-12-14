@@ -420,6 +420,20 @@ impl Default for Polling {
     }
 }
 
+/// Step 2: the destination's edge key when it has one, else a new one
+/// handed to `store` (the secure store under the destination's id) right
+/// away, before the upload. A setup that fails after the upload and is
+/// run again then uses the key of the Worker already deployed: Cloudflare
+/// can keep serving that upload for a while, and another key gets 401.
+pub fn setup_key(stored: Option<String>, store: impl FnOnce(&str) -> Result<(), String>) -> Result<String, String> {
+    if let Some(key) = stored.filter(|key| super::is_edge_key(key)) {
+        return Ok(key);
+    }
+    let key = super::new_edge_key();
+    store(&key)?;
+    Ok(key)
+}
+
 pub struct Installer {
     pub cloudflare: Cloudflare,
     pub polling: Polling,
@@ -644,6 +658,26 @@ mod tests {
         assert_eq!(boundary.len(), "aktar-edge-".len() + 24);
         assert!(boundary.starts_with("aktar-edge-"));
         assert_ne!(boundary, new_boundary());
+    }
+
+    #[test]
+    fn a_new_key_is_stored_before_anything_is_uploaded() {
+        // A stored key is used as it is, nothing stored again.
+        let kept = setup_key(Some("edge_kept-key-0000000000".into()), |_| panic!("stored again")).unwrap();
+        assert_eq!(kept, "edge_kept-key-0000000000");
+        // None, or one that isn't a key: a new one, stored first.
+        for stored in [None, Some(String::new()), Some("not a key".to_string())] {
+            let mut saved = None;
+            let key = setup_key(stored, |key| {
+                saved = Some(key.to_string());
+                Ok(())
+            })
+            .unwrap();
+            assert!(crate::edge::is_edge_key(&key));
+            assert_eq!(saved.as_deref(), Some(key.as_str()));
+        }
+        // A store that fails stops the setup before the upload.
+        assert_eq!(setup_key(None, |_| Err("no store".into())).unwrap_err(), "no store");
     }
 
     #[test]

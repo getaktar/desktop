@@ -98,13 +98,26 @@ pub async fn edge_install(core: Core<'_>, destination_id: String, token: String,
         None
     };
     let report = progress(&core);
-    let key = credentials::load_edge_key(&destination.id);
-    let installed = installer.install(&destination, &plan, key, self_origin, &report).await?;
-    report(Stage::Save, StageState::Running);
-    let saved = save(&core, &destination.id, &installed);
-    report(Stage::Save, if saved.is_ok() { StageState::Done } else { StageState::Failed });
-    saved?;
-    Ok(SetupResult { url: installed.edge.url.clone(), version: installed.edge.version.clone(), mode: installed.edge.mode, turnstile: installed.turnstile })
+    // Step 2's key is in the secure store before the upload.
+    let key = installer::setup_key(credentials::load_edge_key(&destination.id), |key| credentials::save_edge_key(&destination.id, key).map_err(|error| error.to_string()))?;
+    let result = async {
+        let installed = installer.install(&destination, &plan, Some(key), self_origin, &report).await?;
+        report(Stage::Save, StageState::Running);
+        let saved = save(&core, &destination.id, &installed);
+        report(Stage::Save, if saved.is_ok() { StageState::Done } else { StageState::Failed });
+        saved.map(|()| installed)
+    }
+    .await;
+    match result {
+        Ok(installed) => Ok(SetupResult { url: installed.edge.url.clone(), version: installed.edge.version.clone(), mode: installed.edge.mode, turnstile: installed.turnstile }),
+        Err(error) => {
+            // Kept for the next run, unless the destination is gone.
+            if !core.destinations.all().iter().any(|saved| saved.id == destination.id) {
+                let _ = credentials::delete_edge_key(&destination.id);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// Step 7: the key, then the `edge` object.
