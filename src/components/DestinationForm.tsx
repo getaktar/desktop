@@ -708,9 +708,9 @@ export function DestinationForm({ open, existing, prefilled = null, initialPrese
       case "shortLinks":
         return capabilities.keys;
       case "edge":
-        // Set up for R2 (others come with moving buckets); shown wherever
-        // a saved one already has it.
-        return isS3 && (preset === "cloudflareR2" || Boolean(existing?.edge));
+        // Every S3-compatible destination: Set Up where it can be (R2, or
+        // another service on a domain of its own), else why not.
+        return isS3 || Boolean(existing?.edge);
       default:
         return true;
     }
