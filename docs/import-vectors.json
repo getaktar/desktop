@@ -148,6 +148,7 @@
       "value": "<token>"
     },
     "requests": {
+      "v7Files": "/api/v1/files?limit=50&offset=<offset>",
       "files": "/api/files?page=<n>&limit=50"
     },
     "input": {
@@ -205,6 +206,75 @@
         }
       ],
       "shortLinks": []
+    },
+    "versions": "v7 first: GET requests.v7Files; a 404 there means v6 (requests.files). Both answer 401 to a bad key.",
+    "v7": {
+      "input": {
+        "files": [
+          {
+            "count": 2,
+            "results": [
+              {
+                "uuid": "9a01",
+                "identifier": "Qw7rT",
+                "filename": "Qw7rT.png",
+                "createdAt": "2026-12-07T10:20:30.000Z",
+                "isOwner": true,
+                "fileMetadata": {
+                  "originalFilename": "screen shot.png",
+                  "size": 5120,
+                  "mimeType": "image/png",
+                  "hash": "x"
+                }
+              },
+              {
+                "uuid": "9a02",
+                "identifier": "Zz 9",
+                "filename": "Zz 9.txt",
+                "createdAt": "2026-12-08T00:00:00.000Z",
+                "isOwner": true,
+                "fileMetadata": {
+                  "originalFilename": null,
+                  "size": 12,
+                  "mimeType": "text/plain"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "requests": [
+          "/api/v1/files?limit=50&offset=0"
+        ],
+        "items": [
+          {
+            "sourceId": "9a01",
+            "fileName": "screen shot.png",
+            "size": 5120,
+            "contentType": "image/png",
+            "createdAt": 1796638830,
+            "views": null,
+            "download": "https://safe.example.com/Qw7rT.png",
+            "oldURLs": [
+              "https://safe.example.com/Qw7rT.png"
+            ]
+          },
+          {
+            "sourceId": "9a02",
+            "fileName": "Zz 9.txt",
+            "size": 12,
+            "contentType": "text/plain",
+            "createdAt": 1796688000,
+            "views": null,
+            "download": "https://safe.example.com/Zz%209.txt",
+            "oldURLs": [
+              "https://safe.example.com/Zz%209.txt"
+            ]
+          }
+        ],
+        "shortLinks": []
+      }
     }
   },
   "xbackbone": {
