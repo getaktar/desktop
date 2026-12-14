@@ -8,7 +8,7 @@
 //! The keys, dates and names come first, without any storage around them,
 //! so the tests can use them; then what the app does with them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
@@ -230,6 +230,9 @@ pub struct TrashItem {
     pub folder: String,
     /// "yyyy-MM-dd", the day of the delete (UTC).
     pub deleted_on: String,
+    /// When it was deleted (Unix milliseconds), from its history record
+    /// when this PC deleted it, so the list shows the local day.
+    pub deleted_at: Option<i64>,
     pub size: i64,
     pub days_left: i64,
     /// Its share pages in the same trash folder, deleted for good with it.
@@ -295,6 +298,18 @@ async fn list_trash(core: &SharedCore, destination: &DestinationConfig, storage:
     Ok(objects)
 }
 
+/// When each trash key's file was deleted, from the history records that
+/// went with it (the earliest, when several did).
+fn deleted_times(records: &[UploadRecord]) -> HashMap<&str, i64> {
+    let mut times: HashMap<&str, i64> = HashMap::new();
+    for record in records {
+        if let (Some(key), Some(at)) = (record.trash_key.as_deref(), record.trashed_at) {
+            times.entry(key).and_modify(|time| *time = (*time).min(at)).or_insert(at);
+        }
+    }
+    times
+}
+
 /// The Trash view's list: per destination with Trash on.
 pub async fn groups(core: &SharedCore) -> Vec<TrashGroup> {
     let now = crate::util::now_millis();
@@ -313,6 +328,8 @@ pub async fn groups(core: &SharedCore) -> Vec<TrashGroup> {
         };
         match listing {
             Ok(objects) => {
+                let trashed = core.history.trashed(&destination.id);
+                let deleted_at = deleted_times(&trashed);
                 group.all_keys = objects.iter().map(|object| object.key.clone()).collect();
                 group.items = listed(&objects)
                     .into_iter()
@@ -322,6 +339,7 @@ pub async fn groups(core: &SharedCore) -> Vec<TrashGroup> {
                         folder: entry.folder().to_string(),
                         deleted_on: entry.deleted_on.format("%Y-%m-%d").to_string(),
                         days_left: days_left(entry.deleted_on, now),
+                        deleted_at: deleted_at.get(entry.trash_key.as_str()).copied(),
                         original_key: entry.original_key,
                         trash_key: entry.trash_key,
                         size,
@@ -544,6 +562,25 @@ mod tests {
 
     fn day(text: &str) -> NaiveDate {
         NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    /// The list shows when this PC deleted a file (its local day), not the
+    /// trash folder's UTC day: 00:20 on Dec 15 in UTC+3 is Dec 14 in UTC.
+    #[test]
+    fn deleted_times_come_from_history() {
+        let at = millis("2026-12-14T21:20:00Z");
+        let key = key_for("a.png", at);
+        assert_eq!(key, ".aktar-trash/2026-12-14/a.png");
+        let mut first = crate::history::test_record("a.png", "image/png");
+        first.trash_key = Some(key.clone());
+        first.trashed_at = Some(at);
+        let mut second = first.clone();
+        second.trashed_at = Some(at + 1000);
+        let kept = crate::history::test_record("b.png", "image/png");
+        let records = [second, first, kept];
+        let times = deleted_times(&records);
+        assert_eq!(times.get(key.as_str()), Some(&at));
+        assert_eq!(times.len(), 1);
     }
 
     #[test]

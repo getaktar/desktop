@@ -130,8 +130,12 @@ export function TrashView({ active }: { active: boolean }) {
     await load();
   };
 
-  const deletedOn = (day: string) =>
-    new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+  // The local day when this PC deleted it; otherwise the trash folder's
+  // day, which is UTC.
+  const deletedOn = (item: TrashItem) =>
+    item.deletedAt != null
+      ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(item.deletedAt))
+      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${item.deletedOn}T00:00:00Z`));
 
   const isEmpty = groups.every((group) => group.items.length === 0 && !group.error);
 
@@ -201,7 +205,7 @@ export function TrashView({ active }: { active: boolean }) {
                       {item.name}
                     </Text>
                     <Text size={200} className="secondary" block>
-                      {[item.folder || "/", formatBytes(item.size, locale), `${t("Deleted")}: ${deletedOn(item.deletedOn)}`].join(" · ")}
+                      {[item.folder || "/", formatBytes(item.size, locale), `${t("Deleted")}: ${deletedOn(item)}`].join(" · ")}
                     </Text>
                     <Text size={200} className="secondary" block>
                       {item.daysLeft === 1 ? t("Deleted for good in 1 day") : t("Deleted for good in {0} days", item.daysLeft)}

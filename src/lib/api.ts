@@ -1285,6 +1285,8 @@ export interface TrashItem {
   folder: string;
   /** "yyyy-MM-dd", the day of the delete (UTC). */
   deletedOn: string;
+  /** Unix milliseconds, when this PC deleted it (from its history record). */
+  deletedAt?: number | null;
   size: number;
   daysLeft: number;
   /** Its share pages, deleted for good with it. */
