@@ -40,6 +40,7 @@ import { useI18n, type Translate } from "../lib/i18n";
 import { SetupStepper } from "./CloudflareSetupDialog";
 import { EdgeSetupDialog } from "./EdgeSetupDialog";
 import { dialogSubmit } from "../lib/forms";
+import { importSummary } from "../lib/importSummary";
 
 type Step = "setup" | "import" | "result";
 
@@ -367,7 +368,7 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
 
               {step === "result" && outcome && (
                 <DialogContent className="dialog-stack">
-                  <Text weight="semibold">{t("Imported {0} files, {1} failed, {2} short links.", number(outcome.imported), number(outcome.failed), number(outcome.shortLinks))}</Text>
+                  <Text weight="semibold">{importSummary(t, outcome.imported, outcome.failed, outcome.shortLinks, number)}</Text>
                   {outcome.skippedShortLinks > 0 && (
                     <Text size={200} className="secondary">
                       {outcome.skippedShortLinks === 1
