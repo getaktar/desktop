@@ -217,6 +217,7 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
   const progress: ServiceImportProgress | null = phase?.kind === "importing" ? phase : outcome;
   const fraction = progress && progress.total > 0 ? (progress.imported + progress.failed) / progress.total : undefined;
   const number = (value: number) => value.toLocaleString(locale);
+  const failedEarly = !running && !outcome && !!error;
   const edgeSent = outcome?.edge.kind === "sent";
   const routeEdge = outcome && outcome.edge.kind !== "none" ? outcome.edge.route : false;
 
@@ -337,7 +338,10 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
 
               {step === "import" && (
                 <DialogContent className="dialog-stack">
-                  {target && (
+                  {/* An import that failed before any file (a refused token,
+                      say) doesn't claim one is running: the dialog's own
+                      title stays, with the error alone. */}
+                  {target && !failedEarly && (
                     <Text weight="semibold">
                       {running ? t("Importing to {0}…", target.name) : outcome?.cancelled ? t("Import to {0} stopped", target.name) : outcome ? t("Import to {0} finished", target.name) : t("Importing to {0}…", target.name)}
                     </Text>
@@ -352,11 +356,13 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
                       </Text>
                     </>
                   )}
-                  <Text size={200} className="secondary">
-                    {outcome?.cancelled && !running
-                      ? t("The import was stopped. Import again with the same address: files already imported are skipped.")
-                      : t("Keep Aktar open while the files are imported. If it stops, import again with the same address: files already imported are skipped.")}
-                  </Text>
+                  {!failedEarly && (
+                    <Text size={200} className="secondary">
+                      {outcome?.cancelled && !running
+                        ? t("The import was stopped. Import again with the same address: files already imported are skipped.")
+                        : t("Keep Aktar open while the files are imported. If it stops, import again with the same address: files already imported are skipped.")}
+                    </Text>
+                  )}
                   {outcome?.failures.slice(0, 5).map((failure) => (
                     <Text key={failure.sourceId} size={200} className="text-error break">
                       {`${failure.fileName}: ${failure.message}`}
