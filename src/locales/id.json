@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "Suara dari file ini tidak dapat dibaca.",
   "The speech model didn’t download": "Model ucapan tidak berhasil diunduh",
   "The speech model didn’t download correctly. Try again.": "Model ucapan tidak terunduh dengan benar. Coba lagi.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "Penyimpanan menolak permintaan (HTTP {0}). Periksa ID Kunci Akses dan Kunci Akses Rahasia Anda.",
   "The sync data in {0} is damaged.": "Data sinkronisasi di {0} rusak.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "Data sinkronisasi rusak. Hapus data sinkronisasi lalu aktifkan sinkronisasi lagi.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "Tujuan sinkronisasi dihapus dari perangkat ini. Aktifkan sinkronisasi lagi untuk memilih yang lain.",

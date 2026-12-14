@@ -2578,6 +2578,7 @@
   "The sound couldn’t be read from this file.": "The sound couldn’t be read from this file.",
   "The speech model didn’t download": "The speech model didn’t download",
   "The speech model didn’t download correctly. Try again.": "The speech model didn’t download correctly. Try again.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.",
   "The sync data in {0} is damaged.": "The sync data in {0} is damaged.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "The sync data is damaged. Delete the sync data and turn sync on again.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "The sync destination was removed from this device. Turn sync on again to pick another.",

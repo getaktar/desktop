@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "無法讀取此檔案中的聲音。",
   "The speech model didn’t download": "語音模型未能下載",
   "The speech model didn’t download correctly. Try again.": "語音模型未正確下載。請再試一次。",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "儲存空間拒絕了請求 (HTTP {0})。請檢查你的存取金鑰 ID 和私密存取金鑰。",
   "The sync data in {0} is damaged.": "{0} 中的同步資料已損毀。",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "同步資料已損毀。請刪除同步資料並重新開啟同步。",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "同步目標已從此裝置中移除。請重新開啟同步以選擇其他目標。",

@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "Het geluid van dit bestand kan niet worden gelezen.",
   "The speech model didn’t download": "Het spraakmodel is niet gedownload",
   "The speech model didn’t download correctly. Try again.": "Het spraakmodel is niet goed gedownload. Probeer het opnieuw.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "De opslag heeft het verzoek geweigerd (HTTP {0}). Controleer je Access Key ID en Secret Access Key.",
   "The sync data in {0} is damaged.": "De synchronisatiegegevens in {0} zijn beschadigd.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "De synchronisatiegegevens zijn beschadigd. Verwijder ze en schakel de synchronisatie opnieuw in.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "De synchronisatiebestemming is van dit apparaat verwijderd. Schakel de synchronisatie opnieuw in om een andere te kiezen.",

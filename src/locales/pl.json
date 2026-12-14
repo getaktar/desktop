@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "Nie udało się odczytać dźwięku z tego pliku.",
   "The speech model didn’t download": "Nie udało się pobrać modelu mowy",
   "The speech model didn’t download correctly. Try again.": "Model mowy nie został poprawnie pobrany. Spróbuj ponownie.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "Magazyn odrzucił żądanie (HTTP {0}). Sprawdź Access Key ID i Secret Access Key.",
   "The sync data in {0} is damaged.": "Dane synchronizacji w {0} są uszkodzone.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "Dane synchronizacji są uszkodzone. Usuń je i włącz synchronizację ponownie.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "Miejsce synchronizacji zostało usunięte z tego urządzenia. Włącz synchronizację ponownie, aby wybrać inne.",

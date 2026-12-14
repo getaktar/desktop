@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "Bu dosyadaki ses okunamadı.",
   "The speech model didn’t download": "Konuşma modeli indirilemedi",
   "The speech model didn’t download correctly. Try again.": "Konuşma modeli düzgün indirilmedi. Yeniden dene.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "Depolama isteği reddetti (HTTP {0}). Access Key ID ve Secret Access Key değerlerini kontrol et.",
   "The sync data in {0} is damaged.": "{0} içindeki eşitleme verileri hasarlı.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "Eşitleme verileri hasarlı. Eşitleme verilerini silip eşitlemeyi yeniden aç.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "Eşitleme hedefi bu cihazdan kaldırıldı. Başka birini seçmek için eşitlemeyi yeniden aç.",

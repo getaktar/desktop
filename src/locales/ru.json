@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "Не удалось прочитать звук из этого файла.",
   "The speech model didn’t download": "Не удалось загрузить речевую модель",
   "The speech model didn’t download correctly. Try again.": "Речевая модель загрузилась с ошибкой. Попробуйте ещё раз.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "Хранилище отклонило запрос (HTTP {0}). Проверьте Access Key ID и Secret Access Key.",
   "The sync data in {0} is damaged.": "Данные синхронизации в {0} повреждены.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "Данные синхронизации повреждены. Удалите их и снова включите синхронизацию.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "Место синхронизации удалено с этого устройства. Снова включите синхронизацию, чтобы выбрать другое.",

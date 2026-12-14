@@ -176,6 +176,10 @@ pub enum StorageError {
     BucketNotFound(String),
     #[error("{}", t!("Connected successfully, but this key cannot upload files."))]
     AccessDenied,
+    /// S3: a refusal without an error code, such as the bodiless 400 R2
+    /// answers a HEAD bucket with when the Access Key ID is malformed.
+    #[error("{}", t!("The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.", .0))]
+    RequestRefused(u16),
     #[error("{}", t!("Upload interrupted. {0}", .0))]
     Network(String),
     /// A network failure outside an upload (listing, deleting, testing).
@@ -1438,12 +1442,22 @@ where
     if description.contains("accessdenied") || description.contains("forbidden") || status == Some(403) {
         return StorageError::AccessDenied;
     }
+    // No S3 error code: HEAD replies have no body, so R2 refusing a HEAD
+    // bucket signed with a malformed Access Key ID is only a bare 400.
+    if status == Some(400) && code.is_empty() {
+        return StorageError::RequestRefused(400);
+    }
+    // A bare status reads as the server's answer, not the SDK's
+    // "unhandled error" text.
+    let message = || match (error.message(), status) {
+        (Some(message), _) => message.to_string(),
+        (None, Some(status)) if code.is_empty() => t!("The server answered with HTTP {0}.", status),
+        (None, _) => readable(&error),
+    };
     match &error {
         SdkError::DispatchFailure(_) | SdkError::TimeoutError(_) => StorageError::Connection(readable(&error)),
-        _ if status.is_some_and(|status| status >= 500 || status == 429) => {
-            StorageError::Server(error.message().map(str::to_string).unwrap_or_else(|| readable(&error)))
-        }
-        _ => StorageError::Unknown(error.message().map(str::to_string).unwrap_or_else(|| readable(&error))),
+        _ if status.is_some_and(|status| status >= 500 || status == 429) => StorageError::Server(message()),
+        _ => StorageError::Unknown(message()),
     }
 }
 
@@ -1660,6 +1674,30 @@ mod tests {
         assert!(matches!(failure(400, "NotImplemented"), StorageError::LifecycleUnsupported));
         assert!(matches!(failure(400, "MalformedXML"), StorageError::Unknown(message) if message == "Details"));
         assert!(matches!(lifecycle_failure(500, "", "files"), StorageError::Unknown(message) if message == "HTTP 500"));
+    }
+
+    /// Test Connection against a server that answers every request with a
+    /// bare status and no body, the way R2 answers a HEAD bucket signed
+    /// with a malformed Access Key ID (400).
+    async fn bare_status_test(status: u16) -> (StorageError, Vec<String>) {
+        use test_server::{requests, serve, Reply};
+        let (endpoint, log) = serve(move |_| Reply::text(status, "")).await;
+        let provider = S3Provider::new(config(&endpoint, "photos", true), keys());
+        let error = provider.test_connection().await.err().unwrap_or_else(|| panic!("HTTP {status} passed the test"));
+        (error, requests(&log).into_iter().map(|request| request.method).collect())
+    }
+
+    #[tokio::test]
+    async fn bodiless_refusals_read_as_messages() {
+        let (refused, methods) = bare_status_test(400).await;
+        assert_eq!(methods, ["HEAD"], "nothing is sent after the HEAD fails");
+        assert!(matches!(refused, StorageError::RequestRefused(400)), "{refused:?}");
+        assert_eq!(refused.to_string(), "The storage refused the request (HTTP 400). Check your Access Key ID and Secret Access Key.");
+        assert!(matches!(bare_status_test(401).await.0, StorageError::InvalidCredentials));
+        assert!(matches!(bare_status_test(403).await.0, StorageError::AccessDenied));
+        assert!(matches!(bare_status_test(404).await.0, StorageError::BucketNotFound(bucket) if bucket == "photos"));
+        let other = bare_status_test(409).await.0;
+        assert_eq!(other.to_string(), "The server answered with HTTP 409.", "{other:?}");
     }
 
     fn keys() -> StorageCredentials {

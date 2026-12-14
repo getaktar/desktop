@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "Không thể đọc âm thanh từ tệp này.",
   "The speech model didn’t download": "Không tải được mô hình giọng nói",
   "The speech model didn’t download correctly. Try again.": "Mô hình giọng nói tải về không đúng. Hãy thử lại.",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "Bộ lưu trữ đã từ chối yêu cầu (HTTP {0}). Hãy kiểm tra Access Key ID và Secret Access Key.",
   "The sync data in {0} is damaged.": "Dữ liệu đồng bộ trong {0} bị hỏng.",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "Dữ liệu đồng bộ bị hỏng. Hãy xóa dữ liệu đồng bộ rồi bật lại đồng bộ.",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "Đích đồng bộ đã bị xóa khỏi thiết bị này. Hãy bật lại đồng bộ để chọn đích khác.",

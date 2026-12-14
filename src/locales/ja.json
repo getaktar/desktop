@@ -2576,6 +2576,7 @@
   "The sound couldn’t be read from this file.": "このファイルの音声を読み取れませんでした。",
   "The speech model didn’t download": "音声モデルをダウンロードできませんでした",
   "The speech model didn’t download correctly. Try again.": "音声モデルが正しくダウンロードされませんでした。もう一度お試しください。",
+  "The storage refused the request (HTTP {0}). Check your Access Key ID and Secret Access Key.": "ストレージがリクエストを拒否しました (HTTP {0})。アクセスキーIDとシークレットアクセスキーを確認してください。",
   "The sync data in {0} is damaged.": "{0} の同期データが破損しています。",
   "The sync data is damaged. Delete the sync data and turn sync on again.": "同期データが破損しています。同期データを削除して、もう一度同期をオンにしてください。",
   "The sync destination was removed from this device. Turn sync on again to pick another.": "同期先がこのデバイスから削除されました。別の同期先を選ぶには、もう一度同期をオンにしてください。",
