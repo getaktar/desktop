@@ -342,10 +342,16 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
                       {running ? t("Importing to {0}…", target.name) : outcome?.cancelled ? t("Import to {0} stopped", target.name) : outcome ? t("Import to {0} finished", target.name) : t("Importing to {0}…", target.name)}
                     </Text>
                   )}
-                  <ProgressBar thickness="medium" value={running && phase?.kind !== "importing" ? undefined : fraction} />
-                  <Text size={200} className="secondary">
-                    {progressLine()}
-                  </Text>
+                  {/* After an error before any file (a refused token, say) the
+                      listing's progress goes away and the error stays alone. */}
+                  {(running || progress) && (
+                    <>
+                      <ProgressBar thickness="medium" value={running && phase?.kind !== "importing" ? undefined : (fraction ?? (running ? undefined : 1))} />
+                      <Text size={200} className="secondary">
+                        {progressLine()}
+                      </Text>
+                    </>
+                  )}
                   <Text size={200} className="secondary">
                     {outcome?.cancelled && !running
                       ? t("The import was stopped. Import again with the same address: files already imported are skipped.")
