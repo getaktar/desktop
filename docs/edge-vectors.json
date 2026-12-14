@@ -3,8 +3,8 @@
   "worker": {
     "version": "1.0.0",
     "schema": 1,
-    "sha256": "cbe4b79f23b48ed2818b9437b6c48c6b1e1bbfe3b7b532684051d1d579674555",
-    "bytes": 73557,
+    "sha256": "aa7ee7be89138be5f63ec81a913a34a1b531ea90bd434ca828b6f408339e7b46",
+    "bytes": 73691,
     "compatibilityDate": "2026-12-01"
   },
   "edgeKey": "edge_test-vector-key-0000000000000000000000000000",
