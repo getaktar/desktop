@@ -172,9 +172,18 @@
               "type": "application/zip",
               "createdAt": "2024-08-10T00:00:00.000Z",
               "url": "https://cdn.safe.example.com/x9 y.zip"
+            },
+            {
+              "uuid": "7f1e",
+              "name": "k L.png",
+              "original": "internal.png",
+              "size": 3,
+              "type": "image/png",
+              "createdAt": "2024-08-11T00:00:00.000Z",
+              "url": "http://chibisafe_server:8000/k L.png"
             }
           ],
-          "count": 2
+          "count": 3
         }
       ]
     },
@@ -202,6 +211,18 @@
           "download": "https://cdn.safe.example.com/x9%20y.zip",
           "oldURLs": [
             "https://cdn.safe.example.com/x9%20y.zip"
+          ]
+        },
+        {
+          "sourceId": "7f1e",
+          "fileName": "internal.png",
+          "size": 3,
+          "contentType": "image/png",
+          "createdAt": 1723334400,
+          "views": null,
+          "download": "https://safe.example.com/k%20L.png",
+          "oldURLs": [
+            "https://safe.example.com/k%20L.png"
           ]
         }
       ],
@@ -275,7 +296,8 @@
         ],
         "shortLinks": []
       }
-    }
+    },
+    "internalURLs": "A v6 url whose host is one label without a dot (not localhost) is internal: download and redirect <base>/<path of url> instead."
   },
   "xbackbone": {
     "base": "https://xbb.example.com",
