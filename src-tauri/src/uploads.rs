@@ -115,6 +115,16 @@ pub struct UploadInput {
     pub imported: Option<ImportedSource>,
 }
 
+/// An S3-compatible destination without a Public Base URL has no link to
+/// give a new upload: the old one after Move and Keep Links handed its
+/// host to the target (docs/aktar-edge.md, O4), or one saved before the
+/// address was checked. The upload stops with why rather than copying a
+/// link that doesn't open.
+fn missing_public_address(destination: &DestinationConfig) -> Option<String> {
+    (destination.kind() == crate::destinations::StorageKind::S3 && destination.public_base_url.trim().is_empty())
+        .then(|| t!("This destination’s Public Base URL isn’t a valid web address. Fix it in Settings > Destinations."))
+}
+
 /// Reuse Links for Duplicate Files applies to this input: never to a file
 /// imported from another service, which is always uploaded and gets its
 /// own record, name, date and redirects (docs/aktar-edge.md, N4).
@@ -1462,6 +1472,9 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     let has_keys = destination.capabilities().keys;
     if !has_keys && input.replacing.is_some() {
         return Err(Failure::refused(t!("This destination’s server names its files, so they can’t be replaced.")));
+    }
+    if let Some(message) = missing_public_address(destination) {
+        return Err(message.into());
     }
     let context = job_context(core, job_id);
 
@@ -3626,6 +3639,21 @@ mod tests {
             copied_text: "https://s.example.com/x".into(),
             file_url: file_url.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn s3_destinations_without_a_public_address_refuse_new_uploads() {
+        let mut moved_from = destination("D", "https://files.example.com", "https://s3.example.com");
+        assert_eq!(missing_public_address(&moved_from), None);
+        moved_from.public_base_url = String::new();
+        assert!(missing_public_address(&moved_from).is_some());
+        // Other kinds have their own links without one.
+        let folder: DestinationConfig = serde_json::from_value(serde_json::json!({
+            "id": "L", "name": "Folder", "preset": "localFolder", "endpoint": "", "region": "", "bucket": "/tmp/aktar",
+            "publicBaseURL": "", "objectPathTemplate": "{filename}", "forcePathStyle": false,
+        }))
+        .unwrap();
+        assert_eq!(missing_public_address(&folder), None);
     }
 
     #[test]

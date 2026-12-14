@@ -3279,6 +3279,7 @@
   "{0} more than last week": "比上周多 {0} 个",
   "{0} need a key": "{0} 个需要密钥",
   "{0} new files in {1}": "{1} 中有 {0} 个新文件",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} 不再有公开地址：{1} 现在提供 {2} 的文件。",
   "{0} not on S3 storage": "{0} 个不在 S3 存储上",
   "{0} not started.": "{0} 个未开始。",
   "{0} objects": "{0} 个对象",

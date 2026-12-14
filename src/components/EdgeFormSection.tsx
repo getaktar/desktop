@@ -15,8 +15,8 @@ import {
   type EdgeSetupOption,
 } from "../lib/api";
 import { useLive, useTauriEvent } from "../lib/hooks";
-import { useI18n } from "../lib/i18n";
-import { copyProgressText, EdgeMoveDialog } from "./EdgeMoveDialog";
+import { useI18n, type Translate } from "../lib/i18n";
+import { copyProgressText, EdgeMoveDialog, edgeHost } from "./EdgeMoveDialog";
 import { EdgeSetupDialog, type EdgeAction } from "./EdgeSetupDialog";
 
 /** The destination form's Aktar Edge section (Advanced tab, the Mac repo's
@@ -91,6 +91,9 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
                 {t("Save this destination first, then set up Aktar Edge.")}
               </Text>
             )}
+            {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && (
+              <Text size={200}>{movedAwayText(destination, destinations, moveState.targetId, t)}</Text>
+            )}
           </>
         ) : (
           <>
@@ -125,6 +128,13 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
       {destination && moving && <EdgeMoveDialog open source={destination} continueTo={moving.continueTo} onClose={() => setMoving(null)} />}
     </>
   );
+}
+
+/** The source of a finished move: "{source} no longer has a public
+ * address: {host} serves {target} now." The host is the target's now. */
+function movedAwayText(source: DestinationConfig, destinations: DestinationConfig[], targetId: string, t: Translate) {
+  const target = destinations.find((candidate) => candidate.id === targetId);
+  return t("{0} no longer has a public address: {1} serves {2} now.", source.name, target ? edgeHost(target) : "", target?.name ?? "");
 }
 
 /** Move and Keep Links… in route mode (O4), or the move this PC started:

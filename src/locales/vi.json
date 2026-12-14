@@ -3279,6 +3279,7 @@
   "{0} more than last week": "Nhiều hơn tuần trước {0}",
   "{0} need a key": "{0} cần khóa",
   "{0} new files in {1}": "{0} tệp mới trong {1}",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} không còn địa chỉ công khai: {1} giờ phục vụ {2}.",
   "{0} not on S3 storage": "{0} không ở lưu trữ S3",
   "{0} not started.": "{0} chưa bắt đầu.",
   "{0} objects": "{0} đối tượng",

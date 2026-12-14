@@ -631,7 +631,9 @@ pub fn r2_binding_bucket(destination: &DestinationConfig, state: Option<&MoveSta
 /// Step 4 on the destinations: the target gets the old public base URL
 /// (same host) and the `edge` object as it is (same Worker); with Edge's
 /// 30 days or a year as its link, `temporaryLink` is 7 days as E3 keeps
-/// it. The old destination is kept without Edge.
+/// it. The old destination is kept without Edge and without a public base
+/// URL: the host serves the target now, so a new upload to the old one gets
+/// its own kind of link, like any destination without a public URL.
 pub fn finished_move(source: &DestinationConfig, target: &DestinationConfig) -> Result<(DestinationConfig, DestinationConfig), String> {
     let edge = source.edge.clone().ok_or_else(|| t!("This destination has no Aktar Edge."))?;
     let mut new_target = target.clone();
@@ -642,6 +644,7 @@ pub fn finished_move(source: &DestinationConfig, target: &DestinationConfig) -> 
     new_target.edge = Some(edge);
     let mut new_source = source.clone();
     new_source.edge = None;
+    new_source.public_base_url = String::new();
     Ok((new_source, new_target))
 }
 
@@ -996,7 +999,10 @@ mod tests {
         assert_eq!(saved[0].edge, source.edge);
         assert_eq!(saved[0].temporary_link, Some(PRESIGNED_MAX_SECONDS));
         assert_eq!((saved[0].bucket.as_str(), saved[0].endpoint.as_str()), ("files", "https://s3.eu-central-003.backblazeb2.com"));
-        assert_eq!(saved[1].public_base_url, source.public_base_url);
+        // The source keeps neither Edge nor the host.
+        assert_eq!(saved[1].edge, None);
+        assert_eq!(saved[1].public_base_url, "");
+        assert_eq!((saved[1].bucket.as_str(), saved[1].id.as_str()), (source.bucket.as_str(), "SRC"));
         drop(saved);
         // Without linkDays the target's own link stays.
         source.edge = Some(sample());

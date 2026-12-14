@@ -3279,6 +3279,7 @@
   "{0} more than last week": "先週より {0} 件多い",
   "{0} need a key": "{0}件はキーが必要",
   "{0} new files in {1}": "{1}に{0}個の新しいファイル",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} には公開アドレスがなくなりました。{1} は現在 {2} を配信しています。",
   "{0} not on S3 storage": "{0}件はS3ストレージにありません",
   "{0} not started.": "{0}件は未開始です。",
   "{0} objects": "{0} 個のオブジェクト",

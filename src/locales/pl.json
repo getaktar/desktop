@@ -3277,6 +3277,7 @@
   "{0} more than last week": "O {0} więcej niż w zeszłym tygodniu",
   "{0} need a key": "Wymagające klucza: {0}",
   "{0} new files in {1}": "Nowe pliki w {1}: {0}",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} nie ma już publicznego adresu: {1} obsługuje teraz {2}.",
   "{0} not on S3 storage": "Nie na magazynie S3: {0}",
   "{0} not started.": "Nierozpoczęte: {0}.",
   "{0} objects": "Obiekty: {0}",

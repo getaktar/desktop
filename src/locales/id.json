@@ -3279,6 +3279,7 @@
   "{0} more than last week": "{0} lebih banyak dari minggu lalu",
   "{0} need a key": "{0} perlu kunci",
   "{0} new files in {1}": "{0} file baru di {1}",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} tidak lagi punya alamat publik: {1} kini melayani {2}.",
   "{0} not on S3 storage": "{0} tidak di penyimpanan S3",
   "{0} not started.": "{0} belum dimulai.",
   "{0} objects": "{0} objek",

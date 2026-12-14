@@ -3279,6 +3279,7 @@
   "{0} more than last week": "{0} a mais que na semana passada",
   "{0} need a key": "{0} precisam de uma chave",
   "{0} new files in {1}": "{0} arquivos novos em {1}",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} não tem mais um endereço público: {1} agora serve {2}.",
   "{0} not on S3 storage": "{0} fora de um armazenamento S3",
   "{0} not started.": "{0} não iniciados.",
   "{0} objects": "{0} objetos",

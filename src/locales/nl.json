@@ -3279,6 +3279,7 @@
   "{0} more than last week": "{0} meer dan vorige week",
   "{0} need a key": "{0} hebben een sleutel nodig",
   "{0} new files in {1}": "{0} nieuwe bestanden in {1}",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} heeft geen openbaar adres meer: {1} serveert nu {2}.",
   "{0} not on S3 storage": "{0} niet op S3-opslag",
   "{0} not started.": "{0} niet gestart.",
   "{0} objects": "{0} objecten",

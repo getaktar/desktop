@@ -70,7 +70,9 @@ export function EdgeMoveDialog({
   const [stopping, setStopping] = useState(false);
   const [stopped, setStopped] = useState(false);
   const session = useRef(0);
-  const host = edgeHost(source);
+  // As it was when the sheet opened: the finished move takes the host
+  // from the source.
+  const [host] = useState(() => edgeHost(source));
   const target = targets.find((candidate) => candidate.id === targetId) ?? null;
 
   useEffect(() => {
@@ -219,6 +221,7 @@ export function EdgeMoveDialog({
                     <Text size={200} className="secondary">
                       {copyProgressText(outcome, t, locale)}
                     </Text>
+                    <Text size={200}>{t("{0} no longer has a public address: {1} serves {2} now.", source.name, host, targetName)}</Text>
                     {stopped ? (
                       <Text size={200}>{t("The old bucket isn’t read any more. Its files can be deleted.")}</Text>
                     ) : (

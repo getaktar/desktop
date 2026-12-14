@@ -3279,6 +3279,7 @@
   "{0} more than last week": "Geçen haftadan {0} fazla",
   "{0} need a key": "{0} tanesi anahtar istiyor",
   "{0} new files in {1}": "{1} klasöründe {0} yeni dosya",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0} artık genel bir adrese sahip değil: {1} şimdi {2} hedefini sunuyor.",
   "{0} not on S3 storage": "{0} S3 depolamada değil",
   "{0} not started.": "{0} başlatılmadı.",
   "{0} objects": "{0} nesne",

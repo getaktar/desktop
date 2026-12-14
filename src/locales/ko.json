@@ -3279,6 +3279,7 @@
   "{0} more than last week": "지난주보다 {0}개 많음",
   "{0} need a key": "{0}개는 키 필요",
   "{0} new files in {1}": "{1}에 새 파일 {0}개",
+  "{0} no longer has a public address: {1} serves {2} now.": "{0}에는 더 이상 공개 주소가 없습니다. 이제 {1}에서 {2}을(를) 제공합니다.",
   "{0} not on S3 storage": "S3 저장소가 아닌 항목 {0}개",
   "{0} not started.": "{0}개는 시작되지 않음.",
   "{0} objects": "객체 {0}개",
