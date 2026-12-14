@@ -14,8 +14,10 @@ interface PreviewProps {
   url: string | null;
   filename: string;
   mimeType?: string;
-  /** Opened by "Open in Browser" (the public link, even when `url` is presigned). */
-  browserURL: string;
+  /** Opened by "Open in Browser" (the public link, even when `url` is
+   * presigned). Null when the link mustn't be offered (a used-up limited
+   * link): no Open in Browser then. */
+  browserURL: string | null;
   /** A local thumbnail to show, dimmed, while the full image loads, and in
    * place of a preview for other files (a video's frame, a document's
    * first page). */
@@ -145,15 +147,17 @@ function useRemoteFile(url: string | null, enabled: boolean, throughStorage?: ()
   return loaded;
 }
 
-function Unavailable({ browserURL }: { browserURL: string }) {
+function Unavailable({ browserURL }: { browserURL: string | null }) {
   const { t } = useI18n();
   return (
     <div className="preview-message">
       <ImageOffRegular fontSize={28} />
       <Text size={200}>{t("Preview unavailable")}</Text>
-      <Button size="small" appearance="transparent" icon={<OpenRegular />} onClick={() => api.openUrl(browserURL)}>
-        {t("Open in Browser")}
-      </Button>
+      {browserURL && (
+        <Button size="small" appearance="transparent" icon={<OpenRegular />} onClick={() => api.openUrl(browserURL)}>
+          {t("Open in Browser")}
+        </Button>
+      )}
     </div>
   );
 }
@@ -166,7 +170,7 @@ function MediaPlayer(props: {
   filename: string;
   poster?: string | null;
   load: () => Promise<string | null>;
-  browserURL: string;
+  browserURL: string | null;
   /** Read through storage when the link doesn't play (up to 25 MB). */
   throughStorage?: () => Promise<ArrayBuffer>;
   type: string;
@@ -322,6 +326,13 @@ export function Preview({ url, filename, mimeType, browserURL, placeholder, medi
         </div>
       );
     default:
+      if (!browserURL) {
+        return (
+          <div className="preview preview-file">
+            {placeholder ? <img className="preview-thumbnail" src={placeholder} alt="" draggable={false} /> : <FileIcon filename={filename} size={44} />}
+          </div>
+        );
+      }
       return (
         <button type="button" className="preview preview-file" onClick={() => api.openUrl(browserURL)}>
           {placeholder ? (

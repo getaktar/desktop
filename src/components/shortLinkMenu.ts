@@ -12,7 +12,13 @@ export function shortLinkMenu(
   destinations: DestinationConfig[],
   t: Translate,
   onError: (message: string) => void,
+  /** The upload's own limited link is used up: nothing copies it or makes
+   * a short link to it, only Delete Short Link stays. */
+  usedUp = false,
 ): MenuEntry[] {
+  const linkId = record.shortLinkId;
+  const remove: MenuEntry[] = linkId ? [{ label: t("Delete Short Link"), onClick: () => api.deleteShortLink(linkId).catch((error) => onError(errorMessage(error))) }] : [];
+  if (usedUp) return remove;
   // With a share page, the short link is the page's (an encrypted one's
   // key goes after it), and the file has its own entry.
   const page = record.shareUrl ?? null;
@@ -29,9 +35,5 @@ export function shortLinkMenu(
   if (!page && canCreateShortLink(record, destinations)) {
     items.push({ label: t("Create Short Link"), onClick: () => api.retryShortLink(record.id) });
   }
-  const linkId = record.shortLinkId;
-  if (linkId) {
-    items.push({ label: t("Delete Short Link"), onClick: () => api.deleteShortLink(linkId).catch((error) => onError(errorMessage(error))) });
-  }
-  return items;
+  return [...items, ...remove];
 }

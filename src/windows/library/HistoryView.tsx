@@ -87,7 +87,7 @@ import {
 } from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
-import { EdgeLinksSection, useOwnLinkUsedUp } from "./EdgeLinks";
+import { EdgeLinksSection, ownLinkSeenUsedUp, useOwnLinkUsedUp } from "./EdgeLinks";
 import { EdgeFeedbackSection } from "./EdgeFeedback";
 import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
@@ -376,18 +376,25 @@ export function HistoryView({
       ];
     }
     const health = linkHealth.entries[record.id];
+    // Once its details saw the own limited link used up, nothing here
+    // copies, shows or opens it (docs/aktar-edge.md, E2).
+    const usedUp = ownLinkSeenUsedUp(record.id);
     return [
       ...(health?.broken ? brokenLinkMenu(record, health) : []),
       ...libraryMenu([record]),
       "divider",
-      ...shortLinkMenu(record, destinations, t, showLinkError),
-      { label: t("Copy Markdown"), onClick: () => copyAll([record], "markdown") },
-      { label: t("Copy HTML"), onClick: () => copyAll([record], "html") },
-      ...temporaryLinkMenu(record, destinations, t, showLinkError, undefined, edgeLinkActions),
+      ...shortLinkMenu(record, destinations, t, showLinkError, usedUp),
+      ...(usedUp
+        ? []
+        : [
+            { label: t("Copy Markdown"), onClick: () => copyAll([record], "markdown") },
+            { label: t("Copy HTML"), onClick: () => copyAll([record], "html") },
+            ...temporaryLinkMenu(record, destinations, t, showLinkError, undefined, edgeLinkActions),
+          ]),
       ...limitedLinkMenu(record, destinations, t, () => setLimitedRecord(record)),
-      { label: t("Show QR Code"), onClick: () => setQrRecord(record) },
+      ...(usedUp ? [] : [{ label: t("Show QR Code"), onClick: () => setQrRecord(record) }]),
       "divider",
-      { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
+      ...(usedUp ? [] : [{ label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
       { label: t("Reveal Details"), onClick: () => selection.set([record.id]) },
       "divider",
       // A custom uploader's server names its files: nothing to replace,
@@ -1117,17 +1124,21 @@ function UploadDetail(props: {
   };
 
   const menu: MenuEntry[] = [
-    {
-      submenu: t("Copy As"),
-      items: [
-        { label: "Markdown", onClick: () => copy("markdown") },
-        { label: "HTML", onClick: () => copy("html") },
-        { label: t("Custom"), onClick: () => copy("custom") },
-      ],
-    },
-    ...shortLinkMenu(record, props.destinations, t, showLinkError),
+    ...(usedUp
+      ? []
+      : [
+          {
+            submenu: t("Copy As"),
+            items: [
+              { label: "Markdown", onClick: () => copy("markdown") },
+              { label: "HTML", onClick: () => copy("html") },
+              { label: t("Custom"), onClick: () => copy("custom") },
+            ],
+          },
+        ]),
+    ...shortLinkMenu(record, props.destinations, t, showLinkError, usedUp),
     { label: t("Copy Object Key"), onClick: () => api.copyText(record.objectKey) },
-    ...temporaryLinkMenu(record, props.destinations, t, showLinkError, undefined, props.edgeLinkActions),
+    ...(usedUp ? [] : temporaryLinkMenu(record, props.destinations, t, showLinkError, undefined, props.edgeLinkActions)),
     ...limitedLinkMenu(record, props.destinations, t, props.onLimitedLink),
     ...(usedUp ? [] : [{ label: t("Show QR Code"), onClick: props.onShowQr }, "divider" as const, { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
     "divider",
@@ -1199,7 +1210,7 @@ function UploadDetail(props: {
           url={record.replacedAt ? `${record.publicUrl}${record.publicUrl.includes("?") ? "&" : "?"}v=${record.replacedAt}` : record.publicUrl}
           filename={record.localFilename}
           mimeType={record.mimeType}
-          browserURL={record.publicUrl}
+          browserURL={usedUp ? null : record.publicUrl}
           placeholder={thumbnail}
           size={record.byteSize}
           onZoom={props.onZoom}

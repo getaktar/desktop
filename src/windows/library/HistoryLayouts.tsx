@@ -48,6 +48,7 @@ import {
   whenText,
   type KindGroup,
 } from "./LayoutBits";
+import { useOwnLinkUsedUp } from "./EdgeLinks";
 import { tagColorValue } from "./LibraryBits";
 import type { LibraryLayout } from "./layouts";
 import { MiddleText } from "../../components/MiddleText";
@@ -1017,6 +1018,8 @@ function ViewerLayout(props: HistoryLayoutProps) {
   const strip = useRef<HTMLDivElement>(null);
   const current = props.selectedRecords[0] ?? null;
   const thumbnail = useThumbnailURL(current);
+  // A used-up limited link isn't opened from the preview either.
+  const usedUp = useOwnLinkUsedUp(current, props.destinations);
   const index = current ? props.records.findIndex((record) => record.id === current.id) : -1;
   useEffect(() => {
     if (!current && props.records.length > 0) props.selection.set([props.records[0].id]);
@@ -1059,7 +1062,7 @@ function ViewerLayout(props: HistoryLayoutProps) {
                 url={current.publicUrl}
                 filename={current.localFilename}
                 mimeType={current.mimeType}
-                browserURL={current.publicUrl}
+                browserURL={usedUp ? null : current.publicUrl}
                 placeholder={thumbnail}
                 size={current.byteSize}
                 onZoom={() => props.zoom(current)}
