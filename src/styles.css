@@ -983,6 +983,12 @@ body {
   max-width: 640px;
 }
 
+/* Footer buttons keep their labels on one line ("Bağlantıyı Test Et"). */
+.destination-form .fui-DialogActions .fui-Button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
