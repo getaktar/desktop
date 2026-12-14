@@ -1292,6 +1292,24 @@ async function admin(env, request, url, route) {
     const events = await eventsSince(env, since, limit);
     return json({ events, last: events.length > 0 ? events[events.length - 1].id : since });
   }
+  if (route === "forget" && method === "POST") {
+    const input = await readJSON(request);
+    const raw = Array.isArray(input?.keys) ? input.keys : null;
+    if (!raw || raw.length > 100 || !raw.every((k) => typeof k === "string" && k.length > 0)) {
+      return error(400, "keys must be a list of up to 100 object keys.");
+    }
+    const keys = [...new Set(raw)];
+    const statements = keys.flatMap((key) => [
+      env.DB.prepare(`DELETE FROM stats WHERE key = ?`).bind(key),
+      env.DB.prepare(`DELETE FROM events WHERE key = ?`).bind(key),
+      env.DB.prepare(`DELETE FROM limits WHERE key = ?`).bind(key),
+      env.DB.prepare(`DELETE FROM pages WHERE page = ?`).bind(key),
+      env.DB.prepare(`DELETE FROM comments WHERE page = ?`).bind(key),
+      env.DB.prepare(`DELETE FROM reactions WHERE page = ?`).bind(key)
+    ]);
+    if (statements.length > 0) await env.DB.batch(statements);
+    return json({ ok: true });
+  }
   if (route === "limits") {
     if (method === "PUT") {
       const input = await readJSON(request);
