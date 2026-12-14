@@ -283,15 +283,13 @@ async fn list_trash(core: &SharedCore, destination: &DestinationConfig, storage:
         }
     }
     let keys: HashSet<&str> = objects.iter().map(|object| object.key.as_str()).collect();
-    let mut removed = false;
-    for record in core.history.trashed(&destination.id) {
-        if !record.trash_key.as_deref().is_some_and(|key| keys.contains(key)) {
-            crate::short_links::forget(core, &record.id);
-            core.history.delete(&record.id);
-            removed = true;
-        }
+    let gone: Vec<UploadRecord> = core.history.trashed(&destination.id).into_iter().filter(|record| !record.trash_key.as_deref().is_some_and(|key| keys.contains(key))).collect();
+    for record in &gone {
+        crate::short_links::forget(core, &record.id);
+        core.history.delete(&record.id);
     }
-    if removed {
+    forget_on_edge(core, destination, &gone);
+    if !gone.is_empty() {
         core.notify(events::HISTORY_CHANGED);
     }
     Ok(objects)
@@ -410,14 +408,24 @@ pub async fn delete_for_good(core: &SharedCore, destination_id: &str, keys: Vec<
     let (destination, storage) = storage_for(core, destination_id)?;
     storage.delete_many(&keys).await.map_err(|error| error.to_string())?;
     let gone: HashSet<&str> = keys.iter().map(String::as_str).collect();
-    for record in core.history.trashed(&destination.id) {
-        if record.trash_key.as_deref().is_some_and(|key| gone.contains(key)) {
-            crate::short_links::clean_up_after_file_deleted(core, &record.id, Some(&destination), &record.local_filename);
-            core.history.delete(&record.id);
-        }
+    let records: Vec<UploadRecord> = core.history.trashed(&destination.id).into_iter().filter(|record| record.trash_key.as_deref().is_some_and(|key| gone.contains(key))).collect();
+    for record in &records {
+        crate::short_links::clean_up_after_file_deleted(core, &record.id, Some(&destination), &record.local_filename);
+        core.history.delete(&record.id);
     }
+    forget_on_edge(core, &destination, &records);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
+}
+
+/// Records gone from the Trash for good: on a destination with Aktar Edge,
+/// their limits and limited copies go and the Worker forgets them, in the
+/// background (docs/aktar-edge.md, E2). After their history entries are
+/// deleted, so a gallery that went whole forgets its page.
+fn forget_on_edge(core: &SharedCore, destination: &DestinationConfig, records: &[UploadRecord]) {
+    for record in records {
+        crate::edge::links::trashed_record_deleted(core, record, destination);
+    }
 }
 
 // MARK: - Emptying

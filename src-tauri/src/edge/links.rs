@@ -563,17 +563,46 @@ where
 /// background, so the delete never waits on it. The record's links leave
 /// the list.
 pub async fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
-    let links = core.edge_links.remove_record(&record.id);
-    // A gallery's page stays while other files have it, and so do its
-    // comments and reactions.
-    let page = record.share_page_key.as_deref().filter(|key| !key.is_empty() && !core.history.others_with_page(&destination.id, key, &record.id));
+    let (links, page) = take_deleted(&core.edge_links, &core.history, record, &destination.id);
     let Ok(context) = EdgeContext::for_destination(destination.clone()) else { return };
-    let keys = clean_up_deleted(&context.admin, &record.object_key, page, &links, |key| {
+    let keys = clean_up_deleted(&context.admin, &record.object_key, page.as_deref(), &links, |key| {
         let context = &context;
         async move { context.delete(&key).await }
     })
     .await;
     tauri::async_runtime::spawn(async move { forget_quietly(&context.admin, &keys).await });
+}
+
+/// A record in the Trash went for good (Delete for Good, Empty Trash, or
+/// the Trash's own clean-up of one whose object is gone): the same as
+/// `record_deleted`, all in the background. Moving to the Trash keeps the
+/// counts, since the record can be restored. Call it once the history
+/// entries that went with it are deleted, so a gallery whose files all
+/// went together forgets its page.
+pub fn trashed_record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
+    if destination.edge.is_none() {
+        return;
+    }
+    let (links, page) = take_deleted(&core.edge_links, &core.history, record, &destination.id);
+    let (record_key, destination) = (record.object_key.clone(), destination.clone());
+    tauri::async_runtime::spawn(async move {
+        let Ok(context) = EdgeContext::for_destination(destination) else { return };
+        let keys = clean_up_deleted(&context.admin, &record_key, page.as_deref(), &links, |key| {
+            let context = &context;
+            async move { context.delete(&key).await }
+        })
+        .await;
+        forget_quietly(&context.admin, &keys).await;
+    });
+}
+
+/// The record's links, out of the list, and its share page when the
+/// Worker may forget it: not while another record has it (a gallery),
+/// one in the Trash included.
+fn take_deleted(store: &LinkStore, history: &crate::history::History, record: &UploadRecord, destination_id: &str) -> (Vec<EdgeLink>, Option<String>) {
+    let links = store.remove_record(&record.id);
+    let page = record.share_page_key.clone().filter(|key| !key.is_empty() && !history.page_kept_by_others(destination_id, key, &record.id));
+    (links, page)
 }
 
 #[cfg(test)]
@@ -667,6 +696,54 @@ mod tests {
             ("DELETE", "/_aktar/v1/admin/limits") => Reply::json(200, r#"{"ok":true}"#),
             _ => Reply::json(404, "{}"),
         }
+    }
+
+    #[test]
+    fn a_record_gone_for_good_forgets_its_page_unless_another_record_has_it() {
+        let connection = Arc::new(Mutex::new(rusqlite::Connection::open_in_memory().unwrap()));
+        crate::history::prepare_for_tests(&connection.lock().unwrap());
+        let history = crate::history::History::for_tests(connection);
+        let mut destination = crate::cloudflare_setup::destination("R2", "acc1", "aktar", "https://files.example.com", true);
+        destination.id = "D".into();
+        let new = |key: &'static str| crate::history::NewRecord {
+            local_filename: key,
+            object_key: key,
+            public_url: "https://files.example.com/x",
+            destination: &destination,
+            mime_type: "image/png",
+            byte_size: 1,
+            expire_after_days: None,
+            content_hash: None,
+            watched_folder: None,
+            source: None,
+            request_note: None,
+            created_at: None,
+            share_page_key: None,
+            encryption: None,
+        };
+        let a = history.insert(new("a.png"));
+        let b = history.insert(new("b.png"));
+        history.set_share_page(&[a.id.clone(), b.id.clone()], "a.png.gallery.html");
+        let (a, b) = (history.get(&a.id).unwrap(), history.get(&b.id).unwrap());
+        let directory = std::env::temp_dir().join(format!("aktar-edge-forget-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = LinkStore::load(&directory);
+        store.add(link(&a.id, LinkKind::Limit, "aktar-limited/a/a.png", None));
+        store.add(link(&b.id, LinkKind::Limit, "aktar-limited/b/b.png", None));
+        // Both in the Trash; A goes for good while B could still be restored.
+        history.set_trashed(&a.id, 5, ".aktar-trash/x/a.png");
+        history.set_trashed(&b.id, 5, ".aktar-trash/x/b.png");
+        history.delete(&a.id);
+        let (links, page) = take_deleted(&store, &history, &a, "D");
+        assert_eq!(links.len(), 1);
+        assert_eq!(page, None);
+        assert!(store.for_record(&a.id).is_empty());
+        assert_eq!(store.for_record(&b.id).len(), 1);
+        // The last of the gallery forgets the page too.
+        history.delete(&b.id);
+        let (links, page) = take_deleted(&store, &history, &b, "D");
+        assert_eq!(forgotten_keys(&b.object_key, page.as_deref(), &links), vec!["b.png", "a.png.gallery.html", "aktar-limited/b/b.png"]);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

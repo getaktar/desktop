@@ -916,6 +916,21 @@ impl History {
             .unwrap_or(true)
     }
 
+    /// Whether another upload than `except_id` has the page at `page_key`,
+    /// counting ones in the trash (they can be restored): Aktar Edge keeps
+    /// the page's comments and reactions then (docs/aktar-edge.md, E2).
+    pub fn page_kept_by_others(&self, destination_id: &str, page_key: &str, except_id: &str) -> bool {
+        let connection = self.connection.lock().unwrap();
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM uploads WHERE destination_id = ?1 AND share_page_key = ?2 AND id != ?3",
+                params![destination_id, page_key, except_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)
+            .unwrap_or(true)
+    }
+
     /// Whether an upload of another file than `object_key` (one not in the
     /// trash) opens the page at `page_key`: the page stays then when the
     /// file goes to the trash.
@@ -1437,7 +1452,12 @@ mod tests {
         let b = history.insert(new("b.png", None, None));
         history.set_share_page(&[plain.id.clone(), b.id.clone()], "a.png.gallery.html");
         assert!(history.others_with_page(&destination.id, "a.png.gallery.html", &plain.id));
+        // One in the trash keeps the page's Edge comments, not the page.
+        history.set_trashed(&b.id, 5, ".aktar-trash/x/b.png");
+        assert!(!history.others_with_page(&destination.id, "a.png.gallery.html", &plain.id));
+        assert!(history.page_kept_by_others(&destination.id, "a.png.gallery.html", &plain.id));
         history.delete(&b.id);
+        assert!(!history.page_kept_by_others(&destination.id, "a.png.gallery.html", &plain.id));
         assert!(!history.others_with_page(&destination.id, "a.png.gallery.html", &plain.id));
         assert_eq!(history.get(&plain.id).unwrap().share_page_key.as_deref(), Some("a.png.gallery.html"));
         // Closing a page's link marks every record that shares it.
