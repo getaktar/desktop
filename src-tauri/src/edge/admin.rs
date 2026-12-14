@@ -148,6 +148,8 @@ pub struct Comment {
 
 /// The most keys one `POST stats` takes.
 pub const STATS_BATCH: usize = 500;
+/// The most keys one `POST forget` takes.
+pub const FORGET_BATCH: usize = 100;
 /// The most events one `GET events` answers.
 pub const EVENTS_BATCH: usize = 500;
 
@@ -221,6 +223,18 @@ impl Admin {
     pub async fn delete_limit(&self, key: &str) -> Result<(), String> {
         let route = format!("limits?key={}", super::encode_component(key));
         self.send(reqwest::Method::DELETE, &route, None).await.map(|_| ())
+    }
+
+    /// Drops what the Worker keeps about deleted files (`POST forget`): their
+    /// counts, events, limits, share page settings, comments and reactions.
+    /// Sent in batches of `FORGET_BATCH`. A Worker older than `forget`
+    /// answers 404, an error like any other.
+    pub async fn forget(&self, keys: &[String]) -> Result<(), String> {
+        let keys: Vec<&String> = keys.iter().filter(|key| !key.is_empty()).collect();
+        for chunk in keys.chunks(FORGET_BATCH) {
+            self.send(reqwest::Method::POST, "forget", Some(json!({ "keys": chunk }))).await?;
+        }
+        Ok(())
     }
 
     /// Closes a long private link (E3): it answers 410 from then on.

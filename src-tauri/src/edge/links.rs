@@ -476,6 +476,19 @@ pub async fn record_links(core: &SharedCore, record: &UploadRecord) -> RecordLin
     }
 }
 
+/// Close on a limited copy: its limit is taken away (a failure stops it),
+/// the copy is deleted, then the Worker forgets the key, best effort.
+pub async fn close_limited<D, F>(admin: &Admin, key: &str, delete: D) -> Result<(), String>
+where
+    D: FnOnce() -> F,
+    F: Future<Output = ()>,
+{
+    admin.delete_limit(key).await?;
+    delete().await;
+    forget_quietly(admin, &[key.to_string()]).await;
+    Ok(())
+}
+
 /// Close: a limited copy's limit is taken away and the copy deleted; a
 /// long link is revoked. Then it leaves the list. On a destination whose
 /// Edge is gone the link doesn't work anyway: it only leaves the list.
@@ -486,10 +499,7 @@ pub async fn close(core: &SharedCore, record_id: &str, id: &str) -> Result<(), S
     if has_edge {
         let context = EdgeContext::new(core, destination_id.as_deref().unwrap_or_default())?;
         match link.kind {
-            LinkKind::Limit => {
-                context.admin.delete_limit(&link.key).await?;
-                context.delete(&link.key).await;
-            }
+            LinkKind::Limit => close_limited(&context.admin, &link.key, || context.delete(&link.key)).await?,
             LinkKind::Signed => {
                 let Some(token) = link.token.as_deref() else { return Err(t!("The link could not be closed.")) };
                 context.admin.revoke(token).await?;
@@ -500,27 +510,70 @@ pub async fn close(core: &SharedCore, record_id: &str, id: &str) -> Result<(), S
     Ok(())
 }
 
-/// A record's file was deleted: its own limit goes (when its key is a
-/// limited one), and so do its limited copies, which would otherwise keep
-/// serving a deleted file. Best effort; the record's links leave the list.
-pub async fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
-    let links = core.edge_links.remove_record(&record.id);
-    let limited_copies: Vec<&EdgeLink> = links.iter().filter(|link| link.kind == LinkKind::Limit).collect();
-    if !is_limited_key(&record.object_key) && limited_copies.is_empty() {
+/// `POST forget`, best effort: a failure, or the 404 of a Worker made
+/// before `forget` existed, only goes to the log.
+pub async fn forget_quietly(admin: &Admin, keys: &[String]) {
+    if keys.is_empty() {
         return;
     }
-    let Ok(context) = EdgeContext::for_destination(destination.clone()) else { return };
-    if is_limited_key(&record.object_key) {
-        if let Err(error) = context.admin.delete_limit(&record.object_key).await {
-            log::info!("Could not take away the download limit of {}: {error}", record.object_key);
+    if let Err(error) = admin.forget(keys).await {
+        log::info!("Edge could not forget {} deleted keys: {error}", keys.len());
+    }
+}
+
+/// The keys the Worker forgets when a record is deleted: its own, its
+/// share page's (`page`, when the page went with it) and its limited
+/// copies'.
+pub fn forgotten_keys(record_key: &str, page: Option<&str>, links: &[EdgeLink]) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let copies = links.iter().filter(|link| link.kind == LinkKind::Limit).map(|link| link.key.as_str());
+    for key in std::iter::once(record_key).chain(page).chain(copies) {
+        if !key.is_empty() && !keys.iter().any(|kept| kept == key) {
+            keys.push(key.to_string());
         }
     }
-    for link in limited_copies {
-        if let Err(error) = context.admin.delete_limit(&link.key).await {
+    keys
+}
+
+/// After a record's file is deleted: its own limit goes (when its key is a
+/// limited one), and so do its limited copies, limit and file, which would
+/// otherwise keep serving a deleted file. Failures only go to the log.
+/// Answers the keys for `POST forget`.
+pub async fn clean_up_deleted<D, F>(admin: &Admin, record_key: &str, page: Option<&str>, links: &[EdgeLink], delete: D) -> Vec<String>
+where
+    D: Fn(String) -> F,
+    F: Future<Output = ()>,
+{
+    if is_limited_key(record_key) {
+        if let Err(error) = admin.delete_limit(record_key).await {
+            log::info!("Could not take away the download limit of {record_key}: {error}");
+        }
+    }
+    for link in links.iter().filter(|link| link.kind == LinkKind::Limit) {
+        if let Err(error) = admin.delete_limit(&link.key).await {
             log::info!("Could not take away the download limit of {}: {error}", link.key);
         }
-        context.delete(&link.key).await;
+        delete(link.key.clone()).await;
     }
+    forgotten_keys(record_key, page, links)
+}
+
+/// A record's file was deleted (Library, Delete After, the local API):
+/// `clean_up_deleted`, then the Worker forgets the record in the
+/// background, so the delete never waits on it. The record's links leave
+/// the list.
+pub async fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
+    let links = core.edge_links.remove_record(&record.id);
+    // A gallery's page stays while other files have it, and so do its
+    // comments and reactions.
+    let page = record.share_page_key.as_deref().filter(|key| !key.is_empty() && !core.history.others_with_page(&destination.id, key, &record.id));
+    let Ok(context) = EdgeContext::for_destination(destination.clone()) else { return };
+    let keys = clean_up_deleted(&context.admin, &record.object_key, page, &links, |key| {
+        let context = &context;
+        async move { context.delete(&key).await }
+    })
+    .await;
+    tauri::async_runtime::spawn(async move { forget_quietly(&context.admin, &keys).await });
 }
 
 #[cfg(test)]
@@ -604,6 +657,113 @@ mod tests {
         assert!(sent[0].target.ends_with("limits?key=aktar-limited%2Fx%2Fa%20b.png"), "{}", sent[0].target);
         assert_eq!(sent[2].method, "DELETE");
         assert_eq!(sent[3].json(), serde_json::json!({ "token": "payload.sig" }));
+    }
+
+    /// A Worker with `forget` answering `forget_status`.
+    fn forgetting(forget_status: u16) -> impl Fn(&crate::storage::test_server::Request) -> Reply + Send + Sync + 'static {
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/_aktar/v1/admin/forget") if forget_status == 200 => Reply::json(200, r#"{"ok":true}"#),
+            ("POST", "/_aktar/v1/admin/forget") => Reply::json(forget_status, r#"{"error":"Not found."}"#),
+            ("DELETE", "/_aktar/v1/admin/limits") => Reply::json(200, r#"{"ok":true}"#),
+            _ => Reply::json(404, "{}"),
+        }
+    }
+
+    #[test]
+    fn a_deleted_record_forgets_its_key_page_and_limited_copies() {
+        let links = vec![
+            link("R", LinkKind::Limit, "aktar-limited/a/x.png", None),
+            link("R", LinkKind::Signed, "2026/x.png", Some("p.s")),
+            link("R", LinkKind::Limit, "aktar-limited/b/x.png", None),
+        ];
+        assert_eq!(forgotten_keys("2026/x.png", Some("p/abc.html"), &links), vec!["2026/x.png", "p/abc.html", "aktar-limited/a/x.png", "aktar-limited/b/x.png"]);
+        assert_eq!(forgotten_keys("2026/x.png", None, &[]), vec!["2026/x.png"]);
+        assert_eq!(forgotten_keys("2026/x.png", Some(""), &[]), vec!["2026/x.png"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_sends_forget_after_the_limits() {
+        let (base, log) = serve(forgetting(200)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let links = vec![link("R", LinkKind::Limit, "aktar-limited/a/x.png", None), link("R", LinkKind::Signed, "aktar-limited/own/x.png", Some("p.s"))];
+        let deleted = Mutex::new(Vec::new());
+        let keys = clean_up_deleted(&admin, "aktar-limited/own/x.png", Some("p/abc.html"), &links, |key| {
+            deleted.lock().unwrap().push(key);
+            async {}
+        })
+        .await;
+        forget_quietly(&admin, &keys).await;
+        assert_eq!(*deleted.lock().unwrap(), vec!["aktar-limited/a/x.png".to_string()]);
+        let sent = requests(&log);
+        let routes: Vec<(String, String)> = sent.iter().map(|request| (request.method.clone(), request.target.clone())).collect();
+        assert_eq!(routes.len(), 3, "{routes:?}");
+        assert!(routes[0].0 == "DELETE" && routes[0].1.ends_with("limits?key=aktar-limited%2Fown%2Fx.png"), "{routes:?}");
+        assert!(routes[1].0 == "DELETE" && routes[1].1.ends_with("limits?key=aktar-limited%2Fa%2Fx.png"), "{routes:?}");
+        assert_eq!(sent[2].path(), "/_aktar/v1/admin/forget");
+        assert_eq!(sent[2].json(), serde_json::json!({ "keys": ["aktar-limited/own/x.png", "p/abc.html", "aktar-limited/a/x.png"] }));
+        // A record without a limit or copies only sends forget.
+        let (base, log) = serve(forgetting(200)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let keys = clean_up_deleted(&admin, "2026/y.png", None, &[], |_| async {}).await;
+        forget_quietly(&admin, &keys).await;
+        let sent = requests(&log);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].json(), serde_json::json!({ "keys": ["2026/y.png"] }));
+    }
+
+    #[tokio::test]
+    async fn forget_goes_in_batches_of_100() {
+        let (base, log) = serve(forgetting(200)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let keys: Vec<String> = (0..150).map(|index| format!("k{index}")).chain([String::new()]).collect();
+        admin.forget(&keys).await.unwrap();
+        let sent = requests(&log);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].json()["keys"].as_array().unwrap().len(), 100);
+        assert_eq!(sent[1].json()["keys"].as_array().unwrap().len(), 50);
+        // Nothing to forget sends nothing.
+        forget_quietly(&admin, &[]).await;
+        assert_eq!(requests(&log).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_old_worker_or_an_error_is_ignored() {
+        for status in [404, 500] {
+            let (base, log) = serve(forgetting(status)).await;
+            let admin = Admin::new(&base, "edge_test-key").unwrap();
+            assert!(admin.forget(&["2026/x.png".to_string()]).await.is_err());
+            // Deleting and closing still go through.
+            let deleted = AtomicBool::new(false);
+            let keys = clean_up_deleted(&admin, "aktar-limited/own/x.png", None, &[], |_| async {}).await;
+            forget_quietly(&admin, &keys).await;
+            close_limited(&admin, "aktar-limited/a/x.png", || async { deleted.store(true, Ordering::SeqCst) }).await.unwrap();
+            assert!(deleted.load(Ordering::SeqCst));
+            assert_eq!(requests(&log).iter().filter(|request| request.path() == "/_aktar/v1/admin/forget").count(), 3);
+        }
+        // No answer at all.
+        let admin = Admin::new("http://127.0.0.1:9", "edge_test-key").unwrap();
+        forget_quietly(&admin, &["2026/x.png".to_string()]).await;
+    }
+
+    #[tokio::test]
+    async fn close_takes_the_limit_away_deletes_the_copy_and_forgets_it() {
+        let (base, log) = serve(forgetting(200)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let deleted = AtomicBool::new(false);
+        close_limited(&admin, "aktar-limited/a/x y.png", || async { deleted.store(true, Ordering::SeqCst) }).await.unwrap();
+        assert!(deleted.load(Ordering::SeqCst));
+        let sent = requests(&log);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].method, "DELETE");
+        assert!(sent[0].target.ends_with("limits?key=aktar-limited%2Fa%2Fx%20y.png"), "{}", sent[0].target);
+        assert_eq!(sent[1].json(), serde_json::json!({ "keys": ["aktar-limited/a/x y.png"] }));
+        // A limit that can't be taken away stops Close before the copy goes.
+        let (base, log) = serve(|_: &crate::storage::test_server::Request| Reply::json(500, r#"{"error":"D1 is down"}"#)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let deleted = AtomicBool::new(false);
+        assert!(close_limited(&admin, "aktar-limited/a/x.png", || async { deleted.store(true, Ordering::SeqCst) }).await.is_err());
+        assert!(!deleted.load(Ordering::SeqCst));
+        assert_eq!(requests(&log).len(), 1);
     }
 
     fn link(record: &str, kind: LinkKind, key: &str, token: Option<&str>) -> EdgeLink {
