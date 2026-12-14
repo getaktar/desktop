@@ -316,8 +316,20 @@ pub fn error_message(status: u16, body: &Value) -> String {
     if status == 401 {
         return t!("The edge key was refused. Set up Edge again to make a new one.");
     }
-    let message = body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
+    let message = body["error"].as_str().map(without_raw_json).unwrap_or_else(|| format!("HTTP {status}"));
     t!("Aktar Edge answered: {0}", message)
+}
+
+/// The Worker's message without the JSON it quotes ("Bad redirect:
+/// {...}" says "Bad redirect"); the whole message goes to the log.
+fn without_raw_json(message: &str) -> String {
+    match message.find(": {").or_else(|| message.find(": [")) {
+        Some(cut) => {
+            log::warn!("Aktar Edge answered: {message}");
+            message[..cut].trim_end().to_string()
+        }
+        None => message.to_string(),
+    }
 }
 
 pub fn unreachable() -> String {
@@ -344,6 +356,14 @@ pub async fn info(base: &str) -> Result<Info, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_messages_leave_out_the_json_they_quote() {
+        let body = json!({ "error": "Bad redirect: {\"host\":\"old.example.com\",\"path\":\"/a\",\"target\":\"http://x\"}" });
+        assert_eq!(error_message(400, &body), t!("Aktar Edge answered: {0}", "Bad redirect"));
+        assert_eq!(error_message(400, &json!({ "error": "keys must be a list of up to 500 object keys." })), t!("Aktar Edge answered: {0}", "keys must be a list of up to 500 object keys."));
+        assert_eq!(error_message(502, &Value::Null), t!("Aktar Edge answered: {0}", "HTTP 502"));
+    }
     use crate::storage::test_server::{requests, serve, Reply};
 
     #[tokio::test]
