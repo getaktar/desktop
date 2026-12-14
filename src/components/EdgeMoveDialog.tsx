@@ -221,7 +221,7 @@ export function EdgeMoveDialog({
                     <Text size={200} className="secondary">
                       {copyProgressText(outcome, t, locale)}
                     </Text>
-                    <Text size={200}>{t("{0} no longer has a public address: {1} serves {2} now.", source.name, host, targetName)}</Text>
+                    {!source.publicBaseURL.trim() && <Text size={200}>{t("{0} no longer has a public address: {1} serves {2} now.", source.name, host, targetName)}</Text>}
                     {stopped ? (
                       <Text size={200}>{t("The old bucket isn’t read any more. Its files can be deleted.")}</Text>
                     ) : (
