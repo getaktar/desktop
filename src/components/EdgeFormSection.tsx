@@ -41,6 +41,15 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
     null as EdgeSetupOption | null,
   );
 
+  // This is the old destination of a finished move: its Stop Reading the
+  // Old Bucket line stays after the saved move is cleared, to confirm it.
+  const [movedFromHere, setMovedFromHere] = useState(false);
+  const finishedHere = !!destinationId && moveState?.sourceId === destinationId && moveState.phase === "finished";
+  useEffect(() => setMovedFromHere(false), [destinationId]);
+  useEffect(() => {
+    if (finishedHere) setMovedFromHere(true);
+  }, [finishedHere, destinationId]);
+
   const edgeURL = edge?.url ?? null;
   useEffect(() => {
     setHealth(null);
@@ -94,7 +103,7 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
             {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && !destination.publicBaseURL.trim() && (
               <Text size={200}>{movedAwayText(destination, destinations, moveState.targetId, t)}</Text>
             )}
-            {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && (
+            {destination && (movedFromHere || (moveState?.sourceId === destination.id && moveState.phase === "finished")) && (
               <EdgeMoveLine destination={destination} destinations={destinations} state={moveState} onMove={(continueTo) => setMoving({ continueTo })} />
             )}
           </>
