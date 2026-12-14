@@ -297,6 +297,10 @@ mod tests {
         };
         let shown: Vec<(String, u64)> = reactions(&settings).into_iter().map(|reaction| (reaction.emoji, reaction.count)).collect();
         assert_eq!(shown, [("👍".to_string(), 3), ("👀".to_string(), 1), ("🙃".to_string(), 2)]);
+        // Turned off, a page keeps its counts (the Worker still sends them):
+        // they're shown, not "no reactions".
+        let off = PageSettings { comments: false, reactions: false, ..settings };
+        assert_eq!(reactions(&off).len(), 3);
         let comment = comment_view(Comment { id: 1, name: "  Ayşe ".into(), body: "Güzel".into(), at: 1_700_000_000 });
         assert_eq!((comment.name.as_str(), comment.at), ("Ayşe", 1_700_000_000_000));
     }
