@@ -57,9 +57,10 @@ impl ImportService {
 
 /// Whether an import can go to this destination: any the app uploads to,
 /// except ones that encrypt uploads (their files can't be opened from a
-/// redirect).
+/// redirect) and S3-compatible ones without a public base URL (the source
+/// of a finished move: every upload to it would stop).
 pub fn can_import_to(destination: &crate::destinations::DestinationConfig) -> bool {
-    destination.encryption.is_none()
+    destination.encryption.is_none() && !(destination.kind() == crate::destinations::StorageKind::S3 && destination.public_base_url.trim().is_empty())
 }
 
 /// The name history shows for an imported record's `source`.
@@ -1009,6 +1010,12 @@ mod tests {
             destination.encryption = Some(mode);
             assert!(!can_import_to(&destination));
         }
+        // The old destination of a finished move has no public address.
+        destination.encryption = None;
+        destination.public_base_url = String::new();
+        assert!(!can_import_to(&destination));
+        destination.public_base_url = "https://new.example.com".into();
+        assert!(can_import_to(&destination));
     }
 
     #[test]

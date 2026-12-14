@@ -28,6 +28,7 @@ import {
   api,
   errorMessage,
   events,
+  kindOfPreset,
   type DestinationConfig,
   type ImportService,
   type RedirectMapFormat,
@@ -77,9 +78,11 @@ function looksLikeAddress(address: string) {
 }
 
 /** Whether an import can go to a destination: not one that encrypts
- * uploads (as `service_import::can_import_to` in Rust). */
+ * uploads, nor an S3-compatible one without a public base URL, like the
+ * old destination of a finished move (as `service_import::can_import_to`
+ * in Rust). */
 export function canImportTo(destination: DestinationConfig) {
-  return !destination.encryption;
+  return !destination.encryption && !(kindOfPreset(destination.preset) === "s3" && !destination.publicBaseURL.trim());
 }
 
 /** "Imported 12 of 40 files", with how many failed when some did. */
