@@ -94,6 +94,9 @@ export function EdgeFormSection({ destinationId }: { destinationId: string | nul
             {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && !destination.publicBaseURL.trim() && (
               <Text size={200}>{movedAwayText(destination, destinations, moveState.targetId, t)}</Text>
             )}
+            {destination && moveState?.sourceId === destination.id && moveState.phase === "finished" && (
+              <EdgeMoveLine destination={destination} destinations={destinations} state={moveState} onMove={(continueTo) => setMoving({ continueTo })} />
+            )}
           </>
         ) : (
           <>
@@ -155,13 +158,16 @@ function EdgeMoveLine({
   const [progress, setProgress] = useState<EdgeCopyProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
   useTauriEvent<EdgeCopyProgress>(events.edgeMoveProgress, (event) => setProgress(event.payload));
+  // Names from the saved move and the destinations as they are now.
   const name = (id: string) => destinations.find((candidate) => candidate.id === id)?.name ?? "";
   const stopReading = () => {
     setBusy(true);
     setError(null);
     api
       .edgeMoveStopReading()
+      .then(() => setStopped(true))
       .catch((failure) => setError(errorMessage(failure)))
       .finally(() => setBusy(false));
   };
@@ -189,11 +195,13 @@ function EdgeMoveLine({
       </>
     );
   }
-  if (state?.targetId === destination.id && state.phase === "finished") {
+  if (stopped && !state) return <Text size={200}>{t("The old bucket isn’t read any more. Its files can be deleted.")}</Text>;
+  // Either destination's section offers it once the move is done.
+  if ((state?.targetId === destination.id || state?.sourceId === destination.id) && state.phase === "finished") {
     return (
       <>
         <Text size={200}>
-          {t("Edge still reads files it can’t find on {0} from the old bucket. Once you stop that, the old bucket’s files can be deleted.", destination.name)}
+          {t("Edge still reads files it can’t find on {0} from the old bucket. Once you stop that, the old bucket’s files can be deleted.", name(state.targetId))}
         </Text>
         <div>
           <Button disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined} onClick={stopReading}>
