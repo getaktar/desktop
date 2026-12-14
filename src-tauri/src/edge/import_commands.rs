@@ -393,28 +393,36 @@ struct AppTransfer<'a> {
 
 impl import::ImportTransfer for AppTransfer<'_> {
     async fn transfer(&self, item: &ImportItem) -> Result<Uploaded, String> {
-        let (path, temporary_folder) = match &item.download {
-            Download::Url(url) => {
-                let http = self.http.ok_or_else(|| t!("Paste the service’s API token."))?;
-                let folder = self.temp.join(crate::util::new_id());
-                std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-                let path = folder.join(import::download_file_name(&item.file_name));
-                if let Err(error) = http.download(url, &path).await {
-                    let _ = std::fs::remove_dir_all(&folder);
-                    return Err(error);
-                }
-                (path, Some(folder))
-            }
-            Download::Storage(storage_path) => {
-                let path = self
-                    .folder
-                    .and_then(|folder| import::storage_file(folder, storage_path))
-                    .filter(|path| path.is_file())
-                    .ok_or_else(|| t!("This file isn’t in XBackBone’s storage folder."))?;
-                (path, None)
-            }
-        };
+        let (path, temporary_folder) = fetch(self.http, self.folder, self.temp, item).await?;
         upload(self.core, self.service, self.target_id, item, path, temporary_folder).await
+    }
+}
+
+/// The file to upload: downloaded from the item's `download` URL (for a
+/// chibisafe v6 file on an internal address, already the service's own
+/// address, `service_import::chibisafe_url`) into a new folder under
+/// `temp`, given back to be removed after the upload; or XBackBone's file
+/// in its storage folder.
+async fn fetch(http: Option<&HttpService>, folder: Option<&Path>, temp: &Path, item: &ImportItem) -> Result<(PathBuf, Option<PathBuf>), String> {
+    match &item.download {
+        Download::Url(url) => {
+            let http = http.ok_or_else(|| t!("Paste the service’s API token."))?;
+            let folder = temp.join(crate::util::new_id());
+            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+            let path = folder.join(import::download_file_name(&item.file_name));
+            if let Err(error) = http.download(url, &path).await {
+                let _ = std::fs::remove_dir_all(&folder);
+                return Err(error);
+            }
+            Ok((path, Some(folder)))
+        }
+        Download::Storage(storage_path) => {
+            let path = folder
+                .and_then(|folder| import::storage_file(folder, storage_path))
+                .filter(|path| path.is_file())
+                .ok_or_else(|| t!("This file isn’t in XBackBone’s storage folder."))?;
+            Ok((path, None))
+        }
     }
 }
 
@@ -536,6 +544,68 @@ mod tests {
         assert!(matches!(outcome, EdgeOutcome::Failed { ref message, route: true } if message == "no key"));
         assert!(matches!(edge_step(Some(EdgeMode::Route), || Ok(Sink(log.clone(), true)), &entries, &items, &mut state, &|_| {}).await, EdgeOutcome::Failed { .. }));
         assert!(state.counted.is_empty());
+    }
+
+    /// The download half of `AppTransfer`, the upload replaced by keeping
+    /// what was downloaded.
+    struct DownloadOnly<'a> {
+        http: &'a HttpService,
+        temp: PathBuf,
+        got: Mutex<Vec<(String, String)>>,
+    }
+
+    impl import::ImportTransfer for DownloadOnly<'_> {
+        async fn transfer(&self, item: &ImportItem) -> Result<Uploaded, String> {
+            let (path, folder) = fetch(Some(self.http), None, &self.temp, item).await?;
+            let bytes = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+            let _ = std::fs::remove_dir_all(folder.unwrap());
+            self.got.lock().unwrap().push((item.file_name.clone(), bytes));
+            Ok(Uploaded { link: format!("https://files.example.com/{}", item.file_name), key: item.file_name.clone() })
+        }
+    }
+
+    /// A chibisafe v6 server from the bundled setup, whose listing gives
+    /// every file at `http://chibisafe_server:8000/...`: the whole import
+    /// lists it, downloads each file from the service's own address (with
+    /// the key) and redirects the old links there too.
+    #[tokio::test]
+    async fn a_chibisafe_v6_import_downloads_internal_urls_from_the_services_address() {
+        let (base, log) = serve(|request| match request.path() {
+            "/api/v1/files" => Reply::json(404, r#"{"message":"Not found"}"#),
+            "/api/files" => Reply::json(
+                200,
+                r#"{"count":2,"files":[
+                    {"uuid":"u1","name":"Ab12.jpg","original":"holiday.jpg","size":5,"type":"image/jpeg","createdAt":"2025-01-02T03:04:05.000Z","url":"http://chibisafe_server:8000/Ab12.jpg"},
+                    {"uuid":"u2","name":"Cd34 x.txt","original":"notes.txt","size":4,"type":"text/plain","createdAt":"2025-01-02T03:04:06.000Z","url":"http://chibisafe_server:8000/Cd34 x.txt"}
+                ]}"#,
+            ),
+            "/Ab12.jpg" => Reply::text(200, "photo"),
+            "/Cd34%20x.txt" => Reply::text(200, "text"),
+            _ => Reply::json(404, "{}"),
+        })
+        .await;
+        let api = HttpService::new(ImportService::Chibisafe, &base, "v6-key").unwrap();
+        let items = import::list_items(ImportService::Chibisafe, &base, &api, &|_| {}).await.unwrap();
+        assert_eq!(items.iter().map(|item| item.download.clone()).collect::<Vec<_>>(), [Download::Url(format!("{base}/Ab12.jpg")), Download::Url(format!("{base}/Cd34%20x.txt"))]);
+
+        let temp = std::env::temp_dir().join(format!("aktar-import-v6-{}", crate::util::new_id()));
+        let transfer = DownloadOnly { http: &api, temp: temp.clone(), got: Mutex::new(Vec::new()) };
+        let mut state = import::ImportState::new(ImportService::Chibisafe, &base, "DEST");
+        let result = import::run_import(&items, &mut state, &transfer, &|_| {}, &|_| {}, &AtomicBool::new(false)).await;
+        let _ = std::fs::remove_dir_all(&temp);
+        assert_eq!(result.failures, []);
+        assert_eq!(result.progress, ImportProgress { imported: 2, failed: 0, total: 2 });
+        assert_eq!(*transfer.got.lock().unwrap(), [("holiday.jpg".to_string(), "photo".to_string()), ("notes.txt".to_string(), "text".to_string())]);
+
+        // Every request went to the service's own address, with the key.
+        let sent = requests(&log);
+        assert_eq!(sent.iter().map(|request| request.path().to_string()).collect::<Vec<_>>()[..2], ["/api/v1/files", "/api/files"]);
+        assert_eq!(sent.len(), 4);
+        assert!(sent.iter().all(|request| request.header("x-api-key") == Some("v6-key")));
+
+        // The old links are redirected from the service's address as well.
+        let (entries, _) = import::redirect_entries_counting(&base, &items, &state.done, &[]);
+        assert_eq!(entries.iter().map(|entry| entry.old.clone()).collect::<Vec<_>>(), [format!("{base}/Ab12.jpg"), format!("{base}/Cd34%20x.txt")]);
     }
 
     #[test]
