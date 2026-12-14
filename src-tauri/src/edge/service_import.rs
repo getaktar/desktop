@@ -327,6 +327,7 @@ pub fn chibisafe_page(json: &Value, base: &str) -> (Vec<ImportItem>, usize) {
 
 /// A short link skipped because its destination isn't https (the Worker
 /// takes https targets only).
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedShortLink {
     pub path: String,
@@ -351,6 +352,7 @@ fn is_https(link: &str) -> bool {
 /// Zipline's short links with an https destination, and the ones skipped
 /// when none of them goes to an imported file (`redirect_entries_counting`
 /// maps those first).
+#[cfg(test)]
 pub fn zipline_short_links(json: &Value) -> (Vec<ShortLink>, Vec<SkippedShortLink>) {
     let (links, skipped): (Vec<ShortLink>, Vec<ShortLink>) = zipline_urls(json).into_iter().partition(|link| is_https(&link.destination));
     (links, skipped.into_iter().map(|link| SkippedShortLink { path: link.path }).collect())
@@ -671,6 +673,7 @@ pub struct RedirectEntry {
 /// its destination is an imported file's old URL, else to the
 /// destination. An XBackBone file that wasn't published gets none: its
 /// old links only ever worked for its owner.
+#[cfg(test)]
 pub fn redirect_entries(base: &str, items: &[ImportItem], done: &BTreeMap<String, String>, short_links: &[ShortLink]) -> Vec<RedirectEntry> {
     redirect_entries_counting(base, items, done, short_links).0
 }
