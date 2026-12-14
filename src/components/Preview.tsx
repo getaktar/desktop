@@ -253,6 +253,16 @@ export function Preview({ url, filename, mimeType, browserURL, placeholder, medi
 
   switch (kind.kind) {
     case "image":
+      // A failed image has nothing to zoom into (a used-up limited link,
+      // say); it's a plain block, so its Open in Browser isn't a button
+      // inside a button.
+      if (imageFailed) {
+        return (
+          <div className="preview preview-image checkerboard" title={filename}>
+            <Unavailable browserURL={browserURL} />
+          </div>
+        );
+      }
       return (
         <button type="button" className="preview preview-image checkerboard" onClick={onZoom} disabled={!onZoom} title={filename}>
           {imageFailed ? (

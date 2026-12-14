@@ -68,6 +68,8 @@ pub enum Reason {
     CantDelete,
     /// Nothing to download it from.
     NoFile,
+    /// An Edge limited key: a signed link would go around the limit.
+    DownloadLimit,
 }
 
 impl Reason {
@@ -85,6 +87,7 @@ impl Reason {
             Reason::NoDeletionLink => t!("No deletion link"),
             Reason::CantDelete => t!("The server doesn’t let Aktar delete files"),
             Reason::NoFile => t!("Nothing to download"),
+            Reason::DownloadLimit => t!("Download limit"),
         }
     }
 }
@@ -173,6 +176,9 @@ pub fn eligibility(action: Action, record: &UploadRecord, destination: Option<&D
             }
             if record.encrypted {
                 return Err(Reason::Encrypted);
+            }
+            if record.object_key.starts_with(crate::edge::links::LIMITED_PREFIX) {
+                return Err(Reason::DownloadLimit);
             }
             Ok(())
         }
@@ -1167,6 +1173,10 @@ mod tests {
         assert_eq!(eligibility(Action::TemporaryLinks, &plain, Some(&webdav), &none), Err(Reason::NotS3));
         let encrypted = UploadRecord { encrypted: true, share_page_key: Some("e/x.html".into()), ..record("e/x") };
         assert_eq!(eligibility(Action::TemporaryLinks, &encrypted, Some(&s3), &none), Err(Reason::Encrypted));
+        // An Edge limited key gets no signed link: it would go around the limit.
+        let limited = record("aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png");
+        assert_eq!(eligibility(Action::TemporaryLinks, &limited, Some(&s3), &none), Err(Reason::DownloadLimit));
+        assert_eq!(eligibility(Action::Zip, &limited, Some(&s3), &none), Ok(()));
         assert_eq!(eligibility(Action::Zip, &encrypted, Some(&s3), &none), Err(Reason::Encrypted));
         assert_eq!(eligibility(Action::Gallery, &encrypted, Some(&s3), &none), Err(Reason::Encrypted));
         // Move: keys and copy, no page, no short link, not encrypted.
