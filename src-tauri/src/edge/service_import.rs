@@ -298,6 +298,41 @@ pub fn zipline_page(json: &Value, base: &str) -> (Vec<ImportItem>, usize) {
     (items, count(&json["pages"]).map_or(1, |pages| pages as usize))
 }
 
+/// A v6 file's `url`, encoded. One on an internal address (a host that's
+/// a single label without a dot, other than localhost, such as
+/// `http://chibisafe_server:8000/x.png` from chibisafe's bundled Caddy
+/// setup) is read from the service's own address instead: `<base>/<path>`.
+pub fn chibisafe_url(url: &str, base: &str) -> Option<String> {
+    let encoded = encode_old_url(url)?;
+    if !is_internal_host(url) {
+        return Some(encoded);
+    }
+    let path = split_origin(&encoded).map_or("/", |(_, rest)| rest);
+    Some(format!("{base}{}", if path.starts_with('/') { path.to_string() } else { format!("/{path}") }))
+}
+
+/// A host that's one label without a dot (not localhost, not an IPv6
+/// address): only reachable inside the service's own network.
+pub fn is_internal_host(url: &str) -> bool {
+    let Some(scheme_end) = url.find("://") else { return false };
+    let scheme = &url[..scheme_end];
+    if scheme.is_empty() || !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) {
+        return false;
+    }
+    let after = &url[scheme_end + 3..];
+    let authority = &after[..after.find(['/', '?', '#']).unwrap_or(after.len())];
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, rest)| rest);
+    if host_port.is_empty() || host_port.contains(['[', ']']) || host_port.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let (host, port) = host_port.split_once(':').unwrap_or((host_port, ""));
+    if host.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let host = host.to_ascii_lowercase();
+    !host.contains('.') && host != "localhost"
+}
+
 /// One page of chibisafe's `GET /api/files`: its files, and how many there
 /// are in all.
 pub fn chibisafe_page(json: &Value, base: &str) -> (Vec<ImportItem>, usize) {
@@ -308,7 +343,7 @@ pub fn chibisafe_page(json: &Value, base: &str) -> (Vec<ImportItem>, usize) {
         .filter_map(|file| {
             let id = id_of(&file["uuid"])?;
             let name = text(&file["name"])?;
-            let url = text(&file["url"]).and_then(encode_old_url).unwrap_or_else(|| format!("{base}{}", encode_old_path(&format!("/{name}"))));
+            let url = text(&file["url"]).and_then(|url| chibisafe_url(url, base)).unwrap_or_else(|| format!("{base}{}", encode_old_path(&format!("/{name}"))));
             Some(ImportItem {
                 source_id: id,
                 file_name: text(&file["original"]).unwrap_or(name).to_string(),
@@ -1025,6 +1060,23 @@ mod tests {
                 assert_eq!(items[0].download, Download::Url(format!("{base}{}", raw.replace("<id>", "cm1a"))));
             }
         }
+    }
+
+    #[test]
+    fn chibisafe_internal_urls_are_read_from_the_service() {
+        let base = "https://safe.example.com";
+        assert_eq!(chibisafe_url("http://chibisafe_server:8000/a b.png", base).as_deref(), Some("https://safe.example.com/a%20b.png"));
+        // The rest of the url is encoded like any old URL (`encode_old_url`).
+        assert_eq!(chibisafe_url("http://backend/x.png?v=1", base), encode_old_url("https://safe.example.com/x.png?v=1"));
+        assert_eq!(chibisafe_url("http://user@chibisafe_server/x.png", base).as_deref(), Some("https://safe.example.com/x.png"));
+        // Localhost, a dotted host, an IP and IPv6 stay as they are.
+        assert_eq!(chibisafe_url("http://localhost:8000/x.png", base).as_deref(), Some("http://localhost:8000/x.png"));
+        assert_eq!(chibisafe_url("https://cdn.safe.example.com/x.png", base).as_deref(), Some("https://cdn.safe.example.com/x.png"));
+        assert_eq!(chibisafe_url("https://192.168.1.4/x.png", base).as_deref(), Some("https://192.168.1.4/x.png"));
+        assert!(!is_internal_host("http://[::1]:8000/x.png"));
+        assert!(!is_internal_host("http://LOCALHOST/x.png"));
+        assert!(is_internal_host("http://user@chibisafe_server/x.png"));
+        assert!(!is_internal_host("not a url"));
     }
 
     #[tokio::test]
