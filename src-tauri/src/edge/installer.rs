@@ -409,6 +409,7 @@ pub struct Installed {
 }
 
 /// How long the check waits for a new route or workers.dev address.
+#[derive(Clone)]
 pub struct Polling {
     pub every: Duration,
     pub up_to: Duration,
@@ -417,6 +418,13 @@ pub struct Polling {
 impl Default for Polling {
     fn default() -> Self {
         Self { every: Duration::from_secs(2), up_to: Duration::from_secs(20) }
+    }
+}
+
+impl Polling {
+    /// Step 6's admin requests to a new Worker.
+    pub fn settling() -> Self {
+        Self { every: Duration::from_secs(2), up_to: Duration::from_secs(30) }
     }
 }
 
@@ -437,13 +445,16 @@ pub fn setup_key(stored: Option<String>, store: impl FnOnce(&str) -> Result<(), 
 pub struct Installer {
     pub cloudflare: Cloudflare,
     pub polling: Polling,
+    /// How long the check's admin requests are tried again while a new
+    /// Worker settles (401, 5xx or no answer): every 2 s, up to 30 s.
+    pub settling: Polling,
     /// Tests: where the Worker answers instead of its own address.
     pub worker_base: Option<String>,
 }
 
 impl Installer {
     pub fn new(token: &str) -> Result<Self, String> {
-        Ok(Self { cloudflare: Cloudflare::new(token)?, polling: Polling::default(), worker_base: None })
+        Ok(Self { cloudflare: Cloudflare::new(token)?, polling: Polling::default(), settling: Polling::settling(), worker_base: None })
     }
 
     fn base<'a>(&'a self, url: &'a str) -> &'a str {
@@ -492,7 +503,7 @@ impl Installer {
 
         let (version, last_event) = stage(progress, Stage::Check, async {
             let info = self.wait_for_worker(&url).await?;
-            let admin = admin::Admin::new(self.base(&url), &key)?;
+            let admin = admin::Admin::new(self.base(&url), &key)?.settling(self.settling.clone());
             if let Some((site_key, secret)) = &widget {
                 admin.put_config(json!({ "turnstileSiteKey": site_key, "turnstileSecret": secret })).await?;
             }
@@ -538,7 +549,7 @@ impl Installer {
         stage(progress, Stage::Worker, self.cloudflare.upload(&edge.account_id, &edge.worker, &bindings)).await?;
         stage(progress, Stage::Check, async {
             let info = self.wait_for_worker(&edge.url).await?;
-            admin::Admin::new(self.base(&edge.url), key)?.status().await?;
+            admin::Admin::new(self.base(&edge.url), key)?.settling(self.settling.clone()).status().await?;
             Ok::<_, String>(info.version)
         })
         .await
@@ -703,6 +714,7 @@ mod tests {
         Installer {
             cloudflare: Cloudflare::with_api(base, "cf-token").unwrap(),
             polling: Polling { every: Duration::from_millis(10), up_to: Duration::from_millis(100) },
+            settling: Polling { every: Duration::from_millis(10), up_to: Duration::from_millis(100) },
             worker_base: Some(base.to_string()),
         }
     }
@@ -819,6 +831,53 @@ mod tests {
         let (base, _) = serve(fake_cloudflare(None, None)).await;
         let error = make_installer(&base).install(&r2dev, &plan, None, None, &|_, _| {}).await.unwrap_err();
         assert!(error.contains("workers.dev"), "{error}");
+    }
+
+    /// A Worker that answers its admin requests with `first` for the
+    /// first `times` of them, then as `fake_cloudflare`.
+    fn settling_worker(first: u16, times: usize) -> impl Fn(&crate::storage::test_server::Request) -> Reply + Send + Sync + 'static {
+        let fake = fake_cloudflare(None, None);
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        move |request| {
+            if request.path().starts_with("/_aktar/v1/admin/") && seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < times {
+                return Reply::json(first, "{}");
+            }
+            fake(request)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_check_waits_for_a_new_worker_to_settle() {
+        // 401 (the earlier upload still answering) and 5xx are tried again.
+        for status in [401, 500, 503] {
+            let (base, log) = serve(settling_worker(status, 3)).await;
+            let installer = make_installer(&base);
+            let plan = plan(&installer.cloudflare, &destination(), None).await.unwrap();
+            let installed = installer.install(&destination(), &plan, None, None, &|_, _| {}).await.unwrap();
+            assert_eq!(installed.last_event, 7, "{status}");
+            let admin = requests(&log).into_iter().filter(|request| request.path().starts_with("/_aktar/v1/admin/")).count();
+            assert_eq!(admin, 5, "{status}: config and status, three tried again");
+        }
+
+        // Other answers aren't.
+        let (base, log) = serve(settling_worker(400, 1)).await;
+        let installer = make_installer(&base);
+        let plan = plan(&installer.cloudflare, &destination(), None).await.unwrap();
+        let error = installer.install(&destination(), &plan, None, None, &|_, _| {}).await.unwrap_err();
+        assert_eq!(error, format!("{} (HTTP 400)", admin::unreachable()));
+        assert_eq!(requests(&log).iter().filter(|request| request.path().starts_with("/_aktar/v1/admin/")).count(), 1);
+
+        // Up to `settling.up_to`, then the last answer is the step's error,
+        // with its status.
+        let (base, _) = serve(settling_worker(503, usize::MAX)).await;
+        let installer = make_installer(&base);
+        let (seen, progress) = recorder();
+        let error = installer.install(&destination(), &plan, None, None, &progress).await.unwrap_err();
+        assert_eq!(error, "Aktar Edge can’t be reached right now. (HTTP 503)");
+        assert!(seen.lock().unwrap().contains(&(Stage::Check, StageState::Failed)));
+        let (base, _) = serve(settling_worker(401, usize::MAX)).await;
+        let error = make_installer(&base).install(&destination(), &plan, None, None, &|_, _| {}).await.unwrap_err();
+        assert_eq!(error, t!("The edge key was refused. Set up Edge again to make a new one."));
     }
 
     #[tokio::test]

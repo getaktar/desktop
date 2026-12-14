@@ -156,12 +156,21 @@ pub struct Admin {
     base: String,
     key: String,
     client: reqwest::Client,
+    settling: Option<super::installer::Polling>,
 }
 
 impl Admin {
     pub fn new(base: &str, key: &str) -> Result<Self, String> {
         let client = crate::http::client_builder().timeout(TIMEOUT).build().map_err(|error| error.to_string())?;
-        Ok(Self { base: base.trim_end_matches('/').to_string(), key: key.to_string(), client })
+        Ok(Self { base: base.trim_end_matches('/').to_string(), key: key.to_string(), client, settling: None })
+    }
+
+    /// For a Worker just uploaded (setup step 6): a 401, a 5xx or no
+    /// answer is tried again `every` until `up_to` has gone by, while the
+    /// upload and a new database still reach every location.
+    pub fn settling(mut self, polling: super::installer::Polling) -> Self {
+        self.settling = Some(polling);
+        self
     }
 
     pub async fn status(&self) -> Result<Status, String> {
@@ -288,7 +297,19 @@ impl Admin {
     }
 
     async fn send_timed(&self, method: reqwest::Method, route: &str, body: Option<Value>, timeout: Option<Duration>) -> Result<(u16, Value), String> {
-        self.attempt(method, route, body.as_ref(), timeout).await.map_err(|(_, message)| message)
+        let started = std::time::Instant::now();
+        loop {
+            match self.attempt(method.clone(), route, body.as_ref(), timeout).await {
+                Ok(answer) => return Ok(answer),
+                Err((status, message)) => {
+                    let settling = self.settling.as_ref().filter(|polling| started.elapsed() + polling.every <= polling.up_to);
+                    match settling {
+                        Some(polling) if is_settling(status) => tokio::time::sleep(polling.every).await,
+                        _ => return Err(message),
+                    }
+                }
+            }
+        }
     }
 
     /// One request: the answer, or the status (none: no answer) and the
@@ -321,6 +342,12 @@ fn system_error(error: &reqwest::Error) -> String {
         source = next;
     }
     source.to_string()
+}
+
+/// What a new Worker answers while it settles: a refused key (the earlier
+/// upload still answering), a server error or nothing.
+fn is_settling(status: Option<u16>) -> bool {
+    status.is_none_or(|status| status == 401 || status >= 500)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
@@ -387,7 +414,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unreachable_says_what_is_underneath() {
+    fn what_a_settling_worker_answers() {
+        assert!(is_settling(None) && is_settling(Some(401)) && is_settling(Some(500)) && is_settling(Some(503)));
+        assert!(!is_settling(Some(400)) && !is_settling(Some(403)) && !is_settling(Some(404)) && !is_settling(Some(429)));
         assert_eq!(unreachable_because("HTTP 503"), "Aktar Edge can’t be reached right now. (HTTP 503)");
         assert_eq!(unreachable_because(" "), unreachable());
     }
