@@ -1193,6 +1193,7 @@
   "Imported 1 file, {1} failed, {2} short links.": "1 file diimpor, {1} gagal, {2} tautan pendek.",
   "Imported {0} files, {1} failed, 1 short link.": "{0} file diimpor, {1} gagal, 1 tautan pendek.",
   "Imported {0} files, {1} failed, {2} short links.": "{0} file diimpor, {1} gagal, {2} tautan pendek.",
+  "Imported {0} of 1 file": "Diimpor {0} dari 1 file",
   "Imported {0} of {1} files": "Diimpor {0} dari {1} file",
   "Importing to {0}…": "Mengimpor ke {0}…",
   "Importing…": "Mengimpor…",

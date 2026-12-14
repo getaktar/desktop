@@ -1193,6 +1193,7 @@
   "Imported 1 file, {1} failed, {2} short links.": "파일 1개를 가져왔습니다. 실패 {1}개, 짧은 링크 {2}개.",
   "Imported {0} files, {1} failed, 1 short link.": "파일 {0}개를 가져왔습니다. 실패 {1}개, 짧은 링크 1개.",
   "Imported {0} files, {1} failed, {2} short links.": "파일 {0}개를 가져왔습니다. 실패 {1}개, 짧은 링크 {2}개.",
+  "Imported {0} of 1 file": "파일 1개 중 {0}개 가져옴",
   "Imported {0} of {1} files": "파일 {1}개 중 {0}개 가져옴",
   "Importing to {0}…": "{0}(으)로 가져오는 중…",
   "Importing…": "가져오는 중…",

@@ -1194,6 +1194,7 @@
   "Imported 1 file, {1} failed, {2} short links.": "Imported 1 file, {1} failed, {2} short links.",
   "Imported {0} files, {1} failed, 1 short link.": "Imported {0} files, {1} failed, 1 short link.",
   "Imported {0} files, {1} failed, {2} short links.": "Imported {0} files, {1} failed, {2} short links.",
+  "Imported {0} of 1 file": "Imported {0} of 1 file",
   "Imported {0} of {1} files": "Imported {0} of {1} files",
   "Importing to {0}…": "Importing to {0}…",
   "Importing…": "Importing…",

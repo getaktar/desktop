@@ -85,7 +85,7 @@ export function canImportTo(destination: DestinationConfig) {
 /** "Imported 12 of 40 files", with how many failed when some did. */
 export function importProgressText(progress: ServiceImportProgress, t: Translate, locale: string) {
   const number = (value: number) => value.toLocaleString(locale);
-  const line = t("Imported {0} of {1} files", number(progress.imported), number(progress.total));
+  const line = progress.total === 1 ? t("Imported {0} of 1 file", number(progress.imported)) : t("Imported {0} of {1} files", number(progress.imported), number(progress.total));
   return progress.failed > 0 ? `${line}, ${t("{0} failed", number(progress.failed))}` : line;
 }
 

@@ -1193,6 +1193,7 @@
   "Imported 1 file, {1} failed, {2} short links.": "1 Datei importiert, {1} fehlgeschlagen, {2} Kurzlinks.",
   "Imported {0} files, {1} failed, 1 short link.": "{0} Dateien importiert, {1} fehlgeschlagen, 1 Kurzlink.",
   "Imported {0} files, {1} failed, {2} short links.": "{0} Dateien importiert, {1} fehlgeschlagen, {2} Kurzlinks.",
+  "Imported {0} of 1 file": "{0} von 1 Datei importiert",
   "Imported {0} of {1} files": "{0} von {1} Dateien importiert",
   "Importing to {0}…": "Import nach {0}…",
   "Importing…": "Wird importiert…",

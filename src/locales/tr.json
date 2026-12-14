@@ -1193,6 +1193,7 @@
   "Imported 1 file, {1} failed, {2} short links.": "1 dosya içe aktarıldı, {1} başarısız, {2} kısa bağlantı.",
   "Imported {0} files, {1} failed, 1 short link.": "{0} dosya içe aktarıldı, {1} başarısız, 1 kısa bağlantı.",
   "Imported {0} files, {1} failed, {2} short links.": "{0} dosya içe aktarıldı, {1} başarısız, {2} kısa bağlantı.",
+  "Imported {0} of 1 file": "1 dosyadan {0} tanesi içe aktarıldı",
   "Imported {0} of {1} files": "{1} dosyanın {0} tanesi içe aktarıldı",
   "Importing to {0}…": "{0} hedefine aktarılıyor…",
   "Importing…": "İçe aktarılıyor…",

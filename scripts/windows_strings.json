@@ -28551,5 +28551,23 @@
     "zh-Hans": "已导入 {0} 个文件，{1} 个失败，{2} 个短链接。",
     "zh-Hant": "已匯入 {0} 個檔案，{1} 個失敗，{2} 個短連結。",
     "ko": "파일 {0}개를 가져왔습니다. 실패 {1}개, 짧은 링크 {2}개."
+  },
+  "Imported {0} of 1 file": {
+    "tr": "1 dosyadan {0} tanesi içe aktarıldı",
+    "de": "{0} von 1 Datei importiert",
+    "fr": "{0} fichier importé sur 1",
+    "es": "Importado {0} de 1 archivo",
+    "pt-BR": "{0} de 1 arquivo importado",
+    "it": "Importato {0} di 1 file",
+    "nl": "{0} van 1 bestand geïmporteerd",
+    "pl": "Zaimportowano {0} z 1 pliku",
+    "ru": "Импортировано файлов: {0} из 1",
+    "uk": "Імпортовано файлів: {0} з 1",
+    "id": "Diimpor {0} dari 1 file",
+    "vi": "Đã nhập {0}/1 tệp",
+    "ja": "1 件中 {0} 件のファイルを読み込みました",
+    "zh-Hans": "已导入 {0}/1 个文件",
+    "zh-Hant": "已匯入 {0}/1 個檔案",
+    "ko": "파일 1개 중 {0}개 가져옴"
   }
 }

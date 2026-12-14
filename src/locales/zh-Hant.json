@@ -1193,6 +1193,7 @@
   "Imported 1 file, {1} failed, {2} short links.": "已匯入 1 個檔案，{1} 個失敗，{2} 個短連結。",
   "Imported {0} files, {1} failed, 1 short link.": "已匯入 {0} 個檔案，{1} 個失敗，1 個短連結。",
   "Imported {0} files, {1} failed, {2} short links.": "已匯入 {0} 個檔案，{1} 個失敗，{2} 個短連結。",
+  "Imported {0} of 1 file": "已匯入 {0}/1 個檔案",
   "Imported {0} of {1} files": "已匯入 {0}/{1} 個檔案",
   "Importing to {0}…": "正在匯入到 {0}…",
   "Importing…": "正在匯入…",
