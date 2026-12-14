@@ -3,7 +3,8 @@
 //! for the import only, never saved, and sent only to the service's own
 //! address), or XBackBone's export folder; each file downloaded to the
 //! temp folder and uploaded through the target's normal upload; the state
-//! in `import-<service>-<hash>.json` next to the app's data; the redirects
+//! in `import-<service>-<hash>.json` (one per address and target) next
+//! to the app's data; the redirects
 //! and views sent to the target's Aktar Edge; and Export Redirect Map….
 //! The steps themselves are in `service_import`.
 
@@ -140,7 +141,7 @@ pub fn service_import_cancel() {
 #[tauri::command]
 pub fn service_import_unfinished(core: Core, service: ImportService, address: String, target_id: String) -> bool {
     let (Some(base), Ok(directory)) = (import::normalize_base(&address), data_directory(&core)) else { return false };
-    import::StateFile::new(&directory, service, &base).load().is_some_and(|state| state.target_id == target_id && !state.done.is_empty() && !state.finished)
+    import::StateFile::new(&directory, service, &base, &target_id).load().is_some_and(|state| state.target_id == target_id && !state.done.is_empty() && !state.finished)
 }
 
 /// Export Redirect Map…: the last import's map in `format`, where the
@@ -171,7 +172,7 @@ async fn run(core: &SharedCore, request: ImportRequest) -> Result<ImportOutcome,
     let service = request.service;
     let base = import::normalize_base(&request.address).ok_or_else(|| t!("Enter the service’s address, like https://files.example.com."))?;
     let target = destination(core, &request.target_id)?;
-    let file = import::StateFile::new(&data_directory(core)?, service, &base);
+    let file = import::StateFile::new(&data_directory(core)?, service, &base, &target.id);
     let mut state = import::resume_state(file.load(), service, &base, &target.id);
     LAST_ENTRIES.lock().unwrap().clear();
 

@@ -605,7 +605,8 @@ async fn chibisafe_v7_items<A: ServiceApi>(base: &str, api: &A, listed: &(dyn Fn
 
 // MARK: - State
 
-/// `import-<service>-<hash of the address>.json` next to the app's data.
+/// `import-<service>-<hash of the address and target>.json` next to the
+/// app's data: one state per address and target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportState {
@@ -635,10 +636,12 @@ impl ImportState {
     }
 }
 
-/// The first 16 hex characters of the SHA-256 of the lowercased address.
-pub fn state_file_name(service: ImportService, base: &str) -> String {
+/// The first 16 hex characters of the SHA-256 of the lowercased address,
+/// a newline and the target's id, so importing the same address into A,
+/// then B, then A again skips what A already has.
+pub fn state_file_name(service: ImportService, base: &str, target_id: &str) -> String {
     use sha2::Digest;
-    let hash = crate::util::hex(&sha2::Sha256::digest(base.to_lowercase().as_bytes()));
+    let hash = crate::util::hex(&sha2::Sha256::digest(format!("{}\n{}", base.to_lowercase(), target_id).as_bytes()));
     format!("import-{}-{}.json", service.id(), &hash[..16])
 }
 
@@ -695,8 +698,8 @@ pub struct StateFile {
 }
 
 impl StateFile {
-    pub fn new(directory: &Path, service: ImportService, base: &str) -> Self {
-        Self { path: directory.join(state_file_name(service, base)) }
+    pub fn new(directory: &Path, service: ImportService, base: &str, target_id: &str) -> Self {
+        Self { path: directory.join(state_file_name(service, base, target_id)) }
     }
 
     pub fn load(&self) -> Option<ImportState> {
@@ -1256,11 +1259,12 @@ mod tests {
         assert_eq!(parse_service_date("soon"), None);
         assert_eq!(download_file_name("a/b\\c.png"), "a_b_c.png");
         assert_eq!(download_file_name(".."), "file");
-        assert_eq!(state_file_name(ImportService::Zipline, "https://Zip.example.com"), state_file_name(ImportService::Zipline, "https://zip.example.com"));
-        let name = state_file_name(ImportService::Chibisafe, "https://safe.example.com");
+        assert_eq!(state_file_name(ImportService::Zipline, "https://Zip.example.com", "A"), state_file_name(ImportService::Zipline, "https://zip.example.com", "A"));
+        assert_ne!(state_file_name(ImportService::Zipline, "https://zip.example.com", "A"), state_file_name(ImportService::Zipline, "https://zip.example.com", "B"));
+        let name = state_file_name(ImportService::Chibisafe, "https://Safe.example.com", "DEST");
         assert!(name.starts_with("import-chibisafe-") && name.ends_with(".json") && name.len() == "import-chibisafe-".len() + 16 + 5);
         use sha2::Digest;
-        assert!(name.contains(&crate::util::hex(&sha2::Sha256::digest(b"https://safe.example.com"))[..16]));
+        assert!(name.contains(&crate::util::hex(&sha2::Sha256::digest(b"https://safe.example.com\nDEST"))[..16]));
     }
 
     #[test]
@@ -1403,6 +1407,41 @@ mod tests {
         assert_eq!(result.progress, ImportProgress { imported: 3, failed: 0, total: 3 });
     }
 
+    /// One state per address and target: importing the same address into
+    /// A, then B, then A again skips what A already has.
+    #[tokio::test]
+    async fn importing_into_a_then_b_then_a_again_skips_what_a_has() {
+        let (items, _) = zipline_items();
+        let cancel = AtomicBool::new(false);
+        let base = "https://zip.example.com";
+        let folder = std::env::temp_dir().join(format!("aktar-import-aba-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let run = |target: &'static str| {
+            let folder = folder.clone();
+            let items = items.clone();
+            let cancel = &cancel;
+            async move {
+                let file = StateFile::new(&folder, ImportService::Zipline, base, target);
+                let mut state = resume_state(file.load(), ImportService::Zipline, base, target);
+                forget_deleted(&items, &mut state, &|_| true);
+                let transfer = FakeTransfer { fails: HashSet::new(), seen: Mutex::new(Vec::new()), cancel_after: None };
+                run_import(&items, &mut state, &transfer, &|state| file.save(state), &|_| {}, cancel).await;
+                state.finished = true;
+                file.save(&state);
+                let seen = transfer.seen.lock().unwrap().clone();
+                seen
+            }
+        };
+        assert_eq!(run("A").await.len(), 3);
+        // B has none of them yet, so all go up again, into B.
+        assert_eq!(run("B").await.len(), 3);
+        // A's state is still there: nothing goes up twice.
+        assert!(run("A").await.is_empty());
+        assert_eq!(StateFile::new(&folder, ImportService::Zipline, base, "A").load().unwrap().target_id, "A");
+        assert_eq!(StateFile::new(&folder, ImportService::Zipline, base, "B").load().unwrap().done.len(), 3);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[tokio::test]
     async fn importing_again_skips_files_still_in_history_and_reimports_deleted_ones() {
         let (items, _) = zipline_items();
@@ -1487,11 +1526,11 @@ mod tests {
 
         let folder = std::env::temp_dir().join(format!("aktar-import-state-{}", crate::util::new_id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let file = StateFile::new(&folder, ImportService::Zipline, "https://zip.example.com");
+        let file = StateFile::new(&folder, ImportService::Zipline, "https://zip.example.com", "DEST");
         assert_eq!(file.load(), None);
         let state = ImportState::new(ImportService::Zipline, "https://zip.example.com", "DEST");
         file.save(&state);
-        assert!(folder.join(state_file_name(ImportService::Zipline, "https://zip.example.com")).is_file());
+        assert!(folder.join(state_file_name(ImportService::Zipline, "https://zip.example.com", "DEST")).is_file());
         assert_eq!(file.load(), Some(state));
         // A finished import's state says so, and reads back as finished.
         let mut finished = ImportState::new(ImportService::Zipline, "https://z", "T");
