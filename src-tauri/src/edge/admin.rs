@@ -288,6 +288,12 @@ impl Admin {
     }
 
     async fn send_timed(&self, method: reqwest::Method, route: &str, body: Option<Value>, timeout: Option<Duration>) -> Result<(u16, Value), String> {
+        self.attempt(method, route, body.as_ref(), timeout).await.map_err(|(_, message)| message)
+    }
+
+    /// One request: the answer, or the status (none: no answer) and the
+    /// message.
+    async fn attempt(&self, method: reqwest::Method, route: &str, body: Option<&Value>, timeout: Option<Duration>) -> Result<(u16, Value), (Option<u16>, String)> {
         let mut request = self.client.request(method, format!("{}/_aktar/v1/admin/{route}", self.base)).bearer_auth(&self.key);
         if let Some(timeout) = timeout {
             request = request.timeout(timeout);
@@ -295,15 +301,26 @@ impl Admin {
         if let Some(body) = body {
             request = request.header("Content-Type", "application/json").body(body.to_string());
         }
-        let response = request.send().await.map_err(|_| unreachable())?;
+        let no_answer = |error: reqwest::Error| (None, unreachable_because(&system_error(&error.without_url())));
+        let response = request.send().await.map_err(no_answer)?;
         let status = response.status();
-        let bytes = response.bytes().await.map_err(|_| unreachable())?;
+        let bytes = response.bytes().await.map_err(no_answer)?;
         let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         if status.is_success() || status.as_u16() == 404 {
             return Ok((status.as_u16(), value));
         }
-        Err(error_message(status.as_u16(), &value))
+        Err((Some(status.as_u16()), error_message(status.as_u16(), &value)))
     }
+}
+
+/// The innermost cause ("Connection refused (os error 61)"), not
+/// reqwest's "error sending request" around it.
+fn system_error(error: &reqwest::Error) -> String {
+    let mut source: &dyn std::error::Error = error;
+    while let Some(next) = source.source() {
+        source = next;
+    }
+    source.to_string()
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
@@ -316,8 +333,10 @@ pub fn error_message(status: u16, body: &Value) -> String {
     if status == 401 {
         return t!("The edge key was refused. Set up Edge again to make a new one.");
     }
-    let message = body["error"].as_str().map(without_raw_json).unwrap_or_else(|| format!("HTTP {status}"));
-    t!("Aktar Edge answered: {0}", message)
+    match body["error"].as_str().filter(|message| !message.is_empty()) {
+        Some(message) => t!("Aktar Edge answered: {0}", without_raw_json(message)),
+        None => unreachable_because(&format!("HTTP {status}")),
+    }
 }
 
 /// The Worker's message without the JSON it quotes ("Bad redirect:
@@ -334,6 +353,16 @@ fn without_raw_json(message: &str) -> String {
 
 pub fn unreachable() -> String {
     t!("Aktar Edge can’t be reached right now.")
+}
+
+/// `unreachable` with what's underneath (an HTTP status or the system's
+/// error), as the Edge section and the setup's result page show it:
+/// "Aktar Edge can't be reached right now. (HTTP 503)".
+pub fn unreachable_because(detail: &str) -> String {
+    match detail.trim() {
+        "" => unreachable(),
+        detail => format!("{} ({detail})", unreachable()),
+    }
 }
 
 /// `GET <base>/_aktar/v1/info`, which needs no key. Only an answer from
@@ -358,11 +387,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unreachable_says_what_is_underneath() {
+        assert_eq!(unreachable_because("HTTP 503"), "Aktar Edge can’t be reached right now. (HTTP 503)");
+        assert_eq!(unreachable_because(" "), unreachable());
+    }
+
+    #[test]
     fn worker_messages_leave_out_the_json_they_quote() {
         let body = json!({ "error": "Bad redirect: {\"host\":\"old.example.com\",\"path\":\"/a\",\"target\":\"http://x\"}" });
         assert_eq!(error_message(400, &body), t!("Aktar Edge answered: {0}", "Bad redirect"));
         assert_eq!(error_message(400, &json!({ "error": "keys must be a list of up to 500 object keys." })), t!("Aktar Edge answered: {0}", "keys must be a list of up to 500 object keys."));
-        assert_eq!(error_message(502, &Value::Null), t!("Aktar Edge answered: {0}", "HTTP 502"));
+        // No message of its own: unreachable, with the status.
+        assert_eq!(error_message(502, &Value::Null), format!("{} (HTTP 502)", unreachable()));
+        assert_eq!(error_message(503, &json!({ "error": "" })), format!("{} (HTTP 503)", unreachable()));
     }
     use crate::storage::test_server::{requests, serve, Reply};
 

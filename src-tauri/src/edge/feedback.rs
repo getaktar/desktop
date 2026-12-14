@@ -380,8 +380,9 @@ mod tests {
         let failed = api_set(&admin, "p/a.html", true).await.unwrap_err();
         assert_eq!(failed.status(), 503);
         assert!(failed.message().contains("page is required"), "{failed:?}");
-        // A Worker that can't be reached.
         let gone = Admin::new("http://127.0.0.1:9", "edge_secret-key-for-tests").unwrap();
-        assert_eq!(api_delete(&gone, 1).await.unwrap_err(), ApiError::Failed(crate::edge::admin::unreachable()));
+        // A Worker that can't be reached, with the system's error.
+        let ApiError::Failed(message) = api_delete(&gone, 1).await.unwrap_err() else { panic!("not a failure") };
+        assert!(message.starts_with(&format!("{} (", crate::edge::admin::unreachable())), "{message}");
     }
 }
