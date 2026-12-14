@@ -593,13 +593,19 @@ function TableLayout(props: HistoryLayoutProps) {
   );
 }
 
-/** A row's Views: the number, or a blank cell that says why on hover. */
+/** A row's Views: the number, or a blank cell that says why on hover. A
+ * link that goes straight to the bucket (workers.dev mode) has what its
+ * Edge links and share page counted, and says so on hover. */
 function EdgeViewsCell({ views }: { views: EdgeRecordViews | undefined }) {
   const { t, locale } = useI18n();
   if (!views) return <td className="table-size" />;
   if (views.error) return <td className="table-size secondary" title={views.error} />;
-  if (!views.counted) return <td className="table-size secondary" title={t("Not counted: this link goes straight to the bucket.")} />;
-  return <td className="table-size">{views.views.toLocaleString(locale)}</td>;
+  const note = views.counted ? undefined : t("Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.");
+  return (
+    <td className="table-size" title={note}>
+      {views.views.toLocaleString(locale)}
+    </td>
+  );
 }
 
 // MARK: - Wall

@@ -30,7 +30,7 @@ pub struct RecordViews {
     /// Unix milliseconds, none until the first counted request.
     pub first_viewed_at: Option<i64>,
     /// False in workers.dev mode for a link that goes straight to the
-    /// bucket: nothing is counted for it.
+    /// bucket: only its Edge links and share page are counted.
     pub counted: bool,
     /// Why the counts couldn't be read (Edge can't be reached, the key
     /// was refused, the key isn't on this PC).
@@ -128,23 +128,17 @@ pub async fn views(core: &SharedCore, records: &[UploadRecord]) -> HashMap<Strin
     for (destination_id, records) in by_destination {
         let destination = &destinations[destination_id];
         let Some(edge) = destination.edge.clone() else { continue };
-        let not_counted = || RecordViews { counted: false, ..RecordViews::default() };
-        let (counted_records, others): (Vec<&UploadRecord>, Vec<&UploadRecord>) = records.into_iter().partition(|record| counted(record, &edge));
-        for record in others {
-            answer.insert(record.id.clone(), not_counted());
-        }
-        if counted_records.is_empty() {
-            continue;
-        }
-        let keys: Vec<String> = counted_records.iter().flat_map(|record| RecordKeys::of(record).all().cloned().collect::<Vec<_>>()).collect();
+        // Records whose own link goes straight to the bucket (workers.dev
+        // mode) still have what their Edge links and share page counted.
+        let keys: Vec<String> = records.iter().flat_map(|record| RecordKeys::of(record).all().cloned().collect::<Vec<_>>()).collect();
         let result = match crate::credentials::load_edge_key(destination_id) {
             Some(edge_key) => stats_for(destination_id, &edge, &edge_key, &keys).await,
             None => Err(t!("This destination’s edge key isn’t on this PC. Set up Edge again to make a new one.")),
         };
-        for record in counted_records {
+        for record in records {
             let views = match &result {
-                Ok(stats) => record_views(&RecordKeys::of(record), stats),
-                Err(error) => RecordViews { counted: true, error: Some(error.clone()), ..RecordViews::default() },
+                Ok(stats) => RecordViews { counted: counted(record, &edge), ..record_views(&RecordKeys::of(record), stats) },
+                Err(error) => RecordViews { counted: counted(record, &edge), error: Some(error.clone()), ..RecordViews::default() },
             };
             answer.insert(record.id.clone(), views);
         }

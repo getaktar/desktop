@@ -24,7 +24,7 @@ export function EdgeViewsSection({ record, destinations, compact = false }: { re
     if (!counts) return null;
     return (
       <>
-        {counts.counted && !counts.error && (
+        {!counts.error && (
           <dl className="inspector-facts">
             <dt>{t("Views")}</dt>
             <dd>{counts.views.toLocaleString(locale)}</dd>
@@ -45,7 +45,7 @@ export function EdgeViewsSection({ record, destinations, compact = false }: { re
         Aktar Edge
       </Text>
       {!counts && loading && <Spinner size="extra-tiny" labelPosition="after" label={t("Loading…")} />}
-      {counts?.counted && !counts.error && (
+      {counts && !counts.error && (
         <>
           <DetailRow label={t("Views")} value={counts.views.toLocaleString(locale)} />
           <DetailRow label={t("Downloads")} value={counts.downloads.toLocaleString(locale)} />
@@ -61,7 +61,8 @@ export function EdgeViewsSection({ record, destinations, compact = false }: { re
   );
 }
 
-/** "Includes your own visits.", or why there are no counts. */
+/** "Includes your own visits.", what is counted for a link that goes
+ * straight to the bucket (workers.dev mode), or why there are no counts. */
 function EdgeViewsNote({ counts }: { counts: EdgeRecordViews }) {
   const { t } = useI18n();
   if (counts.error) {
@@ -73,7 +74,7 @@ function EdgeViewsNote({ counts }: { counts: EdgeRecordViews }) {
   }
   return (
     <Text size={200} className="secondary">
-      {counts.counted ? t("Includes your own visits.") : t("Not counted: this link goes straight to the bucket.")}
+      {counts.counted ? t("Includes your own visits.") : t("Only Edge links and share pages are counted. This file’s own link goes straight to the bucket.")}
     </Text>
   );
 }
