@@ -6,7 +6,39 @@ import { ConfirmDialog } from "../../components/Dialogs";
 import { api, errorMessage, type DestinationConfig, type EdgeLinkView, type EdgeRecordLinks, type UploadRecord } from "../../lib/api";
 import { formatDateTime } from "../../lib/format";
 import { useI18n, type Translate } from "../../lib/i18n";
+import { ownLinkLimited, ownLinkUsedUp } from "../../lib/usedUp";
 import { DetailRow } from "./BucketView";
+
+/** One `edge_record_links` call per record at a time: the Edge links
+ * section and the link row ask together when the details open. */
+const loading = new Map<string, Promise<EdgeRecordLinks>>();
+function recordLinks(recordId: string): Promise<EdgeRecordLinks> {
+  let pending = loading.get(recordId);
+  if (!pending) {
+    pending = api.edgeRecordLinks(recordId).finally(() => loading.delete(recordId));
+    loading.set(recordId, pending);
+  }
+  return pending;
+}
+
+/** Whether the upload's own limited link (Upload with a Download Limit) is
+ * used up, from the same `GET limits` the Edge links read. False while
+ * loading or without an answer, so the row stays as it is. */
+export function useOwnLinkUsedUp(record: UploadRecord, destinations: DestinationConfig[], version = 0): boolean {
+  const limited = ownLinkLimited(record, destinations);
+  const [usedUp, setUsedUp] = useState<{ id: string; value: boolean } | null>(null);
+  useEffect(() => {
+    if (!limited) return;
+    let current = true;
+    recordLinks(record.id)
+      .then((links) => current && setUsedUp({ id: record.id, value: ownLinkUsedUp(links) }))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [record.id, limited, version]);
+  return limited && usedUp?.id === record.id && usedUp.value;
+}
 
 /** "2 of 3 downloads left", "Used up", "Valid until <date>". */
 function linkStatus(link: EdgeLinkView, t: Translate, locale: string) {
@@ -34,8 +66,7 @@ export function EdgeLinksSection({ record, destinations, version }: { record: Up
   useEffect(() => {
     if (!hasEdge) return;
     let current = true;
-    api
-      .edgeRecordLinks(record.id)
+    recordLinks(record.id)
       .then((next) => current && setLinks(next))
       .catch((failure) => current && setError(errorMessage(failure)));
     return () => {

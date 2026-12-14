@@ -1,0 +1,29 @@
+// The used-up state of an upload's own limited link. Run with `pnpm test`.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ownLinkLimited, ownLinkUsedUp } from "./usedUp.ts";
+
+const destinations = [
+  { id: "r2", edge: { url: "https://files.example.com", mode: "route" } },
+  { id: "b2", edge: null },
+];
+
+test("only a limited key on a destination with Edge asks for its limit", () => {
+  assert.equal(ownLinkLimited({ destinationId: "r2", objectKey: "aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/a.png" }, destinations), true);
+  assert.equal(ownLinkLimited({ destinationId: "r2", objectKey: "2026/a.png" }, destinations), false);
+  assert.equal(ownLinkLimited({ destinationId: "r2", objectKey: "2026/aktar-limited/a.png" }, destinations), false);
+  assert.equal(ownLinkLimited({ destinationId: "b2", objectKey: "aktar-limited/x/a.png" }, destinations), false);
+  assert.equal(ownLinkLimited({ destinationId: "removed", objectKey: "aktar-limited/x/a.png" }, destinations), false);
+});
+
+test("the row says Used up only when the limit says so", () => {
+  assert.equal(ownLinkUsedUp({ own: { state: "usedUp" } }), true);
+  assert.equal(ownLinkUsedUp({ own: { state: "open" } }), false);
+  // Unknown, loading or no answer keep today's row.
+  assert.equal(ownLinkUsedUp({ own: { state: "unknown" } }), false);
+  assert.equal(ownLinkUsedUp({ own: null }), false);
+  assert.equal(ownLinkUsedUp(null), false);
+  assert.equal(ownLinkUsedUp(undefined), false);
+});

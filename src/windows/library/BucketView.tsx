@@ -668,7 +668,9 @@ function BucketObjectDetail({
   );
 }
 
-export function LinkSection({ url, copied, onCopy }: { url: string; copied: boolean; onCopy: () => void }) {
+/** The upload's link with Copy and Open; a limited link whose downloads
+ * are used up (`usedUp`) says so instead, since it no longer opens. */
+export function LinkSection({ url, copied, onCopy, usedUp = false }: { url: string; copied: boolean; onCopy: () => void; usedUp?: boolean }) {
   const { t } = useI18n();
   return (
     <section className="detail-section">
@@ -676,15 +678,21 @@ export function LinkSection({ url, copied, onCopy }: { url: string; copied: bool
         {t("Link")}
       </Text>
       <div className="link-line">
-        <Text className="ellipsis selectable" title={url}>
+        <Text className={usedUp ? "ellipsis selectable secondary" : "ellipsis selectable"} title={url}>
           {url}
         </Text>
-        <Tooltip content={t("Copy URL")} relationship="label">
-          <Button appearance="subtle" size="small" icon={copied ? <CheckmarkRegular /> : <CopyRegular />} onClick={onCopy} />
-        </Tooltip>
-        <Tooltip content={t("Open in Browser")} relationship="label">
-          <Button appearance="subtle" size="small" icon={<OpenRegular />} onClick={() => api.openUrl(url)} />
-        </Tooltip>
+        {usedUp ? (
+          <Text className="secondary">{t("Used up")}</Text>
+        ) : (
+          <>
+            <Tooltip content={t("Copy URL")} relationship="label">
+              <Button appearance="subtle" size="small" icon={copied ? <CheckmarkRegular /> : <CopyRegular />} onClick={onCopy} />
+            </Tooltip>
+            <Tooltip content={t("Open in Browser")} relationship="label">
+              <Button appearance="subtle" size="small" icon={<OpenRegular />} onClick={() => api.openUrl(url)} />
+            </Tooltip>
+          </>
+        )}
       </div>
     </section>
   );

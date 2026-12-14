@@ -9,6 +9,7 @@ import { useI18n, type Translate } from "../../lib/i18n";
 import { fileKind, type Group } from "../../lib/library";
 import { useReadsSigned } from "../../lib/previewLinks";
 import { tagColorValue } from "./LibraryBits";
+import { useOwnLinkUsedUp } from "./EdgeLinks";
 import { EdgeViewsSection } from "./EdgeViews";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 
@@ -195,6 +196,8 @@ export function Inspector(props: {
   const { record } = props;
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [record.id]);
+  // A limited own link whose downloads are used up no longer opens.
+  const usedUp = useOwnLinkUsedUp(record, props.destinations);
   const recordTags = props.tags.filter((tag) => record.tagIds?.includes(tag.id));
   const recordCollections = props.collections.filter((collection) => record.collectionIds?.includes(collection.id));
   const extension = extensionOf(record.localFilename).toUpperCase();
@@ -219,19 +222,25 @@ export function Inspector(props: {
         )}
       </div>
       <div className="inspector-actions">
-        <Button
-          appearance="primary"
-          icon={<CopyRegular />}
-          onClick={() => {
-            props.onCopy();
-            setCopied(true);
-          }}
-        >
-          {copied ? t("Copied") : t("Copy Link")}
-        </Button>
-        <Button icon={<QrCodeRegular />} onClick={props.onQr}>
-          {t("QR")}
-        </Button>
+        {usedUp ? (
+          <Text className="secondary">{t("Used up")}</Text>
+        ) : (
+          <>
+            <Button
+              appearance="primary"
+              icon={<CopyRegular />}
+              onClick={() => {
+                props.onCopy();
+                setCopied(true);
+              }}
+            >
+              {copied ? t("Copied") : t("Copy Link")}
+            </Button>
+            <Button icon={<QrCodeRegular />} onClick={props.onQr}>
+              {t("QR")}
+            </Button>
+          </>
+        )}
         {props.more}
       </div>
       <div className="inspector-link mono ellipsis" title={recordLink(record)}>

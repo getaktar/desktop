@@ -87,7 +87,7 @@ import {
 } from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
-import { EdgeLinksSection } from "./EdgeLinks";
+import { EdgeLinksSection, useOwnLinkUsedUp } from "./EdgeLinks";
 import { EdgeFeedbackSection } from "./EdgeFeedback";
 import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
@@ -1105,6 +1105,9 @@ function UploadDetail(props: {
   const throughStorage = useCallback(() => api.fetchObjectPreview(record.destinationId, record.objectKey), [record.destinationId, record.objectKey]);
   const [copied, flashCopied] = useFlag();
   const thumbnail = useThumbnailURL(record);
+  // A limited own link whose downloads are used up no longer opens: no
+  // Copy, QR code or Open for it.
+  const usedUp = useOwnLinkUsedUp(record, props.destinations, props.edgeLinksVersion);
   // With the short link when the upload has one.
   const copy = (mode: "markdown" | "html" | "custom") =>
     api.copyText(formatRecord(record, mode, props.customTemplate));
@@ -1126,9 +1129,7 @@ function UploadDetail(props: {
     { label: t("Copy Object Key"), onClick: () => api.copyText(record.objectKey) },
     ...temporaryLinkMenu(record, props.destinations, t, showLinkError, undefined, props.edgeLinkActions),
     ...limitedLinkMenu(record, props.destinations, t, props.onLimitedLink),
-    { label: t("Show QR Code"), onClick: props.onShowQr },
-    "divider",
-    { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
+    ...(usedUp ? [] : [{ label: t("Show QR Code"), onClick: props.onShowQr }, "divider" as const, { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
     "divider",
     ...props.libraryMenu,
     "divider",
@@ -1151,10 +1152,14 @@ function UploadDetail(props: {
   return (
     <div className="detail">
       <div className="detail-toolbar">
-        <Button icon={copied ? <CheckmarkRegular /> : <CopyRegular />} onClick={copyURL}>
-          {copied ? t("Copied") : t("Copy URL")}
-        </Button>
-        <Button appearance="subtle" icon={<QrCodeRegular />} aria-label={t("Show QR Code")} title={t("Show QR Code")} onClick={props.onShowQr} />
+        {!usedUp && (
+          <>
+            <Button icon={copied ? <CheckmarkRegular /> : <CopyRegular />} onClick={copyURL}>
+              {copied ? t("Copied") : t("Copy URL")}
+            </Button>
+            <Button appearance="subtle" icon={<QrCodeRegular />} aria-label={t("Show QR Code")} title={t("Show QR Code")} onClick={props.onShowQr} />
+          </>
+        )}
         <StarButton record={record} />
         <Menu>
           <MenuTrigger disableButtonEnhancement>
@@ -1210,7 +1215,7 @@ function UploadDetail(props: {
             </MessageBarActions>
           </MessageBar>
         )}
-        <LinkSection url={recordLink(record)} copied={copied} onCopy={copyURL} />
+        <LinkSection url={recordLink(record)} copied={copied} onCopy={copyURL} usedUp={usedUp} />
         <ShortLinkSection record={record} />
         <NoteEditor key={`note-${record.id}`} record={record} />
         <TagsEditor record={record} tags={props.tags} />
