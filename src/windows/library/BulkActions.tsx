@@ -339,8 +339,16 @@ export function useBulkActions() {
           break;
         }
         case "bucketLinks": {
+          // Limited keys get no temporary link (the backend skips them).
+          const limited = flow.keys.filter((key) => key.startsWith("aktar-limited/")).length;
+          const skipped = limited > 0 ? t("{0} ({1})", t("Download limit"), limited) : "";
+          if (limited === flow.keys.length) {
+            setAlert({ title: t("None of these can be used for this"), message: skipped });
+            break;
+          }
           const links = await libraryApi.bucketTemporaryLinks(flow.destinationId, flow.keys, flow.seconds);
-          notify(t("Copied {0} temporary links.", links ? links.split("\n").length : 0));
+          const copied = t("Copied {0} temporary links.", links ? links.split("\n").length : 0);
+          notify(skipped ? `${copied} ${skipped}` : copied);
           break;
         }
         case "deleteAfter": {
