@@ -1518,11 +1518,15 @@ function libraryEntries(
     .filter((entry) => entry.count > 0);
   const filterCollection = filter?.kind === "collection" ? collections.find((group) => group.id === filter.id) : undefined;
   const destinationsOf = targets.map((record) => destinationOf(record, destinations)).filter((destination): destination is DestinationConfig => !!destination);
-  const anyTemporary = destinationsOf.some((destination) => canDo(destination, "temporaryLinks"));
+  // Limited keys never get a temporary link or a gallery (the backend skips
+  // them as "Download limit"), so a selection of only those offers neither.
+  const unlimited = targets.filter((record) => !record.objectKey.startsWith("aktar-limited/"));
+  const unlimitedDestinations = unlimited.map((record) => destinationOf(record, destinations)).filter((destination): destination is DestinationConfig => !!destination);
+  const anyTemporary = unlimitedDestinations.some((destination) => canDo(destination, "temporaryLinks"));
   const capable = (destination: DestinationConfig, capability: "copy" | "sharePages") =>
     destination.capabilities ? destination.capabilities[capability] : presetCapabilities(destination.preset)[capability];
   const anyMovable = destinationsOf.some((destination) => hasKeys(destination) && capable(destination, "copy"));
-  const anyPages = destinationsOf.some((destination) => capable(destination, "sharePages"));
+  const anyPages = unlimitedDestinations.some((destination) => capable(destination, "sharePages"));
   return [
     { label: allStarred ? t("Unstar") : t("Star"), onClick: () => void starUploads(targets, !allStarred, bulk, t, onError) },
     { label: t("Add Tag…"), onClick: context.onAddTag },
