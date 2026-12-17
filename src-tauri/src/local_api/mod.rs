@@ -308,6 +308,11 @@ fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
             return Err(std::io::Error::last_os_error());
         }
     }
+    // On Linux and macOS SO_REUSEADDR only lets a new listener take a port
+    // whose old connections are still in TIME_WAIT (reopening the app within
+    // a minute of a request); it never lets two listeners share it.
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
     socket.bind(std::net::SocketAddr::from(([127, 0, 0, 1], port)))?;
     socket.listen(128)
 }
