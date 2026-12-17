@@ -462,6 +462,7 @@ async fn create_gallery(core: &SharedCore, request: &Request) -> Response {
 /// file (the Mac's `ensureSharePage`). The bool is true when it was made.
 async fn ensure_share_page(core: &SharedCore, record: &crate::history::UploadRecord) -> Result<(String, bool), Response> {
     use crate::share_page::{Kind, Page, PageFile};
+    limited_refused(&record.object_key)?;
     if let Some(url) = &record.share_url {
         return Ok((url.clone(), false));
     }
@@ -496,6 +497,15 @@ async fn ensure_share_page(core: &SharedCore, record: &crate::history::UploadRec
     core.notify(crate::core::events::HISTORY_CHANGED);
     let url = core.history.get(&record.id).and_then(|record| record.share_url).ok_or_else(|| Response::error(502, "The page was written but has no link."))?;
     Ok((crate::edge::feedback::new_page_link(&destination, &page_key, false).unwrap_or(url), true))
+}
+
+/// 400 for a limited key (Aktar Edge): a share page would show the file to
+/// every visitor, around its download limit.
+fn limited_refused(key: &str) -> Result<(), Response> {
+    if crate::edge::links::is_limited_key(key) {
+        return Err(Response::error(400, "A file with a download limit never gets a share page."));
+    }
+    Ok(())
 }
 
 async fn create_share_page(core: &SharedCore, id: &str) -> Response {
@@ -676,6 +686,15 @@ mod tests {
 
     fn body(response: &Response) -> serde_json::Value {
         serde_json::from_slice(&response.body).unwrap()
+    }
+
+    #[test]
+    fn a_limited_file_never_gets_a_share_page() {
+        let response = limited_refused("aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png").unwrap_err();
+        assert_eq!(response.status, 400);
+        assert_eq!(body(&response), serde_json::json!({ "error": "A file with a download limit never gets a share page." }));
+        assert!(limited_refused("2026/aktar-limited/a.png").is_ok());
+        assert!(limited_refused("2026/12/a.png").is_ok());
     }
 
     #[test]

@@ -41,7 +41,7 @@
 //! GET    /v1/recordings/current                            ({"recording": {state, elapsedSeconds, maxSeconds, requestedBy} or null})
 //! POST   /v1/text-recognition                              (raw image bytes; read-only tokens too; {text, lines})
 //! POST   /v1/galleries                                     {"uploadIds", "title"}
-//! POST   /v1/uploads/{id}/share-page                       (201 made, 200 it had one)
+//! POST   /v1/uploads/{id}/share-page                       (201 made, 200 it had one, 400 limited)
 //! POST   /v1/file-requests                                 {"destinationId", "title", "expiresIn", "maxFiles", "maxBytes", "note"}
 //! GET    /v1/stats?days=30
 //! ```
