@@ -151,8 +151,11 @@ async fn page_urls(storage: &crate::storage::Backend, key: &str) -> Vec<String> 
 pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -> Result<(), String> {
     let gallery = current(core, target)?;
     let (host, storage) = bulk::storage_for(core, &gallery.destination_id)?;
+    // A limited file never goes on the page, a member from before included.
     let records: Vec<UploadRecord> = cleaned_ids(&ids, |id| {
-        core.history.get(id).is_some_and(|record| gallery.member_ids.iter().any(|member| member == id) || can_join(core, target, &gallery.destination_id, &record))
+        core.history.get(id).is_some_and(|record| {
+            !crate::edge::links::is_limited_key(&record.object_key) && (gallery.member_ids.iter().any(|member| member == id) || can_join(core, target, &gallery.destination_id, &record))
+        })
     })
     .iter()
     .filter_map(|id| core.history.get(id))

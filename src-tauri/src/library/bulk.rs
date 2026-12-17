@@ -186,6 +186,10 @@ pub fn eligibility(action: Action, record: &UploadRecord, destination: Option<&D
             if record.encrypted {
                 return Err(Reason::Encrypted);
             }
+            // A gallery page would show a limited file to every visitor.
+            if action == Action::Gallery && crate::edge::links::is_limited_key(&record.object_key) {
+                return Err(Reason::DownloadLimit);
+            }
             if !capabilities.keys && record.public_url.is_empty() {
                 return Err(Reason::NoFile);
             }
@@ -1039,6 +1043,10 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
     }
     for (key, size) in objects {
         let name = key.rsplit('/').next().unwrap_or(&key).to_string();
+        if crate::edge::links::is_limited_key(&key) {
+            leave_out(key.clone(), name, Reason::DownloadLimit.message());
+            continue;
+        }
         if files.len() >= MAX_GALLERY_FILES {
             leave_out(key.clone(), name, t!("A gallery holds at most {0} files.", MAX_GALLERY_FILES));
             continue;
@@ -1184,6 +1192,9 @@ mod tests {
         let limited = record("aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png");
         assert_eq!(eligibility(Action::TemporaryLinks, &limited, Some(&s3), &none), Err(Reason::DownloadLimit));
         assert_eq!(eligibility(Action::Zip, &limited, Some(&s3), &none), Ok(()));
+        // Nor a gallery: its page would show the file to every visitor.
+        assert_eq!(eligibility(Action::Gallery, &limited, Some(&s3), &none), Err(Reason::DownloadLimit));
+        assert_eq!(eligibility(Action::Gallery, &record("2026/aktar-limited/a.png"), Some(&s3), &none), Ok(()));
         let keys = vec!["a.png".to_string(), "aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png".to_string(), "b.png".to_string()];
         assert_eq!(temporary_link_keys(&keys), vec!["a.png", "b.png"]);
         assert_eq!(eligibility(Action::Zip, &encrypted, Some(&s3), &none), Err(Reason::Encrypted));
