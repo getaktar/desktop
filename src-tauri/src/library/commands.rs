@@ -447,11 +447,13 @@ pub async fn bucket_temporary_links(core: Core<'_>, destination_id: String, keys
     let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
     let s3 = storage.s3_if(destination.capabilities().temporary_links).ok_or_else(|| crate::storage::StorageError::Unsupported.to_string())?;
     let mut links = Vec::new();
-    for key in keys.iter().take(bulk::MAX_REMOTE) {
+    for key in bulk::temporary_link_keys(&keys) {
         links.push(s3.temporary_url(key, seconds.clamp(60, 604_800)).await.map_err(|error| error.to_string())?);
     }
     let text = links.join("\n");
-    crate::clipboard::copy(&text);
+    if !text.is_empty() {
+        crate::clipboard::copy(&text);
+    }
     Ok(text)
 }
 

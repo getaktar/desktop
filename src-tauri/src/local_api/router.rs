@@ -1242,6 +1242,11 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             if let Err(response) = existing_key("key", &body.key) {
                 return response;
             }
+            // Never for a limited key, presigned or long: either would go
+            // around its download limit (docs/aktar-edge.md, E2).
+            if let Err(response) = not_limited(&body.key) {
+                return response;
+            }
             // Over 7 days with Aktar Edge: a long link signed here
             // (docs/aktar-edge.md, E3), in the same shape.
             if body.expires_in.is_some_and(|seconds| seconds > crate::edge::PRESIGNED_MAX_SECONDS as i64) && destination.edge.is_some() {
@@ -1268,8 +1273,8 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
 /// `POST /v1/destinations/{id}/links` for longer than 7 days on a
 /// destination with Edge: `{url, expiresAt}`, the link ending by 2100.
 fn long_link_response(destination: &DestinationConfig, key: &str, expires_in: i64) -> Response {
-    if crate::edge::links::is_limited_key(key) {
-        return Response::error(409, "This file has a download limit; its limited link is the only one.");
+    if let Err(response) = not_limited(key) {
+        return response;
     }
     let now = crate::util::now_millis() / 1000;
     let expires = now.saturating_add(expires_in);
@@ -1280,6 +1285,14 @@ fn long_link_response(destination: &DestinationConfig, key: &str, expires_in: i6
         return Response::error(409, "This destination's edge key isn't on this PC. Set up Edge again in Aktar to make a new one.");
     };
     Response::json(200, serde_json::json!({ "url": crate::edge::link_url(&edge, &edge_key, key, expires), "expiresAt": iso8601(expires * 1000) }))
+}
+
+/// 400 for a limited key in `POST /v1/destinations/{id}/links`.
+fn not_limited(key: &str) -> Result<(), Response> {
+    if crate::edge::links::is_limited_key(key) {
+        return Err(Response::error(400, "A key with a download limit never gets a temporary link."));
+    }
+    Ok(())
 }
 
 /// 400 for the key of an object that's already there when it could be
@@ -1861,7 +1874,10 @@ mod tests {
     fn long_links_end_by_2100_and_never_open_a_limited_file() {
         let mut destination = s3();
         destination.edge = Some(crate::edge::tests::sample());
-        assert_eq!(status_and_error(long_link_response(&destination, "aktar-limited/x/a.png", 30 * 86_400)).0, 409);
+        assert_eq!(status_and_error(long_link_response(&destination, "aktar-limited/x/a.png", 30 * 86_400)), (400, "A key with a download limit never gets a temporary link.".to_string()));
+        // Presigned ones too.
+        assert!(not_limited("aktar-limited/x/a.png").is_err());
+        assert!(not_limited("2026/aktar-limited/a.png").is_ok());
         assert_eq!(status_and_error(long_link_response(&destination, "a.png", 200 * 365 * 86_400)), (400, "expiresIn must end by the year 2100.".to_string()));
     }
 

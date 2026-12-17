@@ -453,6 +453,13 @@ fn record_items(core: &SharedCore, ids: &[String]) -> Vec<(String, String)> {
 
 // MARK: - Temporary links
 
+/// The bucket browser's Copy Temporary Links: up to `MAX_REMOTE` keys,
+/// without limited ones (Edge), whose signed link would go around the
+/// download limit.
+pub fn temporary_link_keys(keys: &[String]) -> Vec<&String> {
+    keys.iter().filter(|key| !crate::edge::links::is_limited_key(key)).take(MAX_REMOTE).collect()
+}
+
 /// Copy Temporary Links: a signed GET per file, one per line, in the
 /// order given.
 pub async fn temporary_links(core: &SharedCore, operation_id: &str, ids: Vec<String>, seconds: u64) -> Report {
@@ -1177,6 +1184,8 @@ mod tests {
         let limited = record("aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png");
         assert_eq!(eligibility(Action::TemporaryLinks, &limited, Some(&s3), &none), Err(Reason::DownloadLimit));
         assert_eq!(eligibility(Action::Zip, &limited, Some(&s3), &none), Ok(()));
+        let keys = vec!["a.png".to_string(), "aktar-limited/Q2xd8LmP0aZk3VbN7rT1yW/a.png".to_string(), "b.png".to_string()];
+        assert_eq!(temporary_link_keys(&keys), vec!["a.png", "b.png"]);
         assert_eq!(eligibility(Action::Zip, &encrypted, Some(&s3), &none), Err(Reason::Encrypted));
         assert_eq!(eligibility(Action::Gallery, &encrypted, Some(&s3), &none), Err(Reason::Encrypted));
         // Move: keys and copy, no page, no short link, not encrypted.

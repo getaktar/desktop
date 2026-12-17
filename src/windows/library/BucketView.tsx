@@ -47,6 +47,7 @@ import {
   api,
   canDo,
   errorMessage,
+  isLimitedKey,
   kindOfPreset,
   temporaryLinkDurations,
   usesTrash,
@@ -89,8 +90,9 @@ function objectMenu(
     { label: t("Copy URL"), onClick: () => void model.copyLinks([object.key]) },
     { label: t("Copy Markdown"), onClick: () => void model.copyLinks([object.key], (url) => formatOutput(url, "markdown", name)) },
     { label: t("Copy HTML"), onClick: () => void model.copyLinks([object.key], (url) => formatOutput(url, "html", name)) },
-    // Only where the storage makes them (not WebDAV).
-    ...(canDo(model.destination, "temporaryLinks")
+    // Only where the storage makes them (not WebDAV), and never for a
+    // limited key: its signed link would go around the download limit.
+    ...(canDo(model.destination, "temporaryLinks") && !isLimitedKey(object.key)
       ? [
           {
             submenu: t("Copy Temporary Link"),

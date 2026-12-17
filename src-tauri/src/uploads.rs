@@ -3411,10 +3411,11 @@ pub fn show_notification(core: &SharedCore, title: &str, body: &str) {
 /// A new temporary link to an uploaded file, for sharing it again from
 /// history, e.g. when the bucket is private.
 pub async fn temporary_url(core: &SharedCore, record: &UploadRecord, seconds: u64) -> Result<String, String> {
-    // A file with a download limit has no other link: a presigned one
-    // would go around the limit.
+    // A file with a download limit gets no temporary link: a presigned one
+    // would go straight to the bucket, around the limit. The app's own
+    // reads use `signed_read_url`.
     if crate::edge::links::is_limited_key(&record.object_key) {
-        return Ok(record.public_url.clone());
+        return Err(t!("Download limit"));
     }
     signed_read_url(core, record, seconds).await
 }
