@@ -211,6 +211,18 @@ impl LinkStore {
         removed
     }
 
+    /// Takes a record's limited copies out of the list (moving it to the
+    /// Trash); its long links stay.
+    pub fn remove_limited(&self, record_id: &str) -> Vec<EdgeLink> {
+        let mut links = self.links.lock().unwrap();
+        let (removed, kept): (Vec<EdgeLink>, Vec<EdgeLink>) = links.drain(..).partition(|link| link.record_id == record_id && link.kind == LinkKind::Limit);
+        *links = kept;
+        if !removed.is_empty() {
+            self.save(&links);
+        }
+        removed
+    }
+
     /// The record a limited copy belongs to, for the Worker's events.
     pub fn record_for_key(&self, destination_id: &str, key: &str) -> Option<String> {
         self.links
@@ -596,6 +608,52 @@ pub fn trashed_record_deleted(core: &SharedCore, record: &UploadRecord, destinat
     });
 }
 
+/// Closes limited copies like Close does, best effort: each one's limit is
+/// taken away and the copy deleted (also when the limit couldn't be, so a
+/// thrown away file can't be downloaded through it), then the Worker
+/// forgets their keys. Failures only go to the log.
+pub async fn close_copies<D, F>(admin: &Admin, copies: &[EdgeLink], delete: D)
+where
+    D: Fn(String) -> F,
+    F: Future<Output = ()>,
+{
+    let copies: Vec<&EdgeLink> = copies.iter().filter(|link| link.kind == LinkKind::Limit).collect();
+    for copy in &copies {
+        if let Err(error) = admin.delete_limit(&copy.key).await {
+            log::info!("Could not take away the download limit of {}: {error}", copy.key);
+        }
+        delete(copy.key.clone()).await;
+    }
+    let keys: Vec<String> = copies.iter().map(|copy| copy.key.clone()).collect();
+    forget_quietly(admin, &keys).await;
+}
+
+/// Records moved to the Trash: their counts stay (they can be restored),
+/// but their limited copies are closed in the background and leave the
+/// list, so a file the user threw away can't still be downloaded through
+/// one. A restored record has none.
+pub fn records_trashed(core: &SharedCore, records: &[UploadRecord], destination: &DestinationConfig) {
+    if destination.edge.is_none() {
+        return;
+    }
+    let copies: Vec<EdgeLink> = records.iter().flat_map(|record| core.edge_links.remove_limited(&record.id)).collect();
+    if copies.is_empty() {
+        return;
+    }
+    let destination = destination.clone();
+    tauri::async_runtime::spawn(async move {
+        let context = match EdgeContext::for_destination(destination) {
+            Ok(context) => context,
+            Err(error) => return log::info!("Could not close the limited copies of a trashed file: {error}"),
+        };
+        close_copies(&context.admin, &copies, |key| {
+            let context = &context;
+            async move { context.delete(&key).await }
+        })
+        .await;
+    });
+}
+
 /// The record's links, out of the list, and its share page when the
 /// Worker may forget it: not while another record has it (a gallery),
 /// one in the Trash included.
@@ -841,6 +899,60 @@ mod tests {
         assert!(close_limited(&admin, "aktar-limited/a/x.png", || async { deleted.store(true, Ordering::SeqCst) }).await.is_err());
         assert!(!deleted.load(Ordering::SeqCst));
         assert_eq!(requests(&log).len(), 1);
+    }
+
+    #[test]
+    fn trashing_takes_only_the_limited_copies_out_of_the_list() {
+        let directory = std::env::temp_dir().join(format!("aktar-edge-trash-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = LinkStore::load(&directory);
+        store.add(link("R", LinkKind::Limit, "aktar-limited/a/x.png", None));
+        store.add(link("R", LinkKind::Signed, "2026/x.png", Some("p.s")));
+        store.add(link("S", LinkKind::Limit, "aktar-limited/b/y.png", None));
+        let removed = store.remove_limited("R");
+        assert_eq!(removed.iter().map(|link| link.key.as_str()).collect::<Vec<_>>(), vec!["aktar-limited/a/x.png"]);
+        assert_eq!(store.for_record("R").iter().map(|link| link.kind).collect::<Vec<_>>(), vec![LinkKind::Signed]);
+        assert_eq!(store.for_record("S").len(), 1);
+        // Saved: a fresh load agrees.
+        assert_eq!(LinkStore::load(&directory).for_record("R").len(), 1);
+        assert!(store.remove_limited("R").is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn a_trashed_record_closes_its_copies_and_forgets_only_them() {
+        let (base, log) = serve(forgetting(200)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let copies = vec![
+            link("R", LinkKind::Limit, "aktar-limited/a/x.png", None),
+            link("R", LinkKind::Signed, "2026/x.png", Some("p.s")),
+            link("R", LinkKind::Limit, "aktar-limited/b/x.png", None),
+        ];
+        let deleted = Mutex::new(Vec::new());
+        close_copies(&admin, &copies, |key| {
+            deleted.lock().unwrap().push(key);
+            async {}
+        })
+        .await;
+        assert_eq!(*deleted.lock().unwrap(), vec!["aktar-limited/a/x.png".to_string(), "aktar-limited/b/x.png".to_string()]);
+        let sent = requests(&log);
+        assert_eq!(sent.len(), 3);
+        assert!(sent[0].method == "DELETE" && sent[0].target.ends_with("limits?key=aktar-limited%2Fa%2Fx.png"), "{}", sent[0].target);
+        assert!(sent[1].method == "DELETE" && sent[1].target.ends_with("limits?key=aktar-limited%2Fb%2Fx.png"), "{}", sent[1].target);
+        // The record's own key isn't forgotten: it can be restored.
+        assert_eq!(sent[2].json(), serde_json::json!({ "keys": ["aktar-limited/a/x.png", "aktar-limited/b/x.png"] }));
+        // A limit that can't be taken away still deletes the copy.
+        let (base, log) = serve(|_: &crate::storage::test_server::Request| Reply::json(500, r#"{"error":"D1 is down"}"#)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        let deleted = AtomicBool::new(false);
+        close_copies(&admin, &copies[..1], |_| async { deleted.store(true, Ordering::SeqCst) }).await;
+        assert!(deleted.load(Ordering::SeqCst));
+        assert_eq!(requests(&log).len(), 2);
+        // No copies send nothing.
+        let (base, log) = serve(forgetting(200)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        close_copies(&admin, &copies[1..2], |_| async {}).await;
+        assert!(requests(&log).is_empty());
     }
 
     fn link(record: &str, kind: LinkKind, key: &str, token: Option<&str>) -> EdgeLink {

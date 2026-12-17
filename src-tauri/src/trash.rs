@@ -188,9 +188,12 @@ pub async fn move_to_trash(core: &SharedCore, record: &UploadRecord, destination
         }
     }
     crate::thumbnails::remote::forget(core, &destination.id, key);
-    for entry in core.history.with_object(&destination.id, key) {
+    let trashed = core.history.with_object(&destination.id, key);
+    for entry in &trashed {
         core.history.set_trashed(&entry.id, now, &trash_key);
     }
+    // Their limited copies close (docs/aktar-edge.md, E2).
+    crate::edge::links::records_trashed(core, &trashed, destination);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
 }
