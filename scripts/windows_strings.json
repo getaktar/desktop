@@ -5768,7 +5768,7 @@
     "vi": "Đã đóng"
   },
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": {
-    "tr": "Önizlemesi ve indirme düğmesi olan bir sayfanın bağlantısını kopyalar; sayfa bucket'ınızda dosyanın yanına yazılır. Slack, Discord, iMessage ve X bunun için bir kart gösterir.",
+    "tr": "Önizlemesi ve indirme düğmesi olan bir sayfanın bağlantısını kopyalar; sayfa bucket'ında dosyanın yanına yazılır. Slack, Discord, iMessage ve X bunun için bir kart gösterir.",
     "de": "Kopiert einen Link zu einer Seite mit Vorschau und Download-Taste, die neben der Datei in deinem Bucket abgelegt wird. Slack, Discord, iMessage und X zeigen dafür eine Karte.",
     "fr": "Copie un lien vers une page avec un aperçu et un bouton de téléchargement, écrite à côté du fichier dans votre bucket. Slack, Discord, iMessage et X affichent une carte pour elle.",
     "es": "Copia un enlace a una página con vista previa y un botón de descarga, guardada junto al archivo en tu bucket. Slack, Discord, iMessage y X muestran una tarjeta para ella.",
@@ -5930,7 +5930,7 @@
     "vi": "Yêu cầu tệp"
   },
   "Files are encrypted on this device before they’re uploaded. The link opens a page that decrypts them in the browser; your storage provider only ever sees noise.": {
-    "tr": "Dosyalar yüklenmeden önce bu cihazda şifrelenir. Bağlantı, onları tarayıcıda çözen bir sayfa açar; depolama sağlayıcınız yalnızca anlamsız veri görür.",
+    "tr": "Dosyalar yüklenmeden önce bu cihazda şifrelenir. Bağlantı, onları tarayıcıda çözen bir sayfa açar; depolama sağlayıcın yalnızca anlamsız veri görür.",
     "de": "Dateien werden auf diesem Gerät verschlüsselt, bevor sie hochgeladen werden. Der Link öffnet eine Seite, die sie im Browser entschlüsselt; dein Speicheranbieter sieht nur Rauschen.",
     "fr": "Les fichiers sont chiffrés sur cet appareil avant l’envoi. Le lien ouvre une page qui les déchiffre dans le navigateur ; votre fournisseur de stockage ne voit que du bruit.",
     "es": "Los archivos se cifran en este dispositivo antes de subirse. El enlace abre una página que los descifra en el navegador; tu proveedor de almacenamiento solo ve ruido.",
@@ -6272,7 +6272,7 @@
     "vi": "Giới hạn dung lượng do trang kiểm tra, không phải bucket. Tệp gửi khi Aktar không chạy sẽ chờ trong bucket cho đến khi Aktar chạy."
   },
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": {
-    "tr": "Bu bucket tarayıcıların yükleme yapmasına izin vermiyor. CORS ayarlarında {0} kaynağından PUT'a izin verip yeniden deneyin.",
+    "tr": "Bu bucket tarayıcıların yükleme yapmasına izin vermiyor. CORS ayarlarında {0} kaynağından PUT'a izin verip yeniden dene.",
     "de": "Dieser Bucket lässt keine Uploads aus dem Browser zu. Erlaube PUT von {0} in seinen CORS-Einstellungen und versuche es erneut.",
     "fr": "Ce bucket n’accepte pas les envois depuis un navigateur. Autorisez PUT depuis {0} dans ses réglages CORS, puis réessayez.",
     "es": "Este bucket no permite que los navegadores suban archivos. Permite PUT desde {0} en sus ajustes de CORS y vuelve a intentarlo.",
@@ -7047,7 +7047,7 @@
     "vi": "Đọc lại cài đặt của ShareX rồi nhập."
   },
   "Enter the secret key.": {
-    "tr": "Gizli anahtarı girin.",
+    "tr": "Gizli anahtarı gir.",
     "de": "Gib den geheimen Schlüssel ein.",
     "fr": "Saisissez la clé secrète.",
     "es": "Escribe la clave secreta.",
@@ -7391,7 +7391,7 @@
   },
   "// File request CORS hint": "Appended to the CORS message when the key may not change bucket settings. The Mac app says 'I Added the Rule' (a button Windows doesn't have); here the user adds the rule and chooses Create Link again.",
   "This key can’t change the bucket’s settings, so Aktar couldn’t add the rule itself. Add the rule below in your provider’s dashboard, then choose Create Link.": {
-    "tr": "Bu anahtar bucket'ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Aşağıdaki kuralı sağlayıcınızın panelinden ekleyin, sonra Bağlantı Oluştur'u seçin.",
+    "tr": "Bu anahtar bucket'ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Aşağıdaki kuralı sağlayıcının panelinden ekle, sonra Bağlantı Oluştur'u seç.",
     "de": "Dieser Schlüssel kann die Einstellungen des Buckets nicht ändern, deshalb konnte Aktar die Regel nicht selbst hinzufügen. Füge die Regel unten im Dashboard deines Anbieters hinzu und wähle dann „Link erstellen“.",
     "fr": "Cette clé ne peut pas modifier les réglages du bucket, Aktar n’a donc pas pu ajouter la règle lui-même. Ajoutez la règle ci-dessous dans le tableau de bord de votre fournisseur, puis choisissez « Créer le lien ».",
     "es": "Esta clave no puede cambiar los ajustes del bucket, así que Aktar no pudo añadir la regla. Añade la regla de abajo en el panel de tu proveedor y elige «Crear enlace».",
@@ -7409,7 +7409,7 @@
     "vi": "Khóa này không thể thay đổi cài đặt của bucket, nên Aktar không tự thêm quy tắc được. Thêm quy tắc bên dưới trong bảng điều khiển của nhà cung cấp rồi chọn Tạo liên kết."
   },
   "This key can’t change the bucket’s settings, so Aktar couldn’t add the rule itself. In the Cloudflare dashboard, open R2 > {0} > Settings > CORS Policy, add the rule below, then choose Create Link.": {
-    "tr": "Bu anahtar bucket'ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Cloudflare panelinde R2 > {0} > Settings > CORS Policy bölümünü açın, aşağıdaki kuralı ekleyin, sonra Bağlantı Oluştur'u seçin.",
+    "tr": "Bu anahtar bucket'ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Cloudflare panelinde R2 > {0} > Settings > CORS Policy bölümünü aç, aşağıdaki kuralı ekle, sonra Bağlantı Oluştur'u seç.",
     "de": "Dieser Schlüssel kann die Einstellungen des Buckets nicht ändern, deshalb konnte Aktar die Regel nicht selbst hinzufügen. Öffne im Cloudflare-Dashboard R2 > {0} > Settings > CORS Policy, füge die Regel unten hinzu und wähle dann „Link erstellen“.",
     "fr": "Cette clé ne peut pas modifier les réglages du bucket, Aktar n’a donc pas pu ajouter la règle lui-même. Dans le tableau de bord Cloudflare, ouvrez R2 > {0} > Settings > CORS Policy, ajoutez la règle ci-dessous, puis choisissez « Créer le lien ».",
     "es": "Esta clave no puede cambiar los ajustes del bucket, así que Aktar no pudo añadir la regla. En el panel de Cloudflare, abre R2 > {0} > Settings > CORS Policy, añade la regla de abajo y elige «Crear enlace».",
@@ -8239,7 +8239,7 @@
     "vi": "Tên người dùng"
   },
   "The address of the folder uploads go into, with its path. For Nextcloud and ownCloud: https://your-server/remote.php/dav/files/your-user-name/folder": {
-    "tr": "Yüklemelerin gideceği klasörün yolu dahil adresi. Nextcloud ve ownCloud için: https://sunucunuz/remote.php/dav/files/kullanici-adiniz/klasor",
+    "tr": "Yüklemelerin gideceği klasörün yolu dahil adresi. Nextcloud ve ownCloud için: https://sunucun/remote.php/dav/files/kullanici-adin/klasor",
     "de": "Die Adresse des Ordners, in den hochgeladen wird, mit seinem Pfad. Für Nextcloud und ownCloud: https://dein-server/remote.php/dav/files/dein-benutzername/ordner",
     "fr": "L’adresse du dossier où vont les envois, avec son chemin. Pour Nextcloud et ownCloud : https://votre-serveur/remote.php/dav/files/votre-nom-d-utilisateur/dossier",
     "es": "La dirección de la carpeta a la que se suben los archivos, con su ruta. Para Nextcloud y ownCloud: https://tu-servidor/remote.php/dav/files/tu-usuario/carpeta",
@@ -9284,7 +9284,7 @@
     "vi": "Máy chủ này không cung cấp SFTP."
   },
   "Select an area and its text is copied, read on this PC. Nothing is uploaded.": {
-    "tr": "Bir alan seçin, metni bu bilgisayarda okunup kopyalanır. Hiçbir şey yüklenmez.",
+    "tr": "Bir alan seç, metni bu bilgisayarda okunup kopyalanır. Hiçbir şey yüklenmez.",
     "de": "Wähle einen Bereich, und sein Text wird auf diesem PC gelesen und kopiert. Es wird nichts hochgeladen.",
     "fr": "Sélectionnez une zone : son texte est lu sur ce PC et copié. Rien n’est envoyé.",
     "es": "Selecciona un área y su texto se lee en este PC y se copia. No se sube nada.",
@@ -9302,7 +9302,7 @@
     "vi": "Chọn một vùng, văn bản trong đó được đọc trên máy tính này và sao chép. Không có gì được tải lên."
   },
   "Windows has no text recognition for your languages. Add a language with Optical character recognition in Settings > Time & language > Language & region.": {
-    "tr": "Windows'ta dilleriniz için metin tanıma yok. Ayarlar > Saat ve dil > Dil ve bölge'den Optik karakter tanıma içeren bir dil ekleyin.",
+    "tr": "Windows'ta dillerin için metin tanıma yok. Ayarlar > Saat ve dil > Dil ve bölge'den Optik karakter tanıma içeren bir dil ekle.",
     "de": "Windows hat keine Texterkennung für deine Sprachen. Füge unter Einstellungen > Zeit und Sprache > Sprache und Region eine Sprache mit optischer Zeichenerkennung hinzu.",
     "fr": "Windows n’a pas de reconnaissance de texte pour vos langues. Ajoutez une langue avec la reconnaissance optique de caractères dans Paramètres > Heure et langue > Langue et région.",
     "es": "Windows no tiene reconocimiento de texto para tus idiomas. Añade un idioma con reconocimiento óptico de caracteres en Configuración > Hora e idioma > Idioma y región.",
@@ -9320,7 +9320,7 @@
     "vi": "Windows không có nhận dạng văn bản cho ngôn ngữ của bạn. Hãy thêm một ngôn ngữ có nhận dạng ký tự quang học trong Cài đặt > Thời gian & ngôn ngữ > Ngôn ngữ & khu vực."
   },
   "Install Tesseract (the tesseract-ocr package) to copy text from the screen, then try again.": {
-    "tr": "Ekrandan metin kopyalamak için Tesseract'ı (tesseract-ocr paketi) kurup tekrar deneyin.",
+    "tr": "Ekrandan metin kopyalamak için Tesseract'ı (tesseract-ocr paketi) kurup tekrar dene.",
     "de": "Installiere Tesseract (das Paket tesseract-ocr), um Text vom Bildschirm zu kopieren, und versuche es erneut.",
     "fr": "Installez Tesseract (le paquet tesseract-ocr) pour copier le texte de l’écran, puis réessayez.",
     "es": "Instala Tesseract (el paquete tesseract-ocr) para copiar texto de la pantalla e inténtalo de nuevo.",
@@ -9392,7 +9392,7 @@
     "vi": "Aktar không đọc được tệp này. Aktar nhận tệp ShareX (.sxcu, UploadersConfig.json), ishare (.iscu) và PicGo hoặc PicList (data.json)."
   },
   "Choose a ShareX (.sxcu), ishare (.iscu), PicGo or PicList (data.json) file": {
-    "tr": "Bir ShareX (.sxcu), ishare (.iscu), PicGo ya da PicList (data.json) dosyası seçin",
+    "tr": "Bir ShareX (.sxcu), ishare (.iscu), PicGo ya da PicList (data.json) dosyası seç",
     "de": "Wählen Sie eine Datei von ShareX (.sxcu), ishare (.iscu), PicGo oder PicList (data.json)",
     "fr": "Choisissez un fichier ShareX (.sxcu), ishare (.iscu), PicGo ou PicList (data.json)",
     "es": "Elige un archivo de ShareX (.sxcu), ishare (.iscu), PicGo o PicList (data.json)",
@@ -9428,7 +9428,7 @@
     "vi": "Trình tải tùy chỉnh"
   },
   "Enter the request URL.": {
-    "tr": "İstek URL’sini girin.",
+    "tr": "İstek URL’sini gir.",
     "de": "Geben Sie die Anfrage-URL ein.",
     "fr": "Saisissez l’URL de la requête.",
     "es": "Introduce la URL de la solicitud.",
@@ -9446,7 +9446,7 @@
     "vi": "Nhập URL yêu cầu."
   },
   "Enter the token.": {
-    "tr": "Token’ı girin.",
+    "tr": "Token’ı gir.",
     "de": "Geben Sie das Token ein.",
     "fr": "Saisissez le jeton.",
     "es": "Introduce el token.",
@@ -9662,7 +9662,7 @@
     "vi": "Trình tải"
   },
   "Read the file again, then import.": {
-    "tr": "Dosyayı yeniden okuyun, sonra içe aktarın.",
+    "tr": "Dosyayı yeniden oku, sonra içe aktar.",
     "de": "Lesen Sie die Datei erneut und importieren Sie dann.",
     "fr": "Relisez le fichier, puis importez.",
     "es": "Vuelve a leer el archivo y luego importa.",
