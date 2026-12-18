@@ -66,23 +66,25 @@ function MadeLink({ url }: { url: string }) {
   );
 }
 
-/** Upload with a Download Limit… (docs/aktar-edge.md, E2), for the files
- * already picked: how many downloads and which destination with Edge;
- * each file goes straight to a limited key and the links are copied. */
-export function LimitedUploadDialog({ paths, onClose }: { paths: string[] | null; onClose: () => void }) {
+/** Upload with a Download Limit… (docs/aktar-edge.md, E2): how many
+ * downloads and which destination with Edge first, then the files
+ * (`choose`, the file picker; null when cancelled); each file goes
+ * straight to a limited key and the links are copied. */
+export function LimitedUploadDialog({ open, choose, onClose }: { open: boolean; choose: () => Promise<string[] | null>; onClose: () => void }) {
   const { t } = useI18n();
   const [allDestinations] = useDestinations();
   const destinations = allDestinations.filter((destination) => destination.edge);
   const [downloads, setDownloads] = useState(1);
   const [destinationId, setDestinationId] = useState("");
+  const [paths, setPaths] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<EdgeLimitedUploads | null>(null);
-  const open = paths !== null;
 
   useEffect(() => {
     if (!open) return;
     setDownloads(1);
+    setPaths(null);
     setBusy(false);
     setError(null);
     setMade(null);
@@ -90,11 +92,13 @@ export function LimitedUploadDialog({ paths, onClose }: { paths: string[] | null
   }, [open]);
 
   const upload = async () => {
-    if (!paths) return;
-    setBusy(true);
     setError(null);
+    const picked = await choose().catch(() => null);
+    if (!picked || picked.length === 0) return;
+    setPaths(picked);
+    setBusy(true);
     try {
-      const result = await api.edgeUploadLimited(destinationId, paths, downloads);
+      const result = await api.edgeUploadLimited(destinationId, picked, downloads);
       if (result.uploads.length > 0) api.copyText(result.uploads.map((upload) => upload.url).join("\n"));
       if (result.uploads.length === 0 && result.failed.length > 0) setError(result.failed[0].message);
       else setMade(result);
@@ -113,9 +117,11 @@ export function LimitedUploadDialog({ paths, onClose }: { paths: string[] | null
         <DialogBody>
           <DialogTitle>
             {t("Upload with a Download Limit")}
-            <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle break">
-              {count === 1 && paths ? fileName(paths[0]) : t("{0} files", count)}
-            </Text>
+            {paths && (
+              <Text as="p" size={300} weight="regular" className="secondary dialog-subtitle break">
+                {count === 1 ? fileName(paths[0]) : t("{0} files", count)}
+              </Text>
+            )}
           </DialogTitle>
           <DialogContent className="request-content">
             {made ? (
@@ -175,8 +181,8 @@ export function LimitedUploadDialog({ paths, onClose }: { paths: string[] | null
                 <Button appearance="secondary" disabled={busy} onClick={onClose}>
                   {t("Cancel")}
                 </Button>
-                <Button appearance="primary" disabled={busy || !destinationId || count === 0} icon={busy ? <Spinner size="tiny" /> : undefined} onClick={upload}>
-                  {busy ? t("Uploading…") : t("Upload")}
+                <Button appearance="primary" disabled={busy || !destinationId} icon={busy ? <Spinner size="tiny" /> : undefined} onClick={upload}>
+                  {busy ? t("Uploading…") : t("Upload Files…")}
                 </Button>
               </>
             )}

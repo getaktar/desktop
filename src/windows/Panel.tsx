@@ -126,8 +126,9 @@ export default function Panel() {
   const [isSettingUpExpiry, setIsSettingUpExpiry] = useState(false);
   const [requestingFiles, setRequestingFiles] = useState(false);
   const [sharingOnce, setSharingOnce] = useState(false);
-  // Upload with a Download Limit… (docs/aktar-edge.md, E2): the files picked.
-  const [limitedPaths, setLimitedPaths] = useState<string[] | null>(null);
+  // Upload with a Download Limit… (docs/aktar-edge.md, E2): its dialog asks
+  // for the downloads first, then the files.
+  const [uploadingLimited, setUploadingLimited] = useState(false);
   const [isTargeted, setIsTargeted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -154,13 +155,14 @@ export default function Panel() {
   useEffect(takeShareOnce, []);
   useTauriEvent(events.shareOnceRequested, takeShareOnce);
 
-  /** Upload with a Download Limit…: the files first, then how many
-   * downloads. */
-  const chooseLimited = async () => {
+  /** The files for Upload with a Download Limit…, picked after the
+   * downloads were chosen; null when cancelled. */
+  const chooseLimitedFiles = async (): Promise<string[] | null> => {
+    // The file picker takes focus; that mustn't close the panel.
     await api.setPanelShowingDialog(true);
     try {
       const selection = await open({ multiple: true, directory: false });
-      if (Array.isArray(selection) && selection.length > 0) setLimitedPaths(selection);
+      return Array.isArray(selection) && selection.length > 0 ? selection : null;
     } finally {
       await api.setPanelShowingDialog(false);
       getCurrentWindow().setFocus();
@@ -170,7 +172,7 @@ export default function Panel() {
   const takeLimited = () => {
     api
       .edgeTakeLimitedUploadRequest()
-      .then((requested) => requested && void chooseLimited())
+      .then((requested) => requested && setUploadingLimited(true))
       .catch(() => {});
   };
   useEffect(takeLimited, []);
@@ -362,7 +364,7 @@ export default function Panel() {
             onRequestFiles={() => setRequestingFiles(true)}
             onShareTextOnce={() => setSharingOnce(true)}
             canUploadLimited={canUploadLimited}
-            onUploadLimited={() => void chooseLimited()}
+            onUploadLimited={() => setUploadingLimited(true)}
           />
 
           {/* The destination over its Delete after and Link choices, or a
@@ -508,7 +510,7 @@ export default function Panel() {
       <NameDialog request={names[0] ?? null} onResolved={refreshNames} />
       <RequestFilesDialog open={requestingFiles} onClose={() => setRequestingFiles(false)} />
       <ShareOnceDialog open={sharingOnce} onClose={() => setSharingOnce(false)} />
-      <LimitedUploadDialog paths={limitedPaths} onClose={() => setLimitedPaths(null)} />
+      <LimitedUploadDialog open={uploadingLimited} choose={chooseLimitedFiles} onClose={() => setUploadingLimited(false)} />
       <PasswordDialog request={names.length === 0 ? (passwords[0] ?? null) : null} onResolved={refreshPasswords} />
     </div>
   );
