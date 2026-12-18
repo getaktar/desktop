@@ -545,28 +545,7 @@ function TableLayout(props: HistoryLayoutProps) {
                     <td className="table-size">{formatBytes(record.byteSize, locale)}</td>
                     <td className="nowrap">{whenText(record.createdAt, locale, t)}</td>
                     {edgeShown && <EdgeViewsCell views={edgeViews[record.id]} />}
-                    <td>
-                      <span className="table-link">
-                        {broken ? (
-                          <span className="text-error">{t("Link broken")}</span>
-                        ) : (
-                          <span>
-                            <span className="status-dot status-dot-ok" /> {t("Public")}
-                          </span>
-                        )}
-                        <Button
-                          size="small"
-                          appearance="transparent"
-                          icon={<CopyRegular />}
-                          aria-label={t("Copy Link")}
-                          title={t("Copy Link")}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            props.copy([record]);
-                          }}
-                        />
-                      </span>
-                    </td>
+                    <TableLinkCell record={record} broken={!!broken} destinations={props.destinations} onCopy={() => props.copy([record])} />
                     <td>
                       <span className="table-tags">
                         {props.tags
@@ -591,6 +570,41 @@ function TableLayout(props: HistoryLayoutProps) {
         </FloatingBar>
       )}
     </div>
+  );
+}
+
+/** A row's Link: Public with Copy, Link broken, or Used up (no Copy) for
+ * an own limited link whose downloads are used up, as the details say. */
+function TableLinkCell({ record, broken, destinations, onCopy }: { record: UploadRecord; broken: boolean; destinations: DestinationConfig[]; onCopy: () => void }) {
+  const { t } = useI18n();
+  const usedUp = useOwnLinkUsedUp(record, destinations);
+  return (
+    <td>
+      <span className="table-link">
+        {usedUp ? (
+          <span className="secondary">{t("Used up")}</span>
+        ) : broken ? (
+          <span className="text-error">{t("Link broken")}</span>
+        ) : (
+          <span>
+            <span className="status-dot status-dot-ok" /> {t("Public")}
+          </span>
+        )}
+        {!usedUp && (
+          <Button
+            size="small"
+            appearance="transparent"
+            icon={<CopyRegular />}
+            aria-label={t("Copy Link")}
+            title={t("Copy Link")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onCopy();
+            }}
+          />
+        )}
+      </span>
+    </td>
   );
 }
 
