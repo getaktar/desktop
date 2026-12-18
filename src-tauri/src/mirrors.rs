@@ -334,15 +334,20 @@ pub async fn delete_copies(core: &SharedCore, copies: &[MirrorCopy]) {
             let credentials = crate::credentials::load(&mirror.id).map_err(|error| error.to_string())?;
             let storage = crate::storage::backend(mirror, &credentials).map_err(|error| error.to_string())?;
             if crate::trash::key_goes_to_trash(mirror, &copy.object_key) && mirror.capabilities().list {
-                crate::trash::trash_object(core, &copy.object_key, mirror, &storage).await.map_err(|error| error.to_string())
+                crate::trash::trash_object(core, &copy.object_key, mirror, &storage).await.map_err(|error| error.to_string())?;
+                Ok(false)
             } else {
                 let prefixes = crate::thumbnails::bucket_prefixes(mirror, &all);
-                crate::bucket::delete_object(&storage, &copy.object_key, &prefixes).await.map_err(|error| error.to_string())
+                crate::bucket::delete_object(&storage, &copy.object_key, &prefixes).await.map_err(|error| error.to_string())?;
+                Ok::<bool, String>(true)
             }
         }
         .await;
-        if let Err(error) = result {
-            log::warn!("Could not delete the copy on {}: {error}", copy.destination_name);
+        match result {
+            // Deleted for good: an Edge mirror's Worker forgets the copy (and closes its limit), like any other delete.
+            Ok(true) => crate::edge::links::object_deleted(core, mirror, &copy.object_key, &[]),
+            Ok(false) => {}
+            Err(error) => log::warn!("Could not delete the copy on {}: {error}", copy.destination_name),
         }
     }
 }
