@@ -21,7 +21,7 @@
     "pl": "1 dzień"
   },
   "A link asked Aktar to pause watched folders for {0} minutes.": {
-    "tr": "Bir bağlantı, Aktar'dan izlenen klasörleri {0} dakika duraklatmasını istedi.",
+    "tr": "Bir bağlantı, Aktar’dan izlenen klasörleri {0} dakika duraklatmasını istedi.",
     "de": "Ein Link möchte, dass Aktar überwachte Ordner für {0} Minuten pausiert.",
     "fr": "Un lien demande à Aktar de mettre en pause les dossiers surveillés pendant {0} minutes.",
     "es": "Un enlace ha pedido a Aktar que pause las carpetas vigiladas durante {0} minutos.",
@@ -39,7 +39,7 @@
     "pl": "Link poprosił Aktar o wstrzymanie obserwowanych folderów na {0} min."
   },
   "A link asked Aktar to pause watched folders until you resume them.": {
-    "tr": "Bir bağlantı, Aktar'dan izlenen klasörleri sen devam ettirene kadar duraklatmasını istedi.",
+    "tr": "Bir bağlantı, Aktar’dan izlenen klasörleri sen devam ettirene kadar duraklatmasını istedi.",
     "de": "Ein Link möchte, dass Aktar überwachte Ordner pausiert, bis du sie fortsetzt.",
     "fr": "Un lien demande à Aktar de mettre en pause les dossiers surveillés jusqu’à ce que vous les repreniez.",
     "es": "Un enlace ha pedido a Aktar que pause las carpetas vigiladas hasta que las reanudes.",
@@ -57,7 +57,7 @@
     "pl": "Link poprosił Aktar o wstrzymanie obserwowanych folderów do czasu ich wznowienia."
   },
   "A link asked Aktar to upload {0} from the clipboard to “{1}”.": {
-    "tr": "Bir bağlantı, Aktar'dan panodaki {0} öğesini “{1}” hedefine yüklemesini istedi.",
+    "tr": "Bir bağlantı, Aktar’dan panodaki {0} öğesini “{1}” hedefine yüklemesini istedi.",
     "de": "Ein Link möchte, dass Aktar {0} aus der Zwischenablage nach „{1}“ hochlädt.",
     "fr": "Un lien demande à Aktar d’envoyer {0} depuis le presse-papiers vers « {1} ».",
     "es": "Un enlace ha pedido a Aktar que suba {0} del portapapeles a «{1}».",
@@ -75,7 +75,7 @@
     "pl": "Link poprosił Aktar o przesłanie zawartości schowka ({0}) do „{1}”."
   },
   "A new version of Aktar is available!": {
-    "tr": "Aktar'ın yeni bir sürümü var!",
+    "tr": "Aktar’ın yeni bir sürümü var!",
     "de": "Eine neue Version von Aktar ist verfügbar!",
     "fr": "Une nouvelle version d’Aktar est disponible !",
     "es": "¡Hay una nueva versión de Aktar!",
@@ -219,7 +219,7 @@
     "pl": "Dodaj webhook…"
   },
   "After each upload from this folder, webhooks get its details as JSON, and scripts get them on standard input.": {
-    "tr": "Bu klasörden yapılan her yüklemeden sonra webhook'lar ayrıntıları JSON olarak, betikler ise standart girdiden alır.",
+    "tr": "Bu klasörden yapılan her yüklemeden sonra webhook’lar ayrıntıları JSON olarak, betikler ise standart girdiden alır.",
     "de": "Nach jedem Upload aus diesem Ordner erhalten Webhooks die Details als JSON und Skripte über die Standardeingabe.",
     "fr": "Après chaque envoi depuis ce dossier, les webhooks en reçoivent les détails en JSON, et les scripts sur l’entrée standard.",
     "es": "Después de cada subida desde esta carpeta, los webhooks reciben sus detalles en JSON y los scripts por la entrada estándar.",
@@ -255,7 +255,7 @@
     "pl": "Po przesłaniu"
   },
   "Aktar asks before it deletes anything from the bucket.": {
-    "tr": "Aktar bucket'tan bir şey silmeden önce sorar.",
+    "tr": "Aktar bucket’tan bir şey silmeden önce sorar.",
     "de": "Aktar fragt, bevor etwas aus dem Bucket gelöscht wird.",
     "fr": "Aktar demande avant de supprimer quoi que ce soit du bucket.",
     "es": "Aktar pregunta antes de eliminar cualquier cosa del bucket.",
@@ -291,7 +291,7 @@
     "pl": "Nie można uruchomić Aktara. {0}"
   },
   "Aktar forgets this destination and its keys. Files already in the bucket aren’t touched.": {
-    "tr": "Aktar bu hedefi ve anahtarlarını unutur. Bucket'taki dosyalara dokunulmaz.",
+    "tr": "Aktar bu hedefi ve anahtarlarını unutur. Bucket’taki dosyalara dokunulmaz.",
     "de": "Aktar vergisst dieses Ziel und seine Schlüssel. Dateien im Bucket bleiben unverändert.",
     "fr": "Aktar oublie cette destination et ses clés. Les fichiers déjà dans le bucket ne sont pas modifiés.",
     "es": "Aktar olvida este destino y sus claves. Los archivos que ya están en el bucket no se tocan.",
@@ -309,7 +309,7 @@
     "pl": "Aktar zapomni to miejsce docelowe i jego klucze. Pliki, które już są w buckecie, pozostaną nietknięte."
   },
   "Aktar lives in the notification area, next to the clock. If you don’t see its icon, click the arrow there and drag Aktar onto the taskbar.": {
-    "tr": "Aktar, görev çubuğunda saatin yanındaki bildirim alanında yaşar. Simgesini göremiyorsan oradaki oka tıkla ve Aktar'ı görev çubuğuna sürükle.",
+    "tr": "Aktar, görev çubuğunda saatin yanındaki bildirim alanında yaşar. Simgesini göremiyorsan oradaki oka tıkla ve Aktar’ı görev çubuğuna sürükle.",
     "de": "Aktar wohnt im Infobereich neben der Uhr. Wenn du das Symbol nicht siehst, klicke dort auf den Pfeil und zieh Aktar auf die Taskleiste.",
     "fr": "Aktar se trouve dans la zone de notification, à côté de l’horloge. Si vous ne voyez pas son icône, cliquez sur la flèche à cet endroit et faites glisser Aktar dans la barre des tâches.",
     "es": "Aktar vive en el área de notificación, junto al reloj. Si no ves su icono, haz clic en la flecha que hay allí y arrastra Aktar a la barra de tareas.",
@@ -399,7 +399,7 @@
     "pl": "Aktar {0} jest gotowy do instalacji"
   },
   "Aktar’s own folders can’t be watched.": {
-    "tr": "Aktar'ın kendi klasörleri izlenemez.",
+    "tr": "Aktar’ın kendi klasörleri izlenemez.",
     "de": "Aktars eigene Ordner können nicht überwacht werden.",
     "fr": "Les dossiers d’Aktar ne peuvent pas être surveillés.",
     "es": "No se pueden vigilar las carpetas de Aktar.",
@@ -471,7 +471,7 @@
     "pl": "Inna aplikacja już używa tego portu. Wybierz inny port."
   },
   "Applied whenever this destination is picked. Add one destination per kind of file, such as Builds, Logs or Screenshots, each with its own path and defaults. A temporary link stops working after the time you pick and works for private buckets too. Image metadata applies to photos: Remove location drops the GPS position, Remove all also drops the camera, date and other details. A folder is uploaded as one ZIP file, or file by file with its subfolders.": {
-    "tr": "Bu hedef seçiliyken uygulanır. Builds, Logs ya da Screenshots gibi her dosya türü için ayrı bir hedef ekleyebilirsin; her biri kendi yolunu ve varsayılanlarını kullanır. Süreli bağlantı seçtiğin süre dolunca çalışmayı bırakır ve gizli bucket'larda da çalışır. Görsel meta verileri fotoğraflar için geçerlidir: Konumu kaldır GPS konumunu siler, Tümünü kaldır kamera, tarih ve diğer bilgileri de siler. Bir klasör tek bir ZIP dosyası olarak ya da alt klasörleriyle birlikte dosya dosya yüklenir.",
+    "tr": "Bu hedef seçiliyken uygulanır. Builds, Logs ya da Screenshots gibi her dosya türü için ayrı bir hedef ekleyebilirsin; her biri kendi yolunu ve varsayılanlarını kullanır. Süreli bağlantı seçtiğin süre dolunca çalışmayı bırakır ve gizli bucket’larda da çalışır. Görsel meta verileri fotoğraflar için geçerlidir: Konumu kaldır GPS konumunu siler, Tümünü kaldır kamera, tarih ve diğer bilgileri de siler. Bir klasör tek bir ZIP dosyası olarak ya da alt klasörleriyle birlikte dosya dosya yüklenir.",
     "de": "Gilt, sobald dieses Ziel ausgewählt ist. Lege für jede Art von Datei ein eigenes Ziel an, etwa Builds, Logs oder Screenshots, jeweils mit eigenem Pfad und eigenen Standards. Ein temporärer Link funktioniert nach der gewählten Zeit nicht mehr und auch bei privaten Buckets. Bild-Metadaten gelten für Fotos: „Standort entfernen“ löscht die GPS-Position, „Alle entfernen“ auch Kamera, Datum und weitere Angaben. Ein Ordner wird als eine ZIP-Datei hochgeladen oder Datei für Datei mit seinen Unterordnern.",
     "fr": "S’applique dès que cette destination est choisie. Ajoutez une destination par type de fichier, comme Builds, Logs ou Captures, chacune avec son propre chemin et ses réglages. Un lien temporaire cesse de fonctionner après le délai choisi et marche aussi avec les buckets privés. Les métadonnées des images concernent les photos : Supprimer la position retire la position GPS, Tout supprimer retire aussi l’appareil, la date et d’autres détails. Un dossier est envoyé sous forme d’un seul fichier ZIP, ou fichier par fichier avec ses sous-dossiers.",
     "es": "Se aplica siempre que eliges este destino. Añade un destino por tipo de archivo, como Builds, Logs o Capturas, cada uno con su propia ruta y valores. Un enlace temporal deja de funcionar pasado el tiempo que elijas y también sirve para buckets privados. Metadatos de imagen se aplica a las fotos: Quitar ubicación elimina la posición GPS y Quitar todo también la cámara, la fecha y otros datos. Una carpeta se sube como un solo archivo ZIP o archivo por archivo con sus subcarpetas.",
@@ -489,7 +489,7 @@
     "pl": "Stosowane zawsze, gdy wybrane jest to miejsce docelowe. Dodaj osobne miejsce docelowe dla każdego rodzaju plików, np. Buildy, Logi lub Zrzuty ekranu, każde z własną ścieżką i ustawieniami domyślnymi. Link tymczasowy przestaje działać po wybranym czasie i działa też z prywatnymi bucketami. Metadane obrazów dotyczą zdjęć: „Usuń lokalizację” usuwa pozycję GPS, a „Usuń wszystkie” usuwa też dane aparatu, datę i inne szczegóły. Folder jest przesyłany jako jeden plik ZIP albo plik po pliku razem z podfolderami."
   },
   "Applies to JPEG, PNG, HEIC, WebP, TIFF and BMP photos and screenshots. GIFs, SVGs and files inside ZIPs are left as they are.": {
-    "tr": "JPEG, PNG, HEIC, WebP, TIFF ve BMP fotoğraflara ve ekran görüntülerine uygulanır. GIF'ler, SVG'ler ve ZIP içindeki dosyalar olduğu gibi kalır.",
+    "tr": "JPEG, PNG, HEIC, WebP, TIFF ve BMP fotoğraflara ve ekran görüntülerine uygulanır. GIF’ler, SVG’ler ve ZIP içindeki dosyalar olduğu gibi kalır.",
     "de": "Gilt für Fotos und Bildschirmfotos im Format JPEG, PNG, HEIC, WebP, TIFF und BMP. GIFs, SVGs und Dateien in ZIPs bleiben unverändert.",
     "fr": "S’applique aux photos et captures d’écran JPEG, PNG, HEIC, WebP, TIFF et BMP. Les GIF, les SVG et les fichiers dans des ZIP restent tels quels.",
     "es": "Se aplica a fotos y capturas de pantalla JPEG, PNG, HEIC, WebP, TIFF y BMP. Los GIF, los SVG y los archivos dentro de ZIP no se modifican.",
@@ -831,7 +831,7 @@
     "pl": "Nie można nawiązać połączenia. {0}"
   },
   "Couldn't delete {0} from the bucket": {
-    "tr": "{0} bucket'tan silinemedi",
+    "tr": "{0} bucket’tan silinemedi",
     "de": "{0} konnte nicht aus dem Bucket gelöscht werden",
     "fr": "Impossible de supprimer {0} du bucket",
     "es": "No se pudo eliminar {0} del bucket",
@@ -885,7 +885,7 @@
     "pl": "Nie można przenieść {0} do folderu „Uploaded”. {1}"
   },
   "Couldn’t move {0} to the Recycle Bin. {1}": {
-    "tr": "{0} Geri Dönüşüm Kutusu'na taşınamadı. {1}",
+    "tr": "{0} Geri Dönüşüm Kutusu’na taşınamadı. {1}",
     "de": "{0} konnte nicht in den Papierkorb verschoben werden. {1}",
     "fr": "Impossible de placer {0} dans la Corbeille. {1}",
     "es": "No se pudo mover {0} a la Papelera de reciclaje. {1}",
@@ -975,7 +975,7 @@
     "pl": "Usuń po"
   },
   "Delete from Bucket": {
-    "tr": "Bucket'tan Sil",
+    "tr": "Bucket’tan Sil",
     "de": "Aus dem Bucket löschen",
     "fr": "Supprimer du bucket",
     "es": "Eliminar del bucket",
@@ -993,7 +993,7 @@
     "pl": "Usuń z bucketu"
   },
   "Delete it from the bucket too": {
-    "tr": "Bucket'tan da sil",
+    "tr": "Bucket’tan da sil",
     "de": "Auch aus dem Bucket löschen",
     "fr": "Le supprimer aussi du bucket",
     "es": "Eliminarlo también del bucket",
@@ -1011,7 +1011,7 @@
     "pl": "Usuń go też z bucketu"
   },
   "Deleted {0} files from the bucket": {
-    "tr": "{0} dosya bucket'tan silindi",
+    "tr": "{0} dosya bucket’tan silindi",
     "de": "{0} Dateien wurden aus dem Bucket gelöscht",
     "fr": "{0} fichiers ont été supprimés du bucket",
     "es": "Se eliminaron {0} archivos del bucket",
@@ -1029,7 +1029,7 @@
     "pl": "Pliki usunięte z bucketu: {0}"
   },
   "Deleted {0} from the bucket": {
-    "tr": "{0} bucket'tan silindi",
+    "tr": "{0} bucket’tan silindi",
     "de": "{0} wurde aus dem Bucket gelöscht",
     "fr": "{0} a été supprimé du bucket",
     "es": "Se eliminó {0} del bucket",
@@ -1191,7 +1191,7 @@
     "pl": "Nie zmieniaj schowka"
   },
   "Download new versions in the background and install them when you’re not using Aktar": {
-    "tr": "Yeni sürümleri arka planda indir ve Aktar'ı kullanmadığın bir anda yükle",
+    "tr": "Yeni sürümleri arka planda indir ve Aktar’ı kullanmadığın bir anda yükle",
     "de": "Neue Versionen im Hintergrund laden und installieren, wenn du Aktar gerade nicht verwendest",
     "fr": "Télécharger les nouvelles versions en arrière-plan et les installer lorsque vous n’utilisez pas Aktar",
     "es": "Descargar nuevas versiones en segundo plano e instalarlas cuando no estés usando Aktar",
@@ -1425,7 +1425,7 @@
     "pl": "Foldery"
   },
   "Follows your Windows display language unless you pick one here.": {
-    "tr": "Burada bir dil seçmezsen Windows'un görüntüleme dilini kullanır.",
+    "tr": "Burada bir dil seçmezsen Windows’un görüntüleme dilini kullanır.",
     "de": "Verwendet die Anzeigesprache von Windows, sofern du hier keine andere wählst.",
     "fr": "Utilise la langue d’affichage de Windows, sauf si vous en choisissez une ici.",
     "es": "Usa el idioma de Windows, a menos que elijas otro aquí.",
@@ -1713,7 +1713,7 @@
     "pl": "Trwało to dłużej niż 10 sekund."
   },
   "It will be installed the next time you quit Aktar.": {
-    "tr": "Aktar'dan bir sonraki çıkışında yüklenecek.",
+    "tr": "Aktar’dan bir sonraki çıkışında yüklenecek.",
     "de": "Es wird installiert, wenn du Aktar das nächste Mal beendest.",
     "fr": "Elle sera installée la prochaine fois que vous quitterez Aktar.",
     "es": "Se instalará la próxima vez que cierres Aktar.",
@@ -1731,7 +1731,7 @@
     "pl": "Zostanie zainstalowana przy następnym zamknięciu Aktara."
   },
   "It will be installed when you’re not using Aktar, or the next time you quit it.": {
-    "tr": "Aktar'ı kullanmadığın bir anda ya da ondan bir sonraki çıkışında yüklenecek.",
+    "tr": "Aktar’ı kullanmadığın bir anda ya da ondan bir sonraki çıkışında yüklenecek.",
     "de": "Es wird installiert, wenn du Aktar gerade nicht verwendest, oder wenn du Aktar das nächste Mal beendest.",
     "fr": "Elle sera installée lorsque vous n’utilisez pas Aktar, ou la prochaine fois que vous le quitterez.",
     "es": "Se instalará cuando no estés usando Aktar o la próxima vez que lo cierres.",
@@ -2055,7 +2055,7 @@
     "pl": "Więcej"
   },
   "Move to Recycle Bin": {
-    "tr": "Geri Dönüşüm Kutusu'na taşı",
+    "tr": "Geri Dönüşüm Kutusu’na taşı",
     "de": "In den Papierkorb verschieben",
     "fr": "Placer dans la Corbeille",
     "es": "Mover a la Papelera de reciclaje",
@@ -2127,7 +2127,7 @@
     "pl": "Nazwij przesyłany plik"
   },
   "No credentials found in Credential Manager for this destination.": {
-    "tr": "Bu hedef için Kimlik Bilgileri Yöneticisi'nde kimlik bilgisi bulunamadı.",
+    "tr": "Bu hedef için Kimlik Bilgileri Yöneticisi’nde kimlik bilgisi bulunamadı.",
     "de": "Für dieses Ziel wurden keine Zugangsdaten in der Anmeldeinformationsverwaltung gefunden.",
     "fr": "Aucun identifiant trouvé dans le Gestionnaire d’identification pour cette destination.",
     "es": "No se han encontrado credenciales en el Administrador de credenciales para este destino.",
@@ -2145,7 +2145,7 @@
     "pl": "Nie znaleziono w Menedżerze poświadczeń danych uwierzytelniających dla tego miejsca docelowego."
   },
   "No destination to upload to. Add one in Settings.": {
-    "tr": "Yüklenecek bir hedef yok. Ayarlar'dan bir tane ekle.",
+    "tr": "Yüklenecek bir hedef yok. Ayarlar’dan bir tane ekle.",
     "de": "Kein Ziel zum Hochladen. Füge in den Einstellungen eines hinzu.",
     "fr": "Aucune destination d’envoi. Ajoutez-en une dans les Réglages.",
     "es": "No hay ningún destino al que subir. Añade uno en Ajustes.",
@@ -2361,7 +2361,7 @@
     "pl": "Tylko po skonfigurowaniu automatycznego usuwania dla miejsca docelowego."
   },
   "Open Aktar to delete or keep them.": {
-    "tr": "Silmek ya da korumak için Aktar'ı aç.",
+    "tr": "Silmek ya da korumak için Aktar’ı aç.",
     "de": "Öffne Aktar, um sie zu löschen oder zu behalten.",
     "fr": "Ouvrez Aktar pour les supprimer ou les conserver.",
     "es": "Abre Aktar para eliminarlos o conservarlos.",
@@ -2379,7 +2379,7 @@
     "pl": "Otwórz Aktar, aby je usunąć lub zachować."
   },
   "Open Aktar to upload or skip them.": {
-    "tr": "Yüklemek ya da atlamak için Aktar'ı aç.",
+    "tr": "Yüklemek ya da atlamak için Aktar’ı aç.",
     "de": "Öffne Aktar, um sie hochzuladen oder zu überspringen.",
     "fr": "Ouvrez Aktar pour les envoyer ou les ignorer.",
     "es": "Abre Aktar para subirlos u omitirlos.",
@@ -2631,7 +2631,7 @@
     "pl": "Kod QR"
   },
   "Quit Aktar": {
-    "tr": "Aktar'dan Çık",
+    "tr": "Aktar’dan Çık",
     "de": "Aktar beenden",
     "fr": "Quitter Aktar",
     "es": "Salir de Aktar",
@@ -3099,7 +3099,7 @@
     "pl": "Pokaż kod QR"
   },
   "Show in Explorer": {
-    "tr": "Dosya Gezgini'nde Göster",
+    "tr": "Dosya Gezgini’nde Göster",
     "de": "Im Explorer anzeigen",
     "fr": "Afficher dans l’Explorateur",
     "es": "Mostrar en el Explorador",
@@ -3369,7 +3369,7 @@
     "pl": "Adres URL musi zaczynać się od https:// lub http://."
   },
   "The bucket's lifecycle rules couldn't be read, so nothing was changed.": {
-    "tr": "Bucket'ın yaşam döngüsü kuralları okunamadı, bu yüzden hiçbir şey değiştirilmedi.",
+    "tr": "Bucket’ın yaşam döngüsü kuralları okunamadı, bu yüzden hiçbir şey değiştirilmedi.",
     "de": "Die Lebenszyklusregeln des Buckets konnten nicht gelesen werden, daher wurde nichts geändert.",
     "fr": "Les règles de cycle de vie du bucket n'ont pas pu être lues, donc rien n'a été modifié.",
     "es": "No se pudieron leer las reglas de ciclo de vida del bucket, así que no se cambió nada.",
@@ -3585,7 +3585,7 @@
     "pl": "Ten link transferu wygasł. Utwórz nowy na drugim urządzeniu."
   },
   "Thumbnails of photos, videos, PDFs and documents are made on this PC and kept only here. Files already in the bucket get one when they’re shown, if they’re under 25 MB.": {
-    "tr": "Fotoğraf, video, PDF ve belgelerin küçük resimleri bu bilgisayarda oluşturulur ve yalnızca burada tutulur. Bucket'ta zaten bulunan dosyalar, 25 MB'tan küçüklerse gösterildiklerinde bir küçük resim alır.",
+    "tr": "Fotoğraf, video, PDF ve belgelerin küçük resimleri bu bilgisayarda oluşturulur ve yalnızca burada tutulur. Bucket’ta zaten bulunan dosyalar, 25 MB’tan küçüklerse gösterildiklerinde bir küçük resim alır.",
     "de": "Vorschaubilder von Fotos, Videos, PDFs und Dokumenten werden auf diesem PC erstellt und nur hier gespeichert. Dateien, die schon im Bucket liegen, bekommen eines, sobald sie angezeigt werden, wenn sie kleiner als 25 MB sind.",
     "fr": "Les vignettes des photos, vidéos, PDF et documents sont créées sur ce PC et conservées uniquement ici. Les fichiers déjà présents dans le bucket en reçoivent une lorsqu’ils sont affichés, s’ils font moins de 25 Mo.",
     "es": "Las miniaturas de fotos, vídeos, PDF y documentos se crean en este PC y solo se guardan aquí. Los archivos que ya están en el bucket reciben una al mostrarse, si ocupan menos de 25 MB.",
@@ -3927,7 +3927,7 @@
     "pl": "Przesyłanie: {0}"
   },
   "Uploads with “Delete after” turned on are removed by lifecycle rules in the bucket.": {
-    "tr": "“Silinme süresi” açık olan yüklemeler, bucket'taki yaşam döngüsü kurallarıyla silinir.",
+    "tr": "“Silinme süresi” açık olan yüklemeler, bucket’taki yaşam döngüsü kurallarıyla silinir.",
     "de": "Uploads mit „Löschen nach“ werden durch Lebenszyklusregeln im Bucket entfernt.",
     "fr": "Les envois avec « Supprimer après » activé sont supprimés par les règles de cycle de vie du bucket.",
     "es": "Las subidas con “Eliminar tras” activado se eliminan mediante reglas de ciclo de vida del bucket.",
@@ -3945,7 +3945,7 @@
     "pl": "Pliki przesłane z włączoną opcją „Usuń po” są usuwane przez reguły cyklu życia w buckecie."
   },
   "Use Aktar from other apps on this PC.": {
-    "tr": "Aktar'ı bu bilgisayardaki diğer uygulamalardan kullan.",
+    "tr": "Aktar’ı bu bilgisayardaki diğer uygulamalardan kullan.",
     "de": "Nutze Aktar aus anderen Apps auf diesem PC.",
     "fr": "Utilisez Aktar depuis d’autres apps sur ce PC.",
     "es": "Usa Aktar desde otras apps de este PC.",
@@ -4071,7 +4071,7 @@
     "pl": "Filmy (MOV, MP4) są przesyłane wraz z lokalizacją."
   },
   "Wait for a connection that isn’t metered, like your home Wi-Fi.": {
-    "tr": "Ev Wi-Fi'ın gibi tarifesiz bir bağlantıyı bekle.",
+    "tr": "Ev Wi-Fi’ın gibi tarifesiz bir bağlantıyı bekle.",
     "de": "Warte auf eine nicht getaktete Verbindung, etwa dein WLAN zu Hause.",
     "fr": "Attendre une connexion non limitée, comme votre Wi-Fi à la maison.",
     "es": "Espera a una conexión sin uso medido, como el Wi-Fi de casa.",
@@ -4287,7 +4287,7 @@
     "pl": "Obserwowane foldery: {0}"
   },
   "Webhook {0} failed: {1}": {
-    "tr": "{0} webhook'u başarısız oldu: {1}",
+    "tr": "{0} webhook’u başarısız oldu: {1}",
     "de": "Webhook {0} fehlgeschlagen: {1}",
     "fr": "Échec du webhook {0} : {1}",
     "es": "Falló el webhook {0}: {1}",
@@ -4305,7 +4305,7 @@
     "pl": "Webhook {0} nie powiódł się: {1}"
   },
   "Welcome to Aktar": {
-    "tr": "Aktar'a Hoş Geldin",
+    "tr": "Aktar’a Hoş Geldin",
     "de": "Willkommen bei Aktar",
     "fr": "Bienvenue dans Aktar",
     "es": "Te damos la bienvenida a Aktar",
@@ -4395,7 +4395,7 @@
     "pl": "System Windows zarezerwował ten port dla innej funkcji. Wybierz inny port."
   },
   "Windows has turned off starting Aktar at sign-in. Turn it back on in Settings > Apps > Startup.": {
-    "tr": "Windows, Aktar'ın oturum açılışında başlamasını kapatmış. Ayarlar > Uygulamalar > Başlangıç'tan yeniden açabilirsin.",
+    "tr": "Windows, Aktar’ın oturum açılışında başlamasını kapatmış. Ayarlar > Uygulamalar > Başlangıç’tan yeniden açabilirsin.",
     "de": "Windows hat den Start von Aktar bei der Anmeldung deaktiviert. Schalte ihn unter Einstellungen > Apps > Autostart wieder ein.",
     "fr": "Windows a désactivé le lancement d’Aktar à l’ouverture de session. Réactivez-le dans Paramètres > Applications > Démarrage.",
     "es": "Windows ha desactivado el inicio de Aktar al iniciar sesión. Vuelve a activarlo en Configuración > Aplicaciones > Inicio.",
@@ -4593,7 +4593,7 @@
     "pl": "Nie udało się przesłać plików z {1}: {0}."
   },
   "{0} files were removed from {1}. Delete them from the bucket too?": {
-    "tr": "{1} klasöründen {0} dosya kaldırıldı. Bucket'tan da silinsinler mi?",
+    "tr": "{1} klasöründen {0} dosya kaldırıldı. Bucket’tan da silinsinler mi?",
     "de": "{0} Dateien wurden aus {1} entfernt. Auch aus dem Bucket löschen?",
     "fr": "{0} fichiers ont été retirés de {1}. Les supprimer aussi du bucket ?",
     "es": "Se quitaron {0} archivos de {1}. ¿Eliminarlos también del bucket?",
@@ -4665,7 +4665,7 @@
     "pl": "Oczekujące: {0}"
   },
   "{0} was removed from {1}. Delete it from the bucket too?": {
-    "tr": "{0}, {1} klasöründen kaldırıldı. Bucket'tan da silinsin mi?",
+    "tr": "{0}, {1} klasöründen kaldırıldı. Bucket’tan da silinsin mi?",
     "de": "{0} wurde aus {1} entfernt. Auch aus dem Bucket löschen?",
     "fr": "{0} a été retiré de {1}. Le supprimer aussi du bucket ?",
     "es": "Se quitó {0} de {1}. ¿Eliminarlo también del bucket?",
@@ -4683,7 +4683,7 @@
     "pl": "Usunięto {0} z {1}. Usunąć też z bucketu?"
   },
   "{0} was uploaded, but Aktar couldn’t confirm it in the bucket, so the original was kept.": {
-    "tr": "{0} yüklendi, ancak Aktar bucket'ta doğrulayamadığı için asıl dosya yerinde bırakıldı.",
+    "tr": "{0} yüklendi, ancak Aktar bucket’ta doğrulayamadığı için asıl dosya yerinde bırakıldı.",
     "de": "{0} wurde hochgeladen, aber Aktar konnte sie im Bucket nicht bestätigen, daher wurde das Original behalten.",
     "fr": "{0} a été envoyé, mais Aktar n’a pas pu le confirmer dans le bucket : l’original a été conservé.",
     "es": "{0} se subió, pero Aktar no pudo confirmarlo en el bucket, así que se conservó el original.",
@@ -4701,7 +4701,7 @@
     "pl": "Przesłano {0}, ale Aktar nie mógł tego potwierdzić w buckecie, więc oryginał został zachowany."
   },
   "“{0}” can’t be used as a name in the bucket. Leave out a “/” at the start, “.” and “..” as folder names, empty folder names (“//”), and control characters.": {
-    "tr": "“{0}” bucket'ta ad olarak kullanılamaz. Başta “/”, klasör adı olarak “.” ve “..”, boş klasör adları (“//”) ve kontrol karakterleri olmamalı.",
+    "tr": "“{0}” bucket’ta ad olarak kullanılamaz. Başta “/”, klasör adı olarak “.” ve “..”, boş klasör adları (“//”) ve kontrol karakterleri olmamalı.",
     "de": "„{0}“ kann im Bucket nicht als Name verwendet werden. Lass ein „/“ am Anfang, „.“ und „..“ als Ordnernamen, leere Ordnernamen („//“) und Steuerzeichen weg.",
     "fr": "« {0} » ne peut pas servir de nom dans le bucket. Évitez un « / » au début, « . » et « .. » comme noms de dossier, les noms de dossier vides (« // ») et les caractères de contrôle.",
     "es": "«{0}» no se puede usar como nombre en el bucket. Quita la «/» del principio, «.» y «..» como nombres de carpeta, los nombres de carpeta vacíos («//») y los caracteres de control.",
@@ -4720,7 +4720,7 @@
   },
   "// Destination automation": "Use For routing, a destination's own shortcut, Replace File, the cache settings for replaced files and After Upload hooks (the Mac repo's docs/destination-automation.md). English keys match the Mac app where it has the same text, so the catalog's translations can replace these once it has them.",
   "A link asked Aktar to upload {0} from the clipboard, split by Use For between {1}.": {
-    "tr": "Bir bağlantı, Aktar'dan panodaki {0} öğesini “Şunlar İçin Kullan” ayarına göre şu hedeflere bölerek yüklemesini istedi: {1}.",
+    "tr": "Bir bağlantı, Aktar’dan panodaki {0} öğesini “Şunlar İçin Kullan” ayarına göre şu hedeflere bölerek yüklemesini istedi: {1}.",
     "de": "Ein Link möchte, dass Aktar {0} aus der Zwischenablage hochlädt, nach „Verwenden für“ aufgeteilt auf {1}.",
     "fr": "Un lien demande à Aktar d’envoyer {0} depuis le presse-papiers, réparti selon « Utiliser pour » entre {1}.",
     "es": "Un enlace ha pedido a Aktar que suba {0} del portapapeles, repartido según «Usar para» entre {1}.",
@@ -4918,7 +4918,7 @@
     "pl": "Przesyłaj tutaj zawartość schowka"
   },
   "Uploads what’s on the clipboard to this destination, whatever “Use for” says. Kept on this PC only.": {
-    "tr": "Panodakini, “Şunlar İçin Kullan” ne derse desin bu hedefe yükler. Yalnızca bu PC'de tutulur.",
+    "tr": "Panodakini, “Şunlar İçin Kullan” ne derse desin bu hedefe yükler. Yalnızca bu PC’de tutulur.",
     "de": "Lädt den Inhalt der Zwischenablage in dieses Ziel hoch, egal was „Verwenden für“ sagt. Nur auf diesem PC gespeichert.",
     "fr": "Envoie le contenu du presse-papiers vers cette destination, quoi qu’indique « Utiliser pour ». Conservé uniquement sur ce PC.",
     "es": "Sube lo que haya en el portapapeles a este destino, diga lo que diga “Usar para”. Solo se guarda en este PC.",
@@ -5044,7 +5044,7 @@
     "pl": "Sprawdź"
   },
   "Cloudflare accepts this token": {
-    "tr": "Cloudflare bu token'ı kabul ediyor",
+    "tr": "Cloudflare bu token’ı kabul ediyor",
     "de": "Cloudflare akzeptiert dieses Token",
     "fr": "Cloudflare accepte ce jeton",
     "es": "Cloudflare acepta este token",
@@ -5080,7 +5080,7 @@
     "pl": "ID strefy Cloudflare jest nieprawidłowe."
   },
   "Enter a Cloudflare API token.": {
-    "tr": "Bir Cloudflare API token'ı gir.",
+    "tr": "Bir Cloudflare API token’ı gir.",
     "de": "Gib ein Cloudflare-API-Token ein.",
     "fr": "Saisissez un jeton d’API Cloudflare.",
     "es": "Introduce un token de API de Cloudflare.",
@@ -5098,7 +5098,7 @@
     "pl": "Wpisz token API Cloudflare."
   },
   "Replace File writes a new file at the same key, so its link keeps working. Short cache time sends every upload here with a one-minute cache time, so a replaced file shows up everywhere within about a minute. With a Cloudflare zone ID and an API token that can purge its cache (Zone > Cache Purge), Aktar clears the old version from Cloudflare right away.": {
-    "tr": "Dosyayı Değiştir, aynı anahtara yeni bir dosya yazar, böylece linki çalışmaya devam eder. Kısa önbellek süresi, buraya yapılan her yüklemeyi bir dakikalık önbellek süresiyle gönderir; değiştirilen dosya yaklaşık bir dakika içinde her yerde görünür. Bir Cloudflare zone ID'si ve önbelleğini temizleyebilen bir API token'ıyla (Zone > Cache Purge) Aktar eski sürümü Cloudflare'den hemen siler.",
+    "tr": "Dosyayı Değiştir, aynı anahtara yeni bir dosya yazar, böylece linki çalışmaya devam eder. Kısa önbellek süresi, buraya yapılan her yüklemeyi bir dakikalık önbellek süresiyle gönderir; değiştirilen dosya yaklaşık bir dakika içinde her yerde görünür. Bir Cloudflare zone ID’si ve önbelleğini temizleyebilen bir API token’ıyla (Zone > Cache Purge) Aktar eski sürümü Cloudflare’den hemen siler.",
     "de": "„Datei ersetzen“ schreibt eine neue Datei unter denselben Schlüssel, damit ihr Link weiter funktioniert. Kurze Cache-Dauer sendet jeden Upload hierher mit einer Cache-Dauer von einer Minute, sodass eine ersetzte Datei innerhalb etwa einer Minute überall erscheint. Mit einer Cloudflare-Zonen-ID und einem API-Token, das deren Cache leeren darf (Zone > Cache Purge), entfernt Aktar die alte Version sofort aus Cloudflare.",
     "fr": "« Remplacer le fichier » écrit un nouveau fichier à la même clé, pour que son lien continue de fonctionner. Une durée de cache courte envoie chaque fichier ici avec un cache d’une minute, si bien qu’un fichier remplacé apparaît partout en une minute environ. Avec un ID de zone Cloudflare et un jeton d’API qui peut vider son cache (Zone > Cache Purge), Aktar retire tout de suite l’ancienne version de Cloudflare.",
     "es": "Reemplazar archivo escribe un archivo nuevo en la misma clave, así que su enlace sigue funcionando. Tiempo de caché corto envía cada subida aquí con un minuto de caché, de modo que un archivo reemplazado aparece en todas partes en un minuto aproximadamente. Con un ID de zona de Cloudflare y un token de API que pueda purgar su caché (Zone > Cache Purge), Aktar borra al momento la versión antigua de Cloudflare.",
@@ -5152,7 +5152,7 @@
     "pl": "Po przesłaniu: {0}"
   },
   "Runs after each upload to this destination and each replace, except a watched folder’s files, which run their folder’s own Automation. A webhook gets the upload as JSON. A script gets the same JSON on standard input, with the link, the key, the file and the destination as its arguments.": {
-    "tr": "Bu hedefe yapılan her yüklemeden ve her değiştirmeden sonra çalışır; izlenen klasörlerin dosyaları hariç, onlar kendi klasörlerinin Otomasyonunu çalıştırır. Webhook, yüklemeyi JSON olarak alır. Betik aynı JSON'u standart girdiden alır; argümanları link, anahtar, dosya ve hedeftir.",
+    "tr": "Bu hedefe yapılan her yüklemeden ve her değiştirmeden sonra çalışır; izlenen klasörlerin dosyaları hariç, onlar kendi klasörlerinin Otomasyonunu çalıştırır. Webhook, yüklemeyi JSON olarak alır. Betik aynı JSON’u standart girdiden alır; argümanları link, anahtar, dosya ve hedeftir.",
     "de": "Läuft nach jedem Upload in dieses Ziel und nach jedem Ersetzen, außer bei Dateien aus überwachten Ordnern, die die Automatisierung ihres Ordners ausführen. Ein Webhook erhält den Upload als JSON. Ein Skript erhält dasselbe JSON über die Standardeingabe, mit Link, Schlüssel, Datei und Ziel als Argumenten.",
     "fr": "S’exécute après chaque envoi vers cette destination et chaque remplacement, sauf pour les fichiers d’un dossier surveillé, qui lancent l’automatisation de leur dossier. Un webhook reçoit l’envoi en JSON. Un script reçoit le même JSON sur l’entrée standard, avec le lien, la clé, le fichier et la destination comme arguments.",
     "es": "Se ejecuta tras cada subida a este destino y cada reemplazo, salvo los archivos de una carpeta vigilada, que ejecutan la automatización de su carpeta. Un webhook recibe la subida como JSON. Un script recibe el mismo JSON por la entrada estándar, con el enlace, la clave, el archivo y el destino como argumentos.",
@@ -5314,7 +5314,7 @@
     "pl": "Plik został zastąpiony, ale nie można wyczyścić pamięci podręcznej Cloudflare: {0}"
   },
   "The token isn’t stored. Aktar keeps only the storage keys made from it, in Credential Manager.": {
-    "tr": "Token saklanmaz. Aktar yalnızca bu token'dan üretilen depolama anahtarlarını Kimlik Bilgileri Yöneticisi'nde tutar.",
+    "tr": "Token saklanmaz. Aktar yalnızca bu token’dan üretilen depolama anahtarlarını Kimlik Bilgileri Yöneticisi’nde tutar.",
     "de": "Das Token wird nicht gespeichert. Aktar behält nur die daraus erzeugten Speicherschlüssel, in der Anmeldeinformationsverwaltung.",
     "fr": "Le jeton n’est pas conservé. Aktar ne garde que les clés de stockage créées à partir de celui-ci, dans le Gestionnaire d’identification.",
     "es": "El token no se guarda. Aktar solo conserva las claves de almacenamiento creadas a partir de él, en el Administrador de credenciales.",
@@ -5333,7 +5333,7 @@
   },
   "// Short links": "Bring Your Own Shortener (the Mac repo's docs/short-links.md). Everything else comes from the Mac catalog; this is its Keychain sentence with Credential Manager.",
   "The token is kept in Credential Manager with this destination’s keys, not in its settings.": {
-    "tr": "Token, ayarlarında değil, bu hedefin anahtarlarıyla birlikte Kimlik Bilgileri Yöneticisi'nde saklanır.",
+    "tr": "Token, ayarlarında değil, bu hedefin anahtarlarıyla birlikte Kimlik Bilgileri Yöneticisi’nde saklanır.",
     "de": "Das Token wird mit den Schlüsseln dieses Ziels in der Anmeldeinformationsverwaltung gespeichert, nicht in seinen Einstellungen.",
     "fr": "Le jeton est conservé dans le Gestionnaire d’identification avec les clés de cette destination, pas dans ses réglages.",
     "es": "El token se guarda en el Administrador de credenciales con las claves de este destino, no en su configuración.",
@@ -5352,7 +5352,7 @@
   },
   "// Security fixes (2026-10)": "Strings added with the security review fixes. Some extend a catalog string (the bucket name rule) until the Mac catalog has the same text.",
   "“{0}” can’t be used as a name in the bucket. Leave out a “/” at the start, “.” and “..” as folder names, empty folder names (“//”), “\\” and “:”, and control characters.": {
-    "tr": "“{0}” bucket'ta ad olarak kullanılamaz. Başta “/”, klasör adı olarak “.” ve “..”, boş klasör adları (“//”), “\\” ve “:” ile kontrol karakterleri olmamalı.",
+    "tr": "“{0}” bucket’ta ad olarak kullanılamaz. Başta “/”, klasör adı olarak “.” ve “..”, boş klasör adları (“//”), “\\” ve “:” ile kontrol karakterleri olmamalı.",
     "de": "„{0}“ kann im Bucket nicht als Name verwendet werden. Lass ein „/“ am Anfang, „.“ und „..“ als Ordnernamen, leere Ordnernamen („//“), „\\“ und „:“ sowie Steuerzeichen weg.",
     "fr": "« {0} » ne peut pas servir de nom dans le bucket. Évitez un « / » au début, « . » et « .. » comme noms de dossier, les noms de dossier vides (« // »), « \\ » et « : », et les caractères de contrôle.",
     "es": "«{0}» no se puede usar como nombre en el bucket. Quita la «/» del principio, «.» y «..» como nombres de carpeta, los nombres de carpeta vacíos («//»), «\\» y «:», y los caracteres de control.",
@@ -5388,7 +5388,7 @@
     "vi": "Hãy kiểm tra đích đến này gửi tệp, liên kết và chi tiết tải lên của bạn tới đâu. Chỉ nhập nếu bạn tin tưởng nguồn của liên kết này."
   },
   "Keep webhooks ({0})": {
-    "tr": "Webhook'ları koru ({0})",
+    "tr": "Webhook’ları koru ({0})",
     "de": "Webhooks behalten ({0})",
     "fr": "Garder les webhooks ({0})",
     "es": "Conservar webhooks ({0})",
@@ -5478,7 +5478,7 @@
     "vi": "Tiếp tục các thư mục được theo dõi?"
   },
   "A link asked Aktar to resume watched folders you paused.": {
-    "tr": "Bir bağlantı, Aktar'dan duraklattığın izlenen klasörleri devam ettirmesini istedi.",
+    "tr": "Bir bağlantı, Aktar’dan duraklattığın izlenen klasörleri devam ettirmesini istedi.",
     "de": "Ein Link hat Aktar gebeten, die von dir pausierten überwachten Ordner fortzusetzen.",
     "fr": "Un lien a demandé à Aktar de reprendre les dossiers surveillés que vous avez mis en pause.",
     "es": "Un enlace pidió a Aktar que reanude las carpetas vigiladas que pausaste.",
@@ -5768,7 +5768,7 @@
     "vi": "Đã đóng"
   },
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": {
-    "tr": "Önizlemesi ve indirme düğmesi olan bir sayfanın bağlantısını kopyalar; sayfa bucket'ında dosyanın yanına yazılır. Slack, Discord, iMessage ve X bunun için bir kart gösterir.",
+    "tr": "Önizlemesi ve indirme düğmesi olan bir sayfanın bağlantısını kopyalar; sayfa bucket’ında dosyanın yanına yazılır. Slack, Discord, iMessage ve X bunun için bir kart gösterir.",
     "de": "Kopiert einen Link zu einer Seite mit Vorschau und Download-Taste, die neben der Datei in deinem Bucket abgelegt wird. Slack, Discord, iMessage und X zeigen dafür eine Karte.",
     "fr": "Copie un lien vers une page avec un aperçu et un bouton de téléchargement, écrite à côté du fichier dans votre bucket. Slack, Discord, iMessage et X affichent une carte pour elle.",
     "es": "Copia un enlace a una página con vista previa y un botón de descarga, guardada junto al archivo en tu bucket. Slack, Discord, iMessage y X muestran una tarjeta para ella.",
@@ -5876,7 +5876,7 @@
     "vi": "Mã hóa bằng mật khẩu"
   },
   "Encrypted links need their own domain (or virtual-hosted URLs) to be safe here.": {
-    "tr": "Şifreli bağlantıların burada güvenli olması için kendi alan adları (veya sanal barındırılan URL'ler) gerekir.",
+    "tr": "Şifreli bağlantıların burada güvenli olması için kendi alan adları (veya sanal barındırılan URL’ler) gerekir.",
     "de": "Verschlüsselte Links brauchen hier eine eigene Domain (oder Virtual-Hosted-URLs), um sicher zu sein.",
     "fr": "Les liens chiffrés ont besoin de leur propre domaine (ou d’URL en hébergement virtuel) pour être sûrs ici.",
     "es": "Los enlaces cifrados necesitan su propio dominio (o URLs de host virtual) para ser seguros aquí.",
@@ -6272,7 +6272,7 @@
     "vi": "Giới hạn dung lượng do trang kiểm tra, không phải bucket. Tệp gửi khi Aktar không chạy sẽ chờ trong bucket cho đến khi Aktar chạy."
   },
   "This bucket doesn’t let browsers upload to it. Allow PUT from {0} in its CORS settings, then try again.": {
-    "tr": "Bu bucket tarayıcıların yükleme yapmasına izin vermiyor. CORS ayarlarında {0} kaynağından PUT'a izin verip yeniden dene.",
+    "tr": "Bu bucket tarayıcıların yükleme yapmasına izin vermiyor. CORS ayarlarında {0} kaynağından PUT’a izin verip yeniden dene.",
     "de": "Dieser Bucket lässt keine Uploads aus dem Browser zu. Erlaube PUT von {0} in seinen CORS-Einstellungen und versuche es erneut.",
     "fr": "Ce bucket n’accepte pas les envois depuis un navigateur. Autorisez PUT depuis {0} dans ses réglages CORS, puis réessayez.",
     "es": "Este bucket no permite que los navegadores suban archivos. Permite PUT desde {0} en sus ajustes de CORS y vuelve a intentarlo.",
@@ -6399,7 +6399,7 @@
   },
   "// Import from ShareX": "Settings > Destinations' ShareX import, its review and the panel's one-time offer (docs/sharex-import.md in the Mac repo).",
   "Import from ShareX": {
-    "tr": "ShareX'ten İçe Aktar",
+    "tr": "ShareX’ten İçe Aktar",
     "de": "Von ShareX importieren",
     "fr": "Importer depuis ShareX",
     "es": "Importar desde ShareX",
@@ -6471,7 +6471,7 @@
     "vi": "Đọc từ {0}"
   },
   "ShareX has no S3 or Backblaze B2 uploaders set up.": {
-    "tr": "ShareX'te ayarlanmış bir S3 ya da Backblaze B2 yükleyicisi yok.",
+    "tr": "ShareX’te ayarlanmış bir S3 ya da Backblaze B2 yükleyicisi yok.",
     "de": "In ShareX ist kein S3- oder Backblaze-B2-Uploader eingerichtet.",
     "fr": "ShareX n’a aucun service d’envoi S3 ou Backblaze B2 configuré.",
     "es": "ShareX no tiene configurado ningún servicio de subida S3 ni Backblaze B2.",
@@ -6489,7 +6489,7 @@
     "vi": "ShareX chưa thiết lập trình tải lên S3 hoặc Backblaze B2 nào."
   },
   "Already in Aktar": {
-    "tr": "Zaten Aktar'da",
+    "tr": "Zaten Aktar’da",
     "de": "Schon in Aktar",
     "fr": "Déjà dans Aktar",
     "es": "Ya está en Aktar",
@@ -6597,7 +6597,7 @@
     "vi": "Không được nhập"
   },
   "Secret keys go to Credential Manager. Nothing runs after uploads that you didn’t set up in Aktar.": {
-    "tr": "Gizli anahtarlar Kimlik Bilgileri Yöneticisi'ne kaydedilir. Yüklemelerden sonra, Aktar'da senin ayarlamadığın hiçbir şey çalışmaz.",
+    "tr": "Gizli anahtarlar Kimlik Bilgileri Yöneticisi’ne kaydedilir. Yüklemelerden sonra, Aktar’da senin ayarlamadığın hiçbir şey çalışmaz.",
     "de": "Geheime Schlüssel kommen in die Anmeldeinformationsverwaltung. Nach Uploads läuft nichts, was du nicht in Aktar eingerichtet hast.",
     "fr": "Les clés secrètes sont enregistrées dans le Gestionnaire d’identification. Rien ne s’exécute après les envois que vous n’ayez configuré dans Aktar.",
     "es": "Las claves secretas se guardan en el Administrador de credenciales. Después de las subidas no se ejecuta nada que no hayas configurado en Aktar.",
@@ -6813,7 +6813,7 @@
     "vi": "Tệp này quá lớn để là cài đặt ShareX."
   },
   "This isn’t ShareX’s UploadersConfig.json or a ShareX backup (.sxb).": {
-    "tr": "Bu, ShareX'in UploadersConfig.json dosyası veya bir ShareX yedeği (.sxb) değil.",
+    "tr": "Bu, ShareX’in UploadersConfig.json dosyası veya bir ShareX yedeği (.sxb) değil.",
     "de": "Das ist weder die UploadersConfig.json von ShareX noch ein ShareX-Backup (.sxb).",
     "fr": "Ce n’est ni le UploadersConfig.json de ShareX ni une sauvegarde ShareX (.sxb).",
     "es": "Esto no es el UploadersConfig.json de ShareX ni una copia de seguridad de ShareX (.sxb).",
@@ -6885,7 +6885,7 @@
     "vi": "Không hỗ trợ trình tải lên tùy chỉnh tới dịch vụ web khác."
   },
   "ShareX’s path {0} uses {1}, which Aktar doesn’t have, so Aktar’s default path is used.": {
-    "tr": "ShareX'in {0} yolu, Aktar'da olmayan {1} kullanıyor; bu yüzden Aktar'ın varsayılan yolu kullanılacak.",
+    "tr": "ShareX’in {0} yolu, Aktar’da olmayan {1} kullanıyor; bu yüzden Aktar’ın varsayılan yolu kullanılacak.",
     "de": "Der ShareX-Pfad {0} verwendet {1}, was Aktar nicht kennt, daher wird der Standardpfad von Aktar verwendet.",
     "fr": "Le chemin ShareX {0} utilise {1}, qu’Aktar ne connaît pas : le chemin par défaut d’Aktar est donc utilisé.",
     "es": "La ruta de ShareX {0} usa {1}, que Aktar no tiene, así que se usa la ruta predeterminada de Aktar.",
@@ -6921,7 +6921,7 @@
     "vi": "ShareX đã mã hóa khóa này cho người dùng Windows hoặc PC khác. Hãy dán khóa bí mật từ nhà cung cấp của bạn."
   },
   "The custom domain {0} uses ShareX syntax. Enter the public URL in the destination’s settings.": {
-    "tr": "{0} özel alan adı ShareX söz dizimi kullanıyor. Genel URL'yi hedefin ayarlarına gir.",
+    "tr": "{0} özel alan adı ShareX söz dizimi kullanıyor. Genel URL’yi hedefin ayarlarına gir.",
     "de": "Die eigene Domain {0} verwendet ShareX-Syntax. Gib die öffentliche URL in den Einstellungen des Ziels ein.",
     "fr": "Le domaine personnalisé {0} utilise la syntaxe de ShareX. Saisissez l’URL publique dans les réglages de la destination.",
     "es": "El dominio personalizado {0} usa sintaxis de ShareX. Escribe la URL pública en los ajustes del destino.",
@@ -6957,7 +6957,7 @@
     "vi": "ShareX xóa phần mở rộng tệp ở đây; Aktar giữ lại chúng."
   },
   "Backblaze couldn’t be reached.": {
-    "tr": "Backblaze'e ulaşılamadı.",
+    "tr": "Backblaze’e ulaşılamadı.",
     "de": "Backblaze ist nicht erreichbar.",
     "fr": "Impossible de joindre Backblaze.",
     "es": "No se pudo conectar con Backblaze.",
@@ -6993,7 +6993,7 @@
     "vi": "Backblaze không chấp nhận khóa này ({0})."
   },
   "Choose ShareX’s UploadersConfig.json or a ShareX backup (.sxb).": {
-    "tr": "ShareX'in UploadersConfig.json dosyasını ya da bir ShareX yedeğini (.sxb) seç.",
+    "tr": "ShareX’in UploadersConfig.json dosyasını ya da bir ShareX yedeğini (.sxb) seç.",
     "de": "Wähle die UploadersConfig.json von ShareX oder ein ShareX-Backup (.sxb).",
     "fr": "Choisissez le fichier UploadersConfig.json de ShareX ou une sauvegarde ShareX (.sxb).",
     "es": "Elige el UploadersConfig.json de ShareX o una copia de seguridad de ShareX (.sxb).",
@@ -7083,7 +7083,7 @@
     "vi": "Hãy nhập endpoint S3."
   },
   "a definition Aktar can’t read": {
-    "tr": "Aktar'ın okuyamadığı bir tanım",
+    "tr": "Aktar’ın okuyamadığı bir tanım",
     "de": "eine Definition, die Aktar nicht lesen kann",
     "fr": "une définition qu’Aktar ne sait pas lire",
     "es": "una definición que Aktar no puede leer",
@@ -7102,7 +7102,7 @@
   },
   "// Linux": "Strings that only the Linux build shows (src/lib/platform.ts, src-tauri/src/linux): the system tray and keyring, the desktop's screenshot tool, Wayland shortcuts.",
   "Aktar lives in the system tray, in the top bar or the panel. On GNOME, tray icons need the AppIndicator extension (Ubuntu has it built in).": {
-    "tr": "Aktar sistem tepsisinde, üst çubukta ya da panelde durur. GNOME'da tepsi simgeleri için AppIndicator eklentisi gerekir (Ubuntu'da hazır gelir).",
+    "tr": "Aktar sistem tepsisinde, üst çubukta ya da panelde durur. GNOME’da tepsi simgeleri için AppIndicator eklentisi gerekir (Ubuntu’da hazır gelir).",
     "de": "Aktar wohnt im Infobereich, in der oberen Leiste oder im Panel. Unter GNOME brauchen Symbole dort die Erweiterung AppIndicator (bei Ubuntu ist sie dabei).",
     "fr": "Aktar se trouve dans la zone de notification, dans la barre supérieure ou le tableau de bord. Sous GNOME, les icônes de cette zone nécessitent l’extension AppIndicator (incluse dans Ubuntu).",
     "es": "Aktar está en la bandeja del sistema, en la barra superior o en el panel. En GNOME, los iconos de la bandeja necesitan la extensión AppIndicator (Ubuntu ya la incluye).",
@@ -7192,7 +7192,7 @@
     "pl": "Token jest przechowywany w systemowym pęku kluczy razem z kluczami tego miejsca docelowego, a nie w jego ustawieniach."
   },
   "The token isn’t stored. Aktar keeps only the storage keys made from it, in the system keyring.": {
-    "tr": "Token saklanmaz. Aktar yalnızca bu token'dan üretilen depolama anahtarlarını sistemin anahtar zincirinde tutar.",
+    "tr": "Token saklanmaz. Aktar yalnızca bu token’dan üretilen depolama anahtarlarını sistemin anahtar zincirinde tutar.",
     "de": "Das Token wird nicht gespeichert. Aktar behält nur die daraus erzeugten Speicherschlüssel, im Schlüsselbund des Systems.",
     "fr": "Le jeton n’est pas conservé. Aktar ne garde que les clés de stockage créées à partir de celui-ci, dans le trousseau du système.",
     "es": "El token no se guarda. Aktar solo conserva las claves de almacenamiento creadas a partir de él, en el llavero del sistema.",
@@ -7391,7 +7391,7 @@
   },
   "// File request CORS hint": "Appended to the CORS message when the key may not change bucket settings. The Mac app says 'I Added the Rule' (a button Windows doesn't have); here the user adds the rule and chooses Create Link again.",
   "This key can’t change the bucket’s settings, so Aktar couldn’t add the rule itself. Add the rule below in your provider’s dashboard, then choose Create Link.": {
-    "tr": "Bu anahtar bucket'ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Aşağıdaki kuralı sağlayıcının panelinden ekle, sonra Bağlantı Oluştur'u seç.",
+    "tr": "Bu anahtar bucket’ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Aşağıdaki kuralı sağlayıcının panelinden ekle, sonra Bağlantı Oluştur’u seç.",
     "de": "Dieser Schlüssel kann die Einstellungen des Buckets nicht ändern, deshalb konnte Aktar die Regel nicht selbst hinzufügen. Füge die Regel unten im Dashboard deines Anbieters hinzu und wähle dann „Link erstellen“.",
     "fr": "Cette clé ne peut pas modifier les réglages du bucket, Aktar n’a donc pas pu ajouter la règle lui-même. Ajoutez la règle ci-dessous dans le tableau de bord de votre fournisseur, puis choisissez « Créer le lien ».",
     "es": "Esta clave no puede cambiar los ajustes del bucket, así que Aktar no pudo añadir la regla. Añade la regla de abajo en el panel de tu proveedor y elige «Crear enlace».",
@@ -7409,7 +7409,7 @@
     "vi": "Khóa này không thể thay đổi cài đặt của bucket, nên Aktar không tự thêm quy tắc được. Thêm quy tắc bên dưới trong bảng điều khiển của nhà cung cấp rồi chọn Tạo liên kết."
   },
   "This key can’t change the bucket’s settings, so Aktar couldn’t add the rule itself. In the Cloudflare dashboard, open R2 > {0} > Settings > CORS Policy, add the rule below, then choose Create Link.": {
-    "tr": "Bu anahtar bucket'ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Cloudflare panelinde R2 > {0} > Settings > CORS Policy bölümünü aç, aşağıdaki kuralı ekle, sonra Bağlantı Oluştur'u seç.",
+    "tr": "Bu anahtar bucket’ın ayarlarını değiştiremiyor, bu yüzden Aktar kuralı kendisi ekleyemedi. Cloudflare panelinde R2 > {0} > Settings > CORS Policy bölümünü aç, aşağıdaki kuralı ekle, sonra Bağlantı Oluştur’u seç.",
     "de": "Dieser Schlüssel kann die Einstellungen des Buckets nicht ändern, deshalb konnte Aktar die Regel nicht selbst hinzufügen. Öffne im Cloudflare-Dashboard R2 > {0} > Settings > CORS Policy, füge die Regel unten hinzu und wähle dann „Link erstellen“.",
     "fr": "Cette clé ne peut pas modifier les réglages du bucket, Aktar n’a donc pas pu ajouter la règle lui-même. Dans le tableau de bord Cloudflare, ouvrez R2 > {0} > Settings > CORS Policy, ajoutez la règle ci-dessous, puis choisissez « Créer le lien ».",
     "es": "Esta clave no puede cambiar los ajustes del bucket, así que Aktar no pudo añadir la regla. En el panel de Cloudflare, abre R2 > {0} > Settings > CORS Policy, añade la regla de abajo y elige «Crear enlace».",
@@ -7446,7 +7446,7 @@
     "vi": "{0} chưa được cài đặt"
   },
   "Capture used the system’s screenshot tool instead. Install {0}, or pick another tool in Settings > General.": {
-    "tr": "Yakalama bunun yerine sistemin ekran görüntüsü aracını kullandı. {0} uygulamasını yükle ya da Ayarlar > Genel'den başka bir araç seç.",
+    "tr": "Yakalama bunun yerine sistemin ekran görüntüsü aracını kullandı. {0} uygulamasını yükle ya da Ayarlar > Genel’den başka bir araç seç.",
     "de": "Aufnehmen hat stattdessen das Screenshot-Werkzeug des Systems verwendet. Installiere {0} oder wähle unter Einstellungen > Allgemein ein anderes Werkzeug.",
     "fr": "La capture a utilisé l’outil de capture du système à la place. Installez {0} ou choisissez un autre outil dans Réglages > Général.",
     "es": "La captura usó la herramienta de capturas del sistema. Instala {0} o elige otra herramienta en Ajustes > General.",
@@ -7554,7 +7554,7 @@
     "vi": "Tải {0}"
   },
   "Turn off Spectacle’s automatic copy and save after taking a screenshot, so the image that goes up is the annotated one.": {
-    "tr": "Spectacle'ın ekran görüntüsünden sonra otomatik kopyalama ve kaydetme ayarlarını kapat; böylece yüklenen görsel düzenlenmiş olan olur.",
+    "tr": "Spectacle’ın ekran görüntüsünden sonra otomatik kopyalama ve kaydetme ayarlarını kapat; böylece yüklenen görsel düzenlenmiş olan olur.",
     "de": "Schalte in Spectacle das automatische Kopieren und Speichern nach einer Aufnahme aus, damit das bearbeitete Bild hochgeladen wird.",
     "fr": "Désactivez la copie et l’enregistrement automatiques de Spectacle après une capture, pour que l’image envoyée soit celle annotée.",
     "es": "Desactiva la copia y el guardado automáticos de Spectacle tras una captura, para que se suba la imagen anotada.",
@@ -7626,7 +7626,7 @@
     "vi": "Hộp thoại chụp màn hình có sẵn của desktop. Không chỉnh sửa: hãy chọn công cụ khác để chú thích trước khi tải lên."
   },
   "Windows’ snipping bar. No editing: pick another tool to annotate before uploading.": {
-    "tr": "Windows'un ekran alıntısı çubuğu. Düzenleme yok: yüklemeden önce üzerine not almak için başka bir araç seç.",
+    "tr": "Windows’un ekran alıntısı çubuğu. Düzenleme yok: yüklemeden önce üzerine not almak için başka bir araç seç.",
     "de": "Die Ausschneideleiste von Windows. Ohne Bearbeitung: Wähle ein anderes Werkzeug, um vor dem Hochladen etwas einzuzeichnen.",
     "fr": "La barre de capture de Windows. Sans édition : choisissez un autre outil pour annoter avant l’envoi.",
     "es": "La barra de recortes de Windows. Sin edición: elige otra herramienta para anotar antes de subir.",
@@ -7644,7 +7644,7 @@
     "vi": "Thanh cắt màn hình của Windows. Không chỉnh sửa: hãy chọn công cụ khác để chú thích trước khi tải lên."
   },
   "Select an area and annotate it in Flameshot. Accept (Enter) uploads it and copies its link; Esc cancels.": {
-    "tr": "Bir alan seç ve Flameshot'ta üzerine not al. Kabul (Enter) yükler ve linkini kopyalar; Esc iptal eder.",
+    "tr": "Bir alan seç ve Flameshot’ta üzerine not al. Kabul (Enter) yükler ve linkini kopyalar; Esc iptal eder.",
     "de": "Wähle einen Bereich und bearbeite ihn in Flameshot. Übernehmen (Eingabetaste) lädt ihn hoch und kopiert den Link; Esc bricht ab.",
     "fr": "Sélectionnez une zone et annotez-la dans Flameshot. Accepter (Entrée) l’envoie et copie son lien ; Échap annule.",
     "es": "Selecciona un área y anótala en Flameshot. Aceptar (Intro) la sube y copia su enlace; Esc cancela.",
@@ -7698,7 +7698,7 @@
     "vi": "Chụp màn hình bằng hộp thoại của desktop, rồi chỉnh sửa trong {0}. Đóng cửa sổ của nó sẽ tải ảnh lên."
   },
   "Select an area and annotate it in Spectacle, then copy or save it: Aktar uploads it. Aktar waits up to 10 minutes; Stop Waiting in the tray menu ends it.": {
-    "tr": "Bir alan seç ve Spectacle'da üzerine not al, sonra kopyala ya da kaydet: Aktar onu yükler. Aktar en fazla 10 dakika bekler; tepsi menüsündeki Beklemeyi Durdur beklemeyi bitirir.",
+    "tr": "Bir alan seç ve Spectacle’da üzerine not al, sonra kopyala ya da kaydet: Aktar onu yükler. Aktar en fazla 10 dakika bekler; tepsi menüsündeki Beklemeyi Durdur beklemeyi bitirir.",
     "de": "Wähle einen Bereich, bearbeite ihn in Spectacle und kopiere oder speichere ihn: Aktar lädt ihn hoch. Aktar wartet bis zu 10 Minuten; „Nicht mehr warten“ im Infobereich-Menü beendet das.",
     "fr": "Sélectionnez une zone, annotez-la dans Spectacle, puis copiez-la ou enregistrez-la : Aktar l’envoie. Aktar attend jusqu’à 10 minutes ; « Ne plus attendre » dans le menu de la zone de notification arrête l’attente.",
     "es": "Selecciona un área, anótala en Spectacle y luego cópiala o guárdala: Aktar la sube. Aktar espera hasta 10 minutos; «Dejar de esperar» en el menú de la bandeja lo termina.",
@@ -7716,7 +7716,7 @@
     "vi": "Chọn một vùng và chú thích trong Spectacle, rồi sao chép hoặc lưu: Aktar sẽ tải lên. Aktar chờ tối đa 10 phút; Ngừng chờ trong menu khay sẽ kết thúc việc chờ."
   },
   "Capture starts ShareX’s region capture, and ShareX’s own shortcuts work too. ShareX annotates the screenshot and sends it to Aktar, once it’s set up as below.": {
-    "tr": "Yakalama, ShareX'in alan yakalamasını başlatır; ShareX'in kendi kısayolları da çalışır. Aşağıdaki gibi ayarlandıktan sonra ShareX ekran görüntüsünü düzenler ve Aktar'a gönderir.",
+    "tr": "Yakalama, ShareX’in alan yakalamasını başlatır; ShareX’in kendi kısayolları da çalışır. Aşağıdaki gibi ayarlandıktan sonra ShareX ekran görüntüsünü düzenler ve Aktar’a gönderir.",
     "de": "Aufnehmen startet die Bereichsaufnahme von ShareX, und auch die eigenen Tastenkürzel von ShareX funktionieren. Wenn ShareX wie unten eingerichtet ist, bearbeitet es den Screenshot und schickt ihn an Aktar.",
     "fr": "La capture lance la capture de zone de ShareX, et les raccourcis de ShareX fonctionnent aussi. Une fois configuré comme ci-dessous, ShareX annote la capture et l’envoie à Aktar.",
     "es": "Capturar inicia la captura de región de ShareX, y los atajos de ShareX también funcionan. Una vez configurado como se indica abajo, ShareX anota la captura y la envía a Aktar.",
@@ -7734,7 +7734,7 @@
     "vi": "Chụp sẽ bắt đầu chụp vùng của ShareX, và các phím tắt riêng của ShareX cũng hoạt động. Sau khi thiết lập như bên dưới, ShareX chú thích ảnh chụp rồi gửi đến Aktar."
   },
   "Use {0} with its own shortcuts and send the edited image to Aktar, once it’s set up as below. Aktar’s Capture uses the system’s screenshot tool.": {
-    "tr": "{0} uygulamasını kendi kısayollarıyla kullan; aşağıdaki gibi ayarlandıktan sonra düzenlenmiş görseli Aktar'a gönderir. Aktar'ın Yakalama'sı sistemin ekran görüntüsü aracını kullanır.",
+    "tr": "{0} uygulamasını kendi kısayollarıyla kullan; aşağıdaki gibi ayarlandıktan sonra düzenlenmiş görseli Aktar’a gönderir. Aktar’ın Yakalama’sı sistemin ekran görüntüsü aracını kullanır.",
     "de": "Verwende {0} mit seinen eigenen Tastenkürzeln und schicke das bearbeitete Bild an Aktar, sobald es wie unten eingerichtet ist. Aufnehmen in Aktar verwendet das Screenshot-Werkzeug des Systems.",
     "fr": "Utilisez {0} avec ses propres raccourcis et envoyez l’image modifiée à Aktar, une fois configuré comme ci-dessous. La capture d’Aktar utilise l’outil du système.",
     "es": "Usa {0} con sus propios atajos y envía la imagen editada a Aktar, una vez configurado como se indica abajo. La captura de Aktar usa la herramienta del sistema.",
@@ -7914,7 +7914,7 @@
     "vi": "Thiết lập {0}"
   },
   "In ShareX, open Task settings > Actions and add an action named Aktar, with the program and arguments below as File path and Arguments. Turn on Hidden window.": {
-    "tr": "ShareX'te Task settings > Actions bölümünü aç ve Aktar adında bir eylem ekle; File path ve Arguments alanlarına aşağıdaki programı ve argümanları yaz. Hidden window seçeneğini aç.",
+    "tr": "ShareX’te Task settings > Actions bölümünü aç ve Aktar adında bir eylem ekle; File path ve Arguments alanlarına aşağıdaki programı ve argümanları yaz. Hidden window seçeneğini aç.",
     "de": "Öffne in ShareX Task settings > Actions und füge eine Aktion namens Aktar hinzu, mit dem Programm und den Argumenten unten als File path und Arguments. Schalte Hidden window ein.",
     "fr": "Dans ShareX, ouvrez Task settings > Actions et ajoutez une action nommée Aktar, avec le programme et les arguments ci-dessous comme File path et Arguments. Activez Hidden window.",
     "es": "En ShareX, abre Task settings > Actions y añade una acción llamada Aktar, con el programa y los argumentos de abajo como File path y Arguments. Activa Hidden window.",
@@ -7950,7 +7950,7 @@
     "vi": "Trong After capture tasks, bật Annotate image, Save image to file và Perform actions (đánh dấu Aktar bên dưới), rồi tắt Upload image to host."
   },
   "In Greenshot’s Preferences, open Plugins, select External command Plugin and choose Configure.": {
-    "tr": "Greenshot'ın Preferences penceresinde Plugins'i aç, External command Plugin'i seç ve Configure'a tıkla.",
+    "tr": "Greenshot’ın Preferences penceresinde Plugins’i aç, External command Plugin’i seç ve Configure’a tıkla.",
     "de": "Öffne in den Preferences von Greenshot Plugins, wähle External command Plugin und klicke auf Configure.",
     "fr": "Dans les Preferences de Greenshot, ouvrez Plugins, sélectionnez External command Plugin et choisissez Configure.",
     "es": "En las Preferences de Greenshot, abre Plugins, selecciona External command Plugin y elige Configure.",
@@ -7986,7 +7986,7 @@
     "vi": "Thêm một lệnh tên Aktar, với lệnh và đối số bên dưới."
   },
   "In the editor, send the image to Aktar from the external command button, or pick Aktar under Preferences > Destination to send every capture.": {
-    "tr": "Düzenleyicide görseli harici komut düğmesinden Aktar'a gönder ya da her yakalamayı göndermek için Preferences > Destination altında Aktar'ı seç.",
+    "tr": "Düzenleyicide görseli harici komut düğmesinden Aktar’a gönder ya da her yakalamayı göndermek için Preferences > Destination altında Aktar’ı seç.",
     "de": "Schicke das Bild im Editor über die Schaltfläche für externe Befehle an Aktar, oder wähle Aktar unter Preferences > Destination, um jede Aufnahme zu schicken.",
     "fr": "Dans l’éditeur, envoyez l’image à Aktar avec le bouton des commandes externes, ou choisissez Aktar dans Preferences > Destination pour envoyer chaque capture.",
     "es": "En el editor, envía la imagen a Aktar con el botón de comandos externos, o elige Aktar en Preferences > Destination para enviar cada captura.",
@@ -8004,7 +8004,7 @@
     "vi": "Trong trình chỉnh sửa, gửi ảnh đến Aktar bằng nút lệnh ngoài, hoặc chọn Aktar trong Preferences > Destination để gửi mọi ảnh chụp."
   },
   "In {0}’s settings, add an external program with the program and arguments below (in Snagit Editor: Share > Program), then share edited images to it.": {
-    "tr": "{0} ayarlarında aşağıdaki program ve argümanlarla bir harici program ekle (Snagit Editor'da: Share > Program), sonra düzenlenmiş görselleri ona gönder.",
+    "tr": "{0} ayarlarında aşağıdaki program ve argümanlarla bir harici program ekle (Snagit Editor’da: Share > Program), sonra düzenlenmiş görselleri ona gönder.",
     "de": "Füge in den Einstellungen von {0} ein externes Programm mit dem Programm und den Argumenten unten hinzu (in Snagit Editor: Share > Program) und teile bearbeitete Bilder damit.",
     "fr": "Dans les réglages de {0}, ajoutez un programme externe avec le programme et les arguments ci-dessous (dans Snagit Editor : Share > Program), puis partagez-y les images modifiées.",
     "es": "En los ajustes de {0}, añade un programa externo con el programa y los argumentos de abajo (en Snagit Editor: Share > Program) y comparte con él las imágenes editadas.",
@@ -8059,7 +8059,7 @@
     "vi": "Không thể đăng nhập. Hãy kiểm tra tên người dùng và mật khẩu."
   },
   "Folder not found. Check the Server URL.": {
-    "tr": "Klasör bulunamadı. Sunucu URL'sini kontrol et.",
+    "tr": "Klasör bulunamadı. Sunucu URL’sini kontrol et.",
     "de": "Ordner nicht gefunden. Überprüfe die Server-URL.",
     "fr": "Dossier introuvable. Vérifiez l’URL du serveur.",
     "es": "No se encuentra la carpeta. Revisa la URL del servidor.",
@@ -8113,7 +8113,7 @@
     "vi": "Máy chủ đã hết dung lượng."
   },
   "The Server URL has to start with https://. Only localhost can use http://.": {
-    "tr": "Sunucu URL'si https:// ile başlamalı. http:// yalnızca localhost için kullanılabilir.",
+    "tr": "Sunucu URL’si https:// ile başlamalı. http:// yalnızca localhost için kullanılabilir.",
     "de": "Die Server-URL muss mit https:// beginnen. Nur localhost darf http:// verwenden.",
     "fr": "L’URL du serveur doit commencer par https://. Seul localhost peut utiliser http://.",
     "es": "La URL del servidor tiene que empezar por https://. Solo localhost puede usar http://.",
@@ -8131,7 +8131,7 @@
     "vi": "URL máy chủ phải bắt đầu bằng https://. Chỉ localhost mới dùng được http://."
   },
   "The server sent this to another address ({0}). Use that address as the Server URL.": {
-    "tr": "Sunucu başka bir adrese yönlendirdi ({0}). Sunucu URL'si olarak o adresi kullan.",
+    "tr": "Sunucu başka bir adrese yönlendirdi ({0}). Sunucu URL’si olarak o adresi kullan.",
     "de": "Der Server hat an eine andere Adresse verwiesen ({0}). Verwende diese Adresse als Server-URL.",
     "fr": "Le serveur a renvoyé vers une autre adresse ({0}). Utilisez cette adresse comme URL du serveur.",
     "es": "El servidor redirigió a otra dirección ({0}). Usa esa dirección como URL del servidor.",
@@ -8203,7 +8203,7 @@
     "vi": "Máy chủ đã trả lời bằng HTTP {0}."
   },
   "Server URL": {
-    "tr": "Sunucu URL'si",
+    "tr": "Sunucu URL’si",
     "de": "Server-URL",
     "fr": "URL du serveur",
     "es": "URL del servidor",
@@ -8311,7 +8311,7 @@
     "vi": "Tải lên hoạt động, nhưng ai mở liên kết cũng gặp lỗi. URL cơ sở công khai phải phục vụ thư mục này mà không cần đăng nhập."
   },
   "The test file was uploaded, but it isn’t at the Public Base URL. Check that the URL points to this folder.": {
-    "tr": "Test dosyası yüklendi ama Genel Temel URL'de bulunamadı. URL'nin bu klasörü gösterdiğini kontrol et.",
+    "tr": "Test dosyası yüklendi ama Genel Temel URL’de bulunamadı. URL’nin bu klasörü gösterdiğini kontrol et.",
     "de": "Die Testdatei wurde hochgeladen, ist aber unter der öffentlichen Basis-URL nicht zu finden. Prüfe, ob die URL auf diesen Ordner zeigt.",
     "fr": "Le fichier de test a été envoyé, mais il n’est pas à l’URL de base publique. Vérifiez que l’URL pointe vers ce dossier.",
     "es": "El archivo de prueba se subió, pero no está en la URL base pública. Comprueba que la URL apunte a esta carpeta.",
@@ -8474,7 +8474,7 @@
     "vi": "Aktar không dùng được loại khóa này ({0}). Hãy dùng khóa ed25519, RSA hoặc ECDSA."
   },
   "Aktar uploads only to S3-compatible storage, WebDAV and SFTP.": {
-    "tr": "Aktar yalnızca S3 uyumlu depolamaya, WebDAV'a ve SFTP'ye yükler.",
+    "tr": "Aktar yalnızca S3 uyumlu depolamaya, WebDAV’a ve SFTP’ye yükler.",
     "de": "Aktar lädt nur zu S3-kompatiblem Speicher, WebDAV und SFTP hoch.",
     "fr": "Aktar envoie uniquement vers un stockage compatible S3, WebDAV et SFTP.",
     "es": "Aktar solo sube a almacenamiento compatible con S3, WebDAV y SFTP.",
@@ -8906,7 +8906,7 @@
     "vi": "ShareX đã mã hóa mật khẩu này cho người dùng Windows hoặc PC khác. Hãy nhập mật khẩu."
   },
   "ShareX has no S3, Backblaze B2, SFTP or ownCloud uploaders set up.": {
-    "tr": "ShareX'te ayarlanmış bir S3, Backblaze B2, SFTP ya da ownCloud yükleyicisi yok.",
+    "tr": "ShareX’te ayarlanmış bir S3, Backblaze B2, SFTP ya da ownCloud yükleyicisi yok.",
     "de": "In ShareX ist kein S3-, Backblaze-B2-, SFTP- oder ownCloud-Uploader eingerichtet.",
     "fr": "ShareX n’a aucun service d’envoi S3, Backblaze B2, SFTP ou ownCloud configuré.",
     "es": "ShareX no tiene configurado ningún servicio de subida S3, Backblaze B2, SFTP ni ownCloud.",
@@ -8960,7 +8960,7 @@
     "vi": "ShareX đã tạo một liên kết chia sẻ cho mỗi tệp. Aktar liên kết đến tệp qua URL cơ sở công khai: hãy nhập địa chỉ web phục vụ thư mục này."
   },
   "ShareX’s folder {0} changes with each upload. Aktar uploads into {1}.": {
-    "tr": "ShareX'in {0} klasörü her yüklemede değişiyor. Aktar {1} içine yükler.",
+    "tr": "ShareX’in {0} klasörü her yüklemede değişiyor. Aktar {1} içine yükler.",
     "de": "Der ShareX-Ordner {0} ändert sich bei jedem Upload. Aktar lädt in {1} hoch.",
     "fr": "Le dossier ShareX {0} change à chaque envoi. Aktar envoie dans {1}.",
     "es": "La carpeta {0} de ShareX cambia con cada subida. Aktar sube a {1}.",
@@ -9176,7 +9176,7 @@
     "vi": "Máy chủ không đưa ra khóa của nó."
   },
   "The server’s identity has changed ({0}). If you expected this, run Test Connection again and save.": {
-    "tr": "Sunucunun kimliği değişti ({0}). Bunu bekliyorsan Bağlantıyı Test Et'i yeniden çalıştır ve kaydet.",
+    "tr": "Sunucunun kimliği değişti ({0}). Bunu bekliyorsan Bağlantıyı Test Et’i yeniden çalıştır ve kaydet.",
     "de": "Die Identität des Servers hat sich geändert ({0}). Wenn du das erwartet hast, führe „Verbindung testen“ erneut aus und speichere.",
     "fr": "L’identité du serveur a changé ({0}). Si vous vous y attendiez, relancez Tester la connexion et enregistrez.",
     "es": "La identidad del servidor ha cambiado ({0}). Si lo esperabas, vuelve a usar Probar conexión y guarda.",
@@ -9212,7 +9212,7 @@
     "vi": "Danh tính của máy chủ đã thay đổi. Không có gì được gửi đến máy chủ."
   },
   "The web address a web server serves this folder from: SFTP itself has no links. A file’s path in the folder is added to it for its link.": {
-    "tr": "Bir web sunucusunun bu klasörü sunduğu web adresi: SFTP'nin kendi bağlantıları yoktur. Bir dosyanın bağlantısı, klasördeki yolu bu adrese eklenerek oluşur.",
+    "tr": "Bir web sunucusunun bu klasörü sunduğu web adresi: SFTP’nin kendi bağlantıları yoktur. Bir dosyanın bağlantısı, klasördeki yolu bu adrese eklenerek oluşur.",
     "de": "Die Webadresse, unter der ein Webserver diesen Ordner bereitstellt: SFTP selbst hat keine Links. Für den Link einer Datei wird ihr Pfad im Ordner daran angehängt.",
     "fr": "L’adresse web depuis laquelle un serveur web sert ce dossier : SFTP lui-même n’a pas de liens. Le chemin d’un fichier dans le dossier y est ajouté pour former son lien.",
     "es": "La dirección web desde la que un servidor web sirve esta carpeta: SFTP no tiene enlaces propios. Para el enlace de un archivo se le añade su ruta dentro de la carpeta.",
@@ -9302,7 +9302,7 @@
     "vi": "Chọn một vùng, văn bản trong đó được đọc trên máy tính này và sao chép. Không có gì được tải lên."
   },
   "Windows has no text recognition for your languages. Add a language with Optical character recognition in Settings > Time & language > Language & region.": {
-    "tr": "Windows'ta dillerin için metin tanıma yok. Ayarlar > Saat ve dil > Dil ve bölge'den Optik karakter tanıma içeren bir dil ekle.",
+    "tr": "Windows’ta dillerin için metin tanıma yok. Ayarlar > Saat ve dil > Dil ve bölge’den Optik karakter tanıma içeren bir dil ekle.",
     "de": "Windows hat keine Texterkennung für deine Sprachen. Füge unter Einstellungen > Zeit und Sprache > Sprache und Region eine Sprache mit optischer Zeichenerkennung hinzu.",
     "fr": "Windows n’a pas de reconnaissance de texte pour vos langues. Ajoutez une langue avec la reconnaissance optique de caractères dans Paramètres > Heure et langue > Langue et région.",
     "es": "Windows no tiene reconocimiento de texto para tus idiomas. Añade un idioma con reconocimiento óptico de caracteres en Configuración > Hora e idioma > Idioma y región.",
@@ -9320,7 +9320,7 @@
     "vi": "Windows không có nhận dạng văn bản cho ngôn ngữ của bạn. Hãy thêm một ngôn ngữ có nhận dạng ký tự quang học trong Cài đặt > Thời gian & ngôn ngữ > Ngôn ngữ & khu vực."
   },
   "Install Tesseract (the tesseract-ocr package) to copy text from the screen, then try again.": {
-    "tr": "Ekrandan metin kopyalamak için Tesseract'ı (tesseract-ocr paketi) kurup tekrar dene.",
+    "tr": "Ekrandan metin kopyalamak için Tesseract’ı (tesseract-ocr paketi) kurup tekrar dene.",
     "de": "Installiere Tesseract (das Paket tesseract-ocr), um Text vom Bildschirm zu kopieren, und versuche es erneut.",
     "fr": "Installez Tesseract (le paquet tesseract-ocr) pour copier le texte de l’écran, puis réessayez.",
     "es": "Instala Tesseract (el paquete tesseract-ocr) para copiar texto de la pantalla e inténtalo de nuevo.",
@@ -9699,7 +9699,7 @@
   },
   "// More destinations": "Strings of the desktop's forms for FTP, FTPS, SCP, Nextcloud, GitHub, Immich, pCloud, Folder and Imgur (the Mac repo's docs/more-destinations.md). English keys match the spec where it gives them, so the Mac catalog's translations can replace these once it has them.",
   "A fine-grained personal access token for this repository with Contents: Read and write.": {
-    "tr": "Bu depo için Contents: Read and write izni olan ayrıntılı (fine-grained) bir kişisel erişim token'ı.",
+    "tr": "Bu depo için Contents: Read and write izni olan ayrıntılı (fine-grained) bir kişisel erişim token’ı.",
     "de": "Ein Fine-grained Personal Access Token für dieses Repository mit „Contents: Read and write“.",
     "fr": "Un jeton d’accès personnel à granularité fine pour ce dépôt, avec Contents: Read and write.",
     "es": "Un token de acceso personal detallado (fine-grained) para este repositorio con Contents: Read and write.",
@@ -9753,7 +9753,7 @@
     "vi": "Một thư mục trong tệp Nextcloud của bạn; được tạo nếu chưa có."
   },
   "A folder in your pCloud; it’s made when it isn’t there.": {
-    "tr": "pCloud'unda bir klasör; yoksa oluşturulur.",
+    "tr": "pCloud’unda bir klasör; yoksa oluşturulur.",
     "de": "Ein Ordner in deinem pCloud; er wird angelegt, wenn es ihn nicht gibt.",
     "fr": "Un dossier de votre pCloud ; il est créé s’il n’existe pas.",
     "es": "Una carpeta de tu pCloud; se crea si no existe.",
@@ -9879,7 +9879,7 @@
     "vi": "Tải xuống trực tiếp"
   },
   "Each upload gets a public share link from Nextcloud. Share pages, galleries and encrypted links need Public Base URL links.": {
-    "tr": "Her yükleme Nextcloud'dan herkese açık bir paylaşım bağlantısı alır. Paylaşım sayfaları, galeriler ve şifreli bağlantılar için Public Base URL bağlantıları gerekir.",
+    "tr": "Her yükleme Nextcloud’dan herkese açık bir paylaşım bağlantısı alır. Paylaşım sayfaları, galeriler ve şifreli bağlantılar için Public Base URL bağlantıları gerekir.",
     "de": "Jeder Upload bekommt einen öffentlichen Freigabelink von Nextcloud. Freigabeseiten, Galerien und verschlüsselte Links brauchen Links über die Public Base URL.",
     "fr": "Chaque envoi reçoit un lien de partage public de Nextcloud. Les pages de partage, galeries et liens chiffrés nécessitent des liens Public Base URL.",
     "es": "Cada subida recibe un enlace público de Nextcloud. Las páginas para compartir, las galerías y los enlaces cifrados necesitan enlaces de Public Base URL.",
@@ -9951,7 +9951,7 @@
     "vi": "Nhập địa chỉ máy chủ, ví dụ https://cloud.example.com."
   },
   "Every upload is a commit. Deleted files stay in the repository’s history.": {
-    "tr": "Her yükleme bir commit'tir. Silinen dosyalar deponun geçmişinde kalır.",
+    "tr": "Her yükleme bir commit’tir. Silinen dosyalar deponun geçmişinde kalır.",
     "de": "Jeder Upload ist ein Commit. Gelöschte Dateien bleiben im Verlauf des Repositorys.",
     "fr": "Chaque envoi est un commit. Les fichiers supprimés restent dans l’historique du dépôt.",
     "es": "Cada subida es un commit. Los archivos borrados siguen en el historial del repositorio.",
@@ -10131,7 +10131,7 @@
     "vi": "Ngầm định"
   },
   "jsDelivr keeps a file for up to 12 hours after it changes, and doesn’t serve files over 20 MB.": {
-    "tr": "jsDelivr bir dosyayı değiştikten sonra 12 saate kadar önbellekte tutar ve 20 MB'tan büyük dosyaları sunmaz.",
+    "tr": "jsDelivr bir dosyayı değiştikten sonra 12 saate kadar önbellekte tutar ve 20 MB’tan büyük dosyaları sunmaz.",
     "de": "jsDelivr hält eine Datei nach einer Änderung bis zu 12 Stunden im Cache und liefert keine Dateien über 20 MB aus.",
     "fr": "jsDelivr garde un fichier en cache jusqu’à 12 heures après sa modification et ne sert pas les fichiers de plus de 20 Mo.",
     "es": "jsDelivr guarda un archivo hasta 12 horas después de que cambie y no sirve archivos de más de 20 MB.",
@@ -10149,7 +10149,7 @@
     "vi": "jsDelivr giữ tệp trong bộ nhớ đệm đến 12 giờ sau khi thay đổi và không phục vụ tệp lớn hơn 20 MB."
   },
   "Links are pCloud’s public links: a page with a download button.": {
-    "tr": "Bağlantılar pCloud'un herkese açık bağlantılarıdır: indirme düğmesi olan bir sayfa.",
+    "tr": "Bağlantılar pCloud’un herkese açık bağlantılarıdır: indirme düğmesi olan bir sayfa.",
     "de": "Links sind die öffentlichen Links von pCloud: eine Seite mit einem Download-Knopf.",
     "fr": "Les liens sont les liens publics de pCloud : une page avec un bouton de téléchargement.",
     "es": "Los enlaces son los enlaces públicos de pCloud: una página con un botón de descarga.",
@@ -10185,7 +10185,7 @@
     "vi": "Tên đăng nhập"
   },
   "Make one in Immich under Account Settings > API Keys, with permission to upload, share and delete assets.": {
-    "tr": "Immich'te Account Settings > API Keys altında, öğe yükleme, paylaşma ve silme izni olan bir anahtar oluştur.",
+    "tr": "Immich’te Account Settings > API Keys altında, öğe yükleme, paylaşma ve silme izni olan bir anahtar oluştur.",
     "de": "Erstell einen in Immich unter Account Settings > API Keys, mit der Berechtigung, Assets hochzuladen, zu teilen und zu löschen.",
     "fr": "Créez-en une dans Immich sous Account Settings > API Keys, avec l’autorisation d’envoyer, partager et supprimer des éléments.",
     "es": "Crea una en Immich en Account Settings > API Keys, con permiso para subir, compartir y borrar elementos.",
@@ -10203,7 +10203,7 @@
     "vi": "Tạo một khóa trong Immich tại Account Settings > API Keys, với quyền tải lên, chia sẻ và xóa tài nguyên."
   },
   "Make one in Nextcloud under Settings > Security > Devices & sessions. It’s required with two-factor sign-in.": {
-    "tr": "Nextcloud'da Settings > Security > Devices & sessions altında bir tane oluştur. İki adımlı girişte zorunludur.",
+    "tr": "Nextcloud’da Settings > Security > Devices & sessions altında bir tane oluştur. İki adımlı girişte zorunludur.",
     "de": "Erstell eines in Nextcloud unter Settings > Security > Devices & sessions. Mit Zwei-Faktor-Anmeldung ist es nötig.",
     "fr": "Créez-en un dans Nextcloud sous Settings > Security > Devices & sessions. Il est obligatoire avec la connexion à deux facteurs.",
     "es": "Crea una en Nextcloud en Settings > Security > Devices & sessions. Es obligatoria con el inicio de sesión en dos pasos.",
@@ -10293,7 +10293,7 @@
     "vi": "raw.githubusercontent.com phục vụ mọi tệp dưới dạng văn bản: hình ảnh hiển thị, trang web thì không."
   },
   "Register an application with Imgur (Anonymous usage without user authorization) and paste its Client ID.": {
-    "tr": "Imgur'da bir uygulama kaydet (Anonymous usage without user authorization) ve Client ID'sini yapıştır.",
+    "tr": "Imgur’da bir uygulama kaydet (Anonymous usage without user authorization) ve Client ID’sini yapıştır.",
     "de": "Registriere eine Anwendung bei Imgur (Anonymous usage without user authorization) und füge ihre Client-ID ein.",
     "fr": "Enregistrez une application chez Imgur (Anonymous usage without user authorization) et collez son ID client.",
     "es": "Registra una aplicación en Imgur (Anonymous usage without user authorization) y pega su ID de cliente.",
@@ -10491,7 +10491,7 @@
     "vi": "Tên máy chủ, kèm :port nếu cổng không phải 990."
   },
   "The address shared links use, when it isn’t the server’s. Test Connection fills in Immich’s External Domain.": {
-    "tr": "Paylaşılan bağlantıların kullandığı adres, sunucununkinden farklıysa. Bağlantıyı Test Et, Immich'in External Domain ayarını doldurur.",
+    "tr": "Paylaşılan bağlantıların kullandığı adres, sunucununkinden farklıysa. Bağlantıyı Test Et, Immich’in External Domain ayarını doldurur.",
     "de": "Die Adresse, die geteilte Links verwenden, wenn sie nicht die des Servers ist. „Verbindung testen“ trägt die External Domain von Immich ein.",
     "fr": "L’adresse utilisée par les liens partagés, si ce n’est pas celle du serveur. Tester la connexion renseigne l’External Domain d’Immich.",
     "es": "La dirección que usan los enlaces compartidos, si no es la del servidor. Probar conexión rellena el External Domain de Immich.",
@@ -12166,7 +12166,7 @@
     "vi": "Sao chép liên kết tạm thời"
   },
   "Count Everything in the Bucket": {
-    "tr": "Bucket'taki Her Şeyi Say",
+    "tr": "Bucket’taki Her Şeyi Say",
     "de": "Alles im Bucket zählen",
     "fr": "Tout compter dans le bucket",
     "es": "Contar todo en el bucket",
@@ -12202,7 +12202,7 @@
     "vi": "Đã đếm được: {0}"
   },
   "Counted {0}: {1} files, {2} ({3} Aktar’s own)": {
-    "tr": "Sayım ({0}): {1} dosya, {2} ({3} Aktar'a ait)",
+    "tr": "Sayım ({0}): {1} dosya, {2} ({3} Aktar’a ait)",
     "de": "Gezählt ({0}): {1} Dateien, {2} ({3} von Aktar)",
     "fr": "Compté ({0}) : {1} fichiers, {2} ({3} d’Aktar)",
     "es": "Recuento ({0}): {1} archivos, {2} ({3} de Aktar)",
@@ -12796,7 +12796,7 @@
     "vi": "Gói miễn phí và phí cơ bản được tính một lần cho mỗi tài khoản. Aktar đoán tài khoản từ endpoint và khóa, nên hai khóa của cùng một tài khoản sẽ trông như hai tài khoản."
   },
   "From your history on this device. Files uploaded from other devices or without Aktar, thumbnails, share pages, the trash and old versions aren’t counted unless you count the bucket.": {
-    "tr": "Bu cihazdaki geçmişinden. Başka cihazlardan ya da Aktar olmadan yüklenen dosyalar, küçük resimler, paylaşım sayfaları, çöp ve eski sürümler, bucket'ı saymadıkça hesaba katılmaz.",
+    "tr": "Bu cihazdaki geçmişinden. Başka cihazlardan ya da Aktar olmadan yüklenen dosyalar, küçük resimler, paylaşım sayfaları, çöp ve eski sürümler, bucket’ı saymadıkça hesaba katılmaz.",
     "de": "Aus deinem Verlauf auf diesem Gerät. Dateien, die von anderen Geräten oder ohne Aktar hochgeladen wurden, Vorschaubilder, Freigabeseiten, der Papierkorb und alte Versionen werden nicht gezählt, außer du zählst den Bucket.",
     "fr": "D’après votre historique sur cet appareil. Les fichiers envoyés depuis d’autres appareils ou sans Aktar, les vignettes, les pages de partage, la corbeille et les anciennes versions ne sont pas comptés, sauf si vous comptez le bucket.",
     "es": "Según tu historial en este dispositivo. Los archivos subidos desde otros dispositivos o sin Aktar, las miniaturas, las páginas para compartir, la papelera y las versiones antiguas no se cuentan, salvo que cuentes el bucket.",
@@ -13282,7 +13282,7 @@
     "vi": "Bỏ qua:"
   },
   "Lists every file. On Amazon S3 this costs a little (list requests).": {
-    "tr": "Her dosyayı listeler. Amazon S3'te bunun küçük bir maliyeti vardır (listeleme istekleri).",
+    "tr": "Her dosyayı listeler. Amazon S3’te bunun küçük bir maliyeti vardır (listeleme istekleri).",
     "de": "Listet jede Datei auf. Bei Amazon S3 kostet das ein wenig (List-Anfragen).",
     "fr": "Liste chaque fichier. Sur Amazon S3, cela coûte un peu (requêtes de liste).",
     "es": "Lista todos los archivos. En Amazon S3 esto cuesta un poco (solicitudes de listado).",
@@ -13606,7 +13606,7 @@
     "vi": "Không tệp nào trong số này dùng được cho việc này"
   },
   "Not on S3": {
-    "tr": "S3'te değil",
+    "tr": "S3’te değil",
     "de": "Nicht auf S3",
     "fr": "Pas sur S3",
     "es": "No está en S3",
@@ -14020,7 +14020,7 @@
     "vi": "Lưu trang vào"
   },
   "Saved {0} files to a ZIP.": {
-    "tr": "{0} dosya bir ZIP'e kaydedildi.",
+    "tr": "{0} dosya bir ZIP’e kaydedildi.",
     "de": "{0} Dateien als ZIP gespeichert.",
     "fr": "{0} fichiers enregistrés dans un ZIP.",
     "es": "Se guardaron {0} archivos en un ZIP.",
@@ -14110,7 +14110,7 @@
     "vi": "Hãy chọn tối đa {0} tệp tải lên cho việc này."
   },
   "Select uploads and choose Share as Gallery to make one page for them.": {
-    "tr": "Yüklemeleri seç, hepsi için tek bir sayfa oluşturmak için Galeri Olarak Paylaş'ı seç.",
+    "tr": "Yüklemeleri seç, hepsi için tek bir sayfa oluşturmak için Galeri Olarak Paylaş’ı seç.",
     "de": "Wähle Uploads aus und dann „Als Galerie teilen“, um eine Seite für sie zu erstellen.",
     "fr": "Sélectionnez des envois et choisissez « Partager en galerie » pour créer une page pour eux.",
     "es": "Selecciona subidas y elige Compartir como galería para crear una página con ellas.",
@@ -14632,7 +14632,7 @@
     "vi": "Máy chủ không thể di chuyển tệp"
   },
   "The server doesn’t let Aktar delete files": {
-    "tr": "Sunucu Aktar'ın dosya silmesine izin vermiyor",
+    "tr": "Sunucu Aktar’ın dosya silmesine izin vermiyor",
     "de": "Der Server lässt Aktar keine Dateien löschen",
     "fr": "Le serveur ne permet pas à Aktar de supprimer des fichiers",
     "es": "El servidor no permite que Aktar elimine archivos",
@@ -15371,7 +15371,7 @@
     "vi": "Giữ lịch sử tải lên, thẻ, ghi chú và liên kết rút gọn giống nhau trên mọi thiết bị của bạn, qua bộ nhớ của chính bạn. Mọi thứ được mã hóa bằng một cụm mật khẩu chỉ bạn biết."
   },
   "History Sync keeps your upload history the same on your devices. It stores encrypted files in a folder named .aktar/sync in the storage you choose; nothing goes to Aktar or anyone else. They’re encrypted on your device with a key made from your passphrase, which never leaves your devices. They contain your history: file names, links, notes, tags, collections, short links, and the keys of encrypted links (text found in images stays on each device). Your storage provider can see how many sync files there are, their sizes and when they change, but not what’s in them. If your storage is public, anyone who finds the folder can download the encrypted files; without your passphrase they can’t read them, so choose a long one. Aktar can’t recover a forgotten passphrase: set a new one by resetting sync.": {
-    "tr": "Geçmiş Eşitleme, yükleme geçmişini cihazlarında aynı tutar. Seçtiğin depolama alanında .aktar/sync adlı bir klasöre şifreli dosyalar yazar; Aktar'a ya da başka birine hiçbir şey gitmez. Dosyalar, cihazında parolandan üretilen ve cihazlarından hiç çıkmayan bir anahtarla şifrelenir. İçlerinde geçmişin vardır: dosya adları, bağlantılar, notlar, etiketler, koleksiyonlar, kısa bağlantılar ve şifreli bağlantıların anahtarları (görsellerde bulunan metin her cihazda kalır). Depolama sağlayıcın kaç eşitleme dosyası olduğunu, boyutlarını ve ne zaman değiştiklerini görebilir, ama içeriklerini göremez. Depolama alanın herkese açıksa klasörü bulan herkes şifreli dosyaları indirebilir; parolan olmadan okuyamazlar, bu yüzden uzun bir parola seç. Aktar unutulan bir parolayı kurtaramaz: eşitlemeyi sıfırlayıp yenisini belirlersin.",
+    "tr": "Geçmiş Eşitleme, yükleme geçmişini cihazlarında aynı tutar. Seçtiğin depolama alanında .aktar/sync adlı bir klasöre şifreli dosyalar yazar; Aktar’a ya da başka birine hiçbir şey gitmez. Dosyalar, cihazında parolandan üretilen ve cihazlarından hiç çıkmayan bir anahtarla şifrelenir. İçlerinde geçmişin vardır: dosya adları, bağlantılar, notlar, etiketler, koleksiyonlar, kısa bağlantılar ve şifreli bağlantıların anahtarları (görsellerde bulunan metin her cihazda kalır). Depolama sağlayıcın kaç eşitleme dosyası olduğunu, boyutlarını ve ne zaman değiştiklerini görebilir, ama içeriklerini göremez. Depolama alanın herkese açıksa klasörü bulan herkes şifreli dosyaları indirebilir; parolan olmadan okuyamazlar, bu yüzden uzun bir parola seç. Aktar unutulan bir parolayı kurtaramaz: eşitlemeyi sıfırlayıp yenisini belirlersin.",
     "de": "Die Verlaufssynchronisierung hält deinen Upload-Verlauf auf deinen Geräten gleich. Sie speichert verschlüsselte Dateien in einem Ordner namens .aktar/sync in dem Speicher, den du wählst; nichts geht an Aktar oder an jemand anderen. Sie werden auf deinem Gerät mit einem Schlüssel verschlüsselt, der aus deiner Passphrase entsteht und deine Geräte nie verlässt. Sie enthalten deinen Verlauf: Dateinamen, Links, Notizen, Tags, Sammlungen, Kurzlinks und die Schlüssel verschlüsselter Links (in Bildern gefundener Text bleibt auf jedem Gerät). Dein Speicheranbieter sieht, wie viele Sync-Dateien es gibt, wie groß sie sind und wann sie sich ändern, aber nicht, was darin steht. Ist dein Speicher öffentlich, kann jeder, der den Ordner findet, die verschlüsselten Dateien herunterladen; ohne deine Passphrase kann er sie nicht lesen, also wähle eine lange. Aktar kann eine vergessene Passphrase nicht wiederherstellen: Setze eine neue, indem du die Synchronisierung zurücksetzt.",
     "fr": "La synchronisation de l’historique garde le même historique d’envois sur vos appareils. Elle enregistre des fichiers chiffrés dans un dossier nommé .aktar/sync du stockage que vous choisissez ; rien ne va chez Aktar ni chez personne d’autre. Ils sont chiffrés sur votre appareil avec une clé tirée de votre phrase secrète, qui ne quitte jamais vos appareils. Ils contiennent votre historique : noms de fichiers, liens, notes, tags, collections, liens courts et clés des liens chiffrés (le texte trouvé dans les images reste sur chaque appareil). Votre fournisseur de stockage voit combien de fichiers de synchronisation il y a, leur taille et quand ils changent, mais pas leur contenu. Si votre stockage est public, quiconque trouve le dossier peut télécharger les fichiers chiffrés ; sans votre phrase secrète, il ne peut pas les lire, alors choisissez-en une longue. Aktar ne peut pas récupérer une phrase secrète oubliée : définissez-en une nouvelle en réinitialisant la synchronisation.",
     "es": "La sincronización del historial mantiene igual tu historial de subidas en tus dispositivos. Guarda archivos cifrados en una carpeta llamada .aktar/sync del almacenamiento que elijas; nada va a Aktar ni a nadie más. Se cifran en tu dispositivo con una clave hecha a partir de tu frase de contraseña, que nunca sale de tus dispositivos. Contienen tu historial: nombres de archivo, enlaces, notas, etiquetas, colecciones, enlaces cortos y las claves de los enlaces cifrados (el texto encontrado en imágenes se queda en cada dispositivo). Tu proveedor de almacenamiento puede ver cuántos archivos de sincronización hay, su tamaño y cuándo cambian, pero no su contenido. Si tu almacenamiento es público, cualquiera que encuentre la carpeta puede descargar los archivos cifrados; sin tu frase de contraseña no puede leerlos, así que elige una larga. Aktar no puede recuperar una frase de contraseña olvidada: pon una nueva restableciendo la sincronización.",
@@ -16415,7 +16415,7 @@
     "vi": "Đồng bộ đã được đặt lại trên thiết bị khác."
   },
   "This sync was set up by a newer version of Aktar. Update Aktar to use it.": {
-    "tr": "Bu eşitleme Aktar'ın daha yeni bir sürümüyle kuruldu. Kullanmak için Aktar'ı güncelle.",
+    "tr": "Bu eşitleme Aktar’ın daha yeni bir sürümüyle kuruldu. Kullanmak için Aktar’ı güncelle.",
     "de": "Diese Synchronisierung wurde mit einer neueren Version von Aktar eingerichtet. Aktualisiere Aktar, um sie zu nutzen.",
     "fr": "Cette synchronisation a été configurée par une version plus récente d’Aktar. Mettez Aktar à jour pour l’utiliser.",
     "es": "Esta sincronización la configuró una versión más reciente de Aktar. Actualiza Aktar para usarla.",
@@ -16577,7 +16577,7 @@
     "vi": "Hãy nhập lại cụm mật khẩu đồng bộ: khóa không còn trong kho thông tin xác thực của máy tính này."
   },
   "Another device uses a newer version of Aktar. Update Aktar here to sync everything.": {
-    "tr": "Başka bir cihaz Aktar'ın daha yeni bir sürümünü kullanıyor. Her şeyi eşitlemek için Aktar'ı burada güncelle.",
+    "tr": "Başka bir cihaz Aktar’ın daha yeni bir sürümünü kullanıyor. Her şeyi eşitlemek için Aktar’ı burada güncelle.",
     "de": "Ein anderes Gerät nutzt eine neuere Version von Aktar. Aktualisiere Aktar hier, um alles zu synchronisieren.",
     "fr": "Un autre appareil utilise une version plus récente d’Aktar. Mettez Aktar à jour ici pour tout synchroniser.",
     "es": "Otro dispositivo usa una versión más reciente de Aktar. Actualiza Aktar aquí para sincronizarlo todo.",
@@ -16793,7 +16793,7 @@
     "vi": "Không có trên thiết bị này"
   },
   "Add {0} to this device to manage this file. Use Share to Another Device on {1}.": {
-    "tr": "Bu dosyayı yönetmek için {0} hedefini bu cihaza ekle. {1} üzerinde Başka Cihaza Paylaş'ı kullan.",
+    "tr": "Bu dosyayı yönetmek için {0} hedefini bu cihaza ekle. {1} üzerinde Başka Cihaza Paylaş’ı kullan.",
     "de": "Füge {0} zu diesem Gerät hinzu, um diese Datei zu verwalten. Nutze „Mit anderem Gerät teilen“ auf {1}.",
     "fr": "Ajoutez {0} à cet appareil pour gérer ce fichier. Utilisez Partager avec un autre appareil sur {1}.",
     "es": "Añade {0} a este dispositivo para gestionar este archivo. Usa Compartir con otro dispositivo en {1}.",
@@ -17280,7 +17280,7 @@
     "pl": "Wygląd strony"
   },
   "Logo URL": {
-    "tr": "Logo URL'si",
+    "tr": "Logo URL’si",
     "de": "Logo-URL",
     "fr": "URL du logo",
     "es": "URL del logotipo",
@@ -17316,7 +17316,7 @@
     "pl": "Tekst stopki"
   },
   "Icon URL": {
-    "tr": "Simge URL'si",
+    "tr": "Simge URL’si",
     "de": "Symbol-URL",
     "fr": "URL de l’icône",
     "es": "URL del icono",
@@ -19099,7 +19099,7 @@
     "vi": "Hủy chép lời"
   },
   "Some formats, like Opus, are read with ffmpeg. Install it and Aktar finds it on PATH.": {
-    "tr": "Opus gibi bazı biçimler ffmpeg ile okunur. Onu yüklersen Aktar PATH'te bulur.",
+    "tr": "Opus gibi bazı biçimler ffmpeg ile okunur. Onu yüklersen Aktar PATH’te bulur.",
     "de": "Manche Formate, etwa Opus, werden mit ffmpeg gelesen. Installiere es, und Aktar findet es im PATH.",
     "fr": "Certains formats, comme Opus, sont lus avec ffmpeg. Installez-le et Aktar le trouvera dans le PATH.",
     "es": "Algunos formatos, como Opus, se leen con ffmpeg. Instálalo y Aktar lo encontrará en el PATH.",
@@ -19189,7 +19189,7 @@
     "vi": "Mô hình giọng nói tải về không đúng. Hãy thử lại."
   },
   "Turn on Transcribe videos on this device in Settings first.": {
-    "tr": "Önce Ayarlar'da Videoları bu cihazda yazıya dök seçeneğini aç.",
+    "tr": "Önce Ayarlar’da Videoları bu cihazda yazıya dök seçeneğini aç.",
     "de": "Schalte zuerst in den Einstellungen „Videos auf diesem Gerät transkribieren“ ein.",
     "fr": "Activez d’abord « Transcrire les vidéos sur cet appareil » dans les Réglages.",
     "es": "Activa primero «Transcribir vídeos en este dispositivo» en Ajustes.",
@@ -19352,7 +19352,7 @@
     "pl": "Niepodłączony"
   },
   "Recordings are WebM files until GStreamer has an H.264 encoder: install gstreamer1.0-plugins-ugly (Ubuntu, Debian) or gstreamer1-plugin-openh264 (Fedora).": {
-    "tr": "GStreamer'da bir H.264 kodlayıcı olana kadar kayıtlar WebM dosyası olur: gstreamer1.0-plugins-ugly (Ubuntu, Debian) ya da gstreamer1-plugin-openh264 (Fedora) paketini kur.",
+    "tr": "GStreamer’da bir H.264 kodlayıcı olana kadar kayıtlar WebM dosyası olur: gstreamer1.0-plugins-ugly (Ubuntu, Debian) ya da gstreamer1-plugin-openh264 (Fedora) paketini kur.",
     "de": "Aufnahmen sind WebM-Dateien, bis GStreamer einen H.264-Encoder hat: Installiere gstreamer1.0-plugins-ugly (Ubuntu, Debian) oder gstreamer1-plugin-openh264 (Fedora).",
     "fr": "Les enregistrements sont des fichiers WebM tant que GStreamer n’a pas d’encodeur H.264 : installez gstreamer1.0-plugins-ugly (Ubuntu, Debian) ou gstreamer1-plugin-openh264 (Fedora).",
     "es": "Las grabaciones son archivos WebM hasta que GStreamer tenga un codificador H.264: instala gstreamer1.0-plugins-ugly (Ubuntu, Debian) o gstreamer1-plugin-openh264 (Fedora).",
@@ -19388,7 +19388,7 @@
     "pl": "Nagrywanie ekranu wymaga systemu Windows 10 w wersji 1903 lub nowszej."
   },
   "Screen recording: pick an area, or press F for the whole screen. V for a screenshot.": {
-    "tr": "Ekran kaydı: bir alan seç ya da tüm ekran için F'ye bas. Ekran görüntüsü için V.",
+    "tr": "Ekran kaydı: bir alan seç ya da tüm ekran için F’ye bas. Ekran görüntüsü için V.",
     "de": "Bildschirmaufnahme: Wähle einen Bereich oder drücke F für den ganzen Bildschirm. V für ein Bildschirmfoto.",
     "fr": "Enregistrement de l’écran : choisissez une zone, ou appuyez sur F pour tout l’écran. V pour une capture d’écran.",
     "es": "Grabación de pantalla: elige un área o pulsa F para toda la pantalla. V para una captura de pantalla.",
@@ -19406,7 +19406,7 @@
     "pl": "Nagrywanie ekranu: wybierz obszar albo naciśnij F, aby nagrać cały ekran. V, aby zrobić zrzut ekranu."
   },
   "Stop it from Aktar’s tray icon.": {
-    "tr": "Aktar'ın tepsi simgesinden durdurabilirsin.",
+    "tr": "Aktar’ın tepsi simgesinden durdurabilirsin.",
     "de": "Beende sie über Aktars Symbol im Infobereich.",
     "fr": "Arrêtez-le depuis l’icône d’Aktar dans la zone de notification.",
     "es": "Detenla desde el icono de Aktar en la bandeja del sistema.",
@@ -19676,7 +19676,7 @@
     "pl": "Eksportuj jako GIF"
   },
   "GIFs have no sound.": {
-    "tr": "GIF'lerde ses yoktur.",
+    "tr": "GIF’lerde ses yoktur.",
     "de": "GIFs haben keinen Ton.",
     "fr": "Les GIF n’ont pas de son.",
     "es": "Los GIF no tienen sonido.",
@@ -19928,7 +19928,7 @@
     "pl": "Nigdy większy niż wideo."
   },
   "Not available on Wayland: it has no way for apps to see clicks and keys.": {
-    "tr": "Wayland'de kullanılamaz: uygulamaların tıklamaları ve tuşları görmesinin bir yolu yok.",
+    "tr": "Wayland’de kullanılamaz: uygulamaların tıklamaları ve tuşları görmesinin bir yolu yok.",
     "de": "Unter Wayland nicht verfügbar: Apps können dort keine Klicks und Tasten sehen.",
     "fr": "Indisponible sous Wayland : les apps n’ont aucun moyen d’y voir les clics et les touches.",
     "es": "No disponible en Wayland: las apps no tienen forma de ver los clics y las teclas.",
@@ -19982,7 +19982,7 @@
     "pl": "Tylko skróty"
   },
   "Only videos can be made into GIFs.": {
-    "tr": "Yalnızca videolar GIF'e dönüştürülebilir.",
+    "tr": "Yalnızca videolar GIF’e dönüştürülebilir.",
     "de": "Nur Videos können in GIFs umgewandelt werden.",
     "fr": "Seules les vidéos peuvent devenir des GIF.",
     "es": "Solo los vídeos se pueden convertir en GIF.",
@@ -20252,7 +20252,7 @@
     "pl": "GIF zaczyna się od nowa po zakończeniu."
   },
   "The GIF would be larger than {0} MB. Try a shorter part, a smaller width or a lower frame rate.": {
-    "tr": "GIF {0} MB'tan büyük olurdu. Daha kısa bir bölüm, daha küçük bir genişlik veya daha düşük bir kare hızı dene.",
+    "tr": "GIF {0} MB’tan büyük olurdu. Daha kısa bir bölüm, daha küçük bir genişlik veya daha düşük bir kare hızı dene.",
     "de": "Das GIF wäre größer als {0} MB. Versuch einen kürzeren Teil, eine kleinere Breite oder eine niedrigere Bildrate.",
     "fr": "Le GIF dépasserait {0} Mo. Essayez une partie plus courte, une largeur plus petite ou une fréquence d’images plus basse.",
     "es": "El GIF superaría los {0} MB. Prueba con una parte más corta, un ancho menor o menos fotogramas por segundo.",
@@ -20288,7 +20288,7 @@
     "pl": "Naciskane klawisze, na dole nagrania. Odczytywane tylko podczas nagrywania, nigdy nie są zapisywane."
   },
   "The recording is made into a GIF when you stop. The video stays with the capture, for editing.": {
-    "tr": "Durdurduğunda kayıt GIF'e dönüştürülür. Video, düzenleyebilmen için yakalamayla birlikte kalır.",
+    "tr": "Durdurduğunda kayıt GIF’e dönüştürülür. Video, düzenleyebilmen için yakalamayla birlikte kalır.",
     "de": "Beim Stoppen wird die Aufnahme zu einem GIF. Das Video bleibt zum Bearbeiten bei der Aufnahme.",
     "fr": "L’enregistrement devient un GIF quand vous l’arrêtez. La vidéo reste avec la capture, pour la modifier.",
     "es": "La grabación se convierte en GIF al detenerla. El vídeo se queda con la captura para poder editarlo.",
@@ -24081,7 +24081,7 @@
     "pl": "Bez konta. Klucze zostają w Menedżerze poświadczeń Windows.",
     "pt-BR": "Sem conta. As chaves ficam no Gerenciador de Credenciais do Windows.",
     "ru": "Без аккаунта. Ключи остаются в диспетчере учётных данных Windows.",
-    "tr": "Hesap yok. Anahtarlar Windows Kimlik Bilgileri Yöneticisi'nde kalır.",
+    "tr": "Hesap yok. Anahtarlar Windows Kimlik Bilgileri Yöneticisi’nde kalır.",
     "uk": "Без облікового запису. Ключі лишаються в диспетчері облікових даних Windows.",
     "vi": "Không cần tài khoản. Khóa được giữ trong Trình quản lý thông tin xác thực Windows.",
     "zh-Hans": "无需账户。密钥保存在 Windows 凭据管理器中。",
@@ -25529,7 +25529,7 @@
     "ko": "Aktar Edge는 내 Cloudflare 계정에서 실행됩니다. Aktar는 설정, 업데이트, 제거하는 동안에만 API 토큰이 필요합니다."
   },
   "The permissions are already filled in (Workers Scripts, Workers Routes, D1, R2 Storage, Zone and Turnstile). Scroll down, select Continue to summary, then Create Token, and copy the token.": {
-    "tr": "İzinler zaten dolduruldu (Workers Scripts, Workers Routes, D1, R2 Storage, Zone ve Turnstile). Aşağı kaydır, “Continue to summary” seçeneğini, ardından “Create Token” seçeneğini seç ve token'ı kopyala.",
+    "tr": "İzinler zaten dolduruldu (Workers Scripts, Workers Routes, D1, R2 Storage, Zone ve Turnstile). Aşağı kaydır, “Continue to summary” seçeneğini, ardından “Create Token” seçeneğini seç ve token’ı kopyala.",
     "de": "Die Berechtigungen sind bereits ausgefüllt (Workers Scripts, Workers Routes, D1, R2 Storage, Zone und Turnstile). Scrolle nach unten, wähle „Continue to summary“, dann „Create Token“ und kopiere das Token.",
     "fr": "Les autorisations sont déjà renseignées (Workers Scripts, Workers Routes, D1, R2 Storage, Zone et Turnstile). Faites défiler vers le bas, sélectionnez « Continue to summary », puis « Create Token », et copiez le jeton.",
     "es": "Los permisos ya están rellenados (Workers Scripts, Workers Routes, D1, R2 Storage, Zone y Turnstile). Desplázate hacia abajo, selecciona “Continue to summary”, luego “Create Token” y copia el token.",
@@ -28301,7 +28301,7 @@
     "ko": "이미 가져오기가 진행 중입니다."
   },
   "Paste the service’s API token.": {
-    "tr": "Servisin API token'ını yapıştır.",
+    "tr": "Servisin API token’ını yapıştır.",
     "de": "Füge das API-Token des Dienstes ein.",
     "fr": "Collez le jeton d’API du service.",
     "es": "Pega el token de API del servicio.",
@@ -28337,7 +28337,7 @@
     "ko": "XBackBone 데이터베이스를 읽을 수 없습니다. {0}"
   },
   "This file isn’t in XBackBone’s storage folder.": {
-    "tr": "Bu dosya XBackBone'un storage klasöründe yok.",
+    "tr": "Bu dosya XBackBone’un storage klasöründe yok.",
     "de": "Diese Datei ist nicht im storage-Ordner von XBackBone.",
     "fr": "Ce fichier n’est pas dans le dossier storage de XBackBone.",
     "es": "Este archivo no está en la carpeta storage de XBackBone.",
