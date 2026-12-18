@@ -48,7 +48,7 @@ import {
   whenText,
   type KindGroup,
 } from "./LayoutBits";
-import { useOwnLinkUsedUp } from "./EdgeLinks";
+import { useOwnLinkUsedUp } from "../../lib/ownLink";
 import { tagColorValue } from "./LibraryBits";
 import type { LibraryLayout } from "./layouts";
 import { MiddleText } from "../../components/MiddleText";

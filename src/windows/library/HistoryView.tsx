@@ -87,7 +87,8 @@ import {
 } from "./LibraryBits";
 import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
-import { EdgeLinksSection, ownLinkSeenUsedUp, useOwnLinkUsedUp } from "./EdgeLinks";
+import { EdgeLinksSection } from "./EdgeLinks";
+import { ownLinkSeenUsedUp, useOwnLinkUsedUp } from "../../lib/ownLink";
 import { EdgeFeedbackSection } from "./EdgeFeedback";
 import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";

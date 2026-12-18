@@ -9,7 +9,7 @@ import { useI18n, type Translate } from "../../lib/i18n";
 import { fileKind, type Group } from "../../lib/library";
 import { useReadsSigned } from "../../lib/previewLinks";
 import { tagColorValue } from "./LibraryBits";
-import { useOwnLinkUsedUp } from "./EdgeLinks";
+import { useOwnLinkUsedUp } from "../../lib/ownLink";
 import { EdgeViewsSection } from "./EdgeViews";
 import { ViewMenuButton, type LibraryLayout } from "./layouts";
 
