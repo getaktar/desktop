@@ -568,12 +568,13 @@ pub fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &De
 }
 
 /// An object deleted for good by its key (the bucket browser, Bucket
-/// Cleanup, the local API, a watched folder): a limited key's limit is
-/// closed and the Worker forgets it, with its records' limited copies, like
-/// `record_deleted`. `records` are the history entries at the key, taken
-/// before they went. Other keys are left as they were.
-pub fn limited_object_deleted(core: &SharedCore, destination: &DestinationConfig, key: &str, records: &[UploadRecord]) {
-    if destination.edge.is_none() || !is_limited_key(key) {
+/// Cleanup, the local API, a watched folder), not moved to the Trash: the
+/// Worker forgets it (counts, events, page settings) through a pending
+/// clean-up, like `record_deleted`, and a limited key's limit is closed.
+/// `records` are the history entries at the key, taken before they went;
+/// each one's limited copies and page go too.
+pub fn object_deleted(core: &SharedCore, destination: &DestinationConfig, key: &str, records: &[UploadRecord]) {
+    if destination.edge.is_none() {
         return;
     }
     if records.is_empty() {

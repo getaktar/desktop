@@ -264,7 +264,7 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
     crate::thumbnails::remote::forget(core, &destination.id, object_key);
     let gone = core.history.with_object(&destination.id, object_key);
     core.history.object_deleted(object_key, &destination.id);
-    crate::edge::links::limited_object_deleted(core, &destination, object_key, &gone);
+    crate::edge::links::object_deleted(core, &destination, object_key, &gone);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
 }

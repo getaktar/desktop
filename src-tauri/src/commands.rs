@@ -1567,7 +1567,7 @@ pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: 
     thumbnails::remote::forget(core, &destination.id, key);
     crate::short_links::clean_up_object(core, &destination, key);
     core.history.object_deleted(key, &destination.id);
-    crate::edge::links::limited_object_deleted(core, &destination, key, &records);
+    crate::edge::links::object_deleted(core, &destination, key, &records);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
 }

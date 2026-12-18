@@ -1171,7 +1171,7 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                     crate::thumbnails::remote::forget(core, &destination.id, key);
                     crate::short_links::clean_up_object(core, &destination, key);
                     core.history.object_deleted(key, &destination.id);
-                    crate::edge::links::limited_object_deleted(core, &destination, key, &records);
+                    crate::edge::links::object_deleted(core, &destination, key, &records);
                     core.notify(events::HISTORY_CHANGED);
                     Response::json(200, serde_json::json!({ "deleted": key }))
                 }

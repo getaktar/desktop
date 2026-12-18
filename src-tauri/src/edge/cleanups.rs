@@ -288,6 +288,16 @@ mod tests {
         let sent = requests(&log);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].json(), serde_json::json!({ "keys": ["2026/y.png"] }));
+
+        // A key deleted for good from the bucket browser without a record
+        // (`links::object_deleted`): its limit when limited, then forget.
+        let (base, log) = serve(worker(200, r#"{"ok":true}"#)).await;
+        let admin = Admin::new(&base, "edge_test-key").unwrap();
+        assert!(run_steps(&admin, &Cleanup::new("D", "", "aktar-limited/k/z.png", None, Vec::new(), true), |_| async { Ok(()) }).await);
+        let sent = requests(&log);
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].method == "DELETE" && sent[0].target.ends_with("limits?key=aktar-limited%2Fk%2Fz.png"), "{}", sent[0].target);
+        assert_eq!(sent[1].json(), serde_json::json!({ "keys": ["aktar-limited/k/z.png"] }));
     }
 
     #[tokio::test]
