@@ -109,6 +109,7 @@ import { capturesApi, imageUrl, stepsApi, useRecentCaptures, useSteps, type Capt
 import { recordingApi, useRecordingStatus, videoLength } from "../lib/recording";
 import aktarMark from "../assets/aktar-mark.png";
 import { MiddleText } from "../components/MiddleText";
+import { useOwnLinkUsedUp } from "../lib/ownLink";
 import { dialogSubmit } from "../lib/forms";
 
 export default function Panel() {
@@ -1317,6 +1318,12 @@ function RecentRow({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [showingQr, setShowingQr] = useState(false);
   const [askingDate, setAskingDate] = useState(false);
+  // Its own limited link (Upload with a Download Limit), asked again each
+  // time the panel shows: once used up it no longer opens, so nothing here
+  // copies, shows or opens it (docs/aktar-edge.md, E2).
+  const [shown, setShown] = useState(0);
+  useTauriEvent(events.panelShown, () => setShown((value) => value + 1));
+  const usedUp = useOwnLinkUsedUp(record, destinations, shown);
   // The short link when the upload has one.
   const copy = (mode: "url" | "markdown" | "html") =>
     api.copyText(formatRecord(record, mode, settings?.customTemplate));
@@ -1332,13 +1339,17 @@ function RecentRow({
   };
 
   const items: MenuEntry[] = [
-    ...shortLinkMenu(record, destinations, t, onError),
-    { label: t("Copy Markdown"), onClick: () => copy("markdown") },
-    { label: t("Copy HTML"), onClick: () => copy("html") },
-    ...temporaryLinkMenu(record, destinations, t, onError, undefined, { onUntilDate: () => setAskingDate(true) }),
-    { label: t("Show QR Code"), onClick: () => setShowingQr(true) },
+    ...shortLinkMenu(record, destinations, t, onError, usedUp),
+    ...(usedUp
+      ? []
+      : [
+          { label: t("Copy Markdown"), onClick: () => copy("markdown") },
+          { label: t("Copy HTML"), onClick: () => copy("html") },
+          ...temporaryLinkMenu(record, destinations, t, onError, undefined, { onUntilDate: () => setAskingDate(true) }),
+          { label: t("Show QR Code"), onClick: () => setShowingQr(true) },
+        ]),
     "divider",
-    { label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) },
+    ...(usedUp ? [] : [{ label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
     { label: t("Show in Library"), onClick: () => api.openWindow("library") },
     ...(canDeleteRemotely(destinationOf(record, destinations), record)
       ? (["divider", { label: t("Delete Remote File…"), destructive: true, onClick: () => setConfirmingDelete(true) }] as MenuEntry[])
@@ -1349,9 +1360,13 @@ function RecentRow({
     <div className="recent-row">
       <Thumbnail record={record} size={36} />
       <div className="recent-text">
-        <button type="button" className="plain-button recent-name-button" onClick={() => copy("url")} title={t("Copy URL")}>
+        {usedUp ? (
           <MiddleText className="recent-name" text={record.localFilename} />
-        </button>
+        ) : (
+          <button type="button" className="plain-button recent-name-button" onClick={() => copy("url")} title={t("Copy URL")}>
+            <MiddleText className="recent-name" text={record.localFilename} />
+          </button>
+        )}
         {undoable ? (
           // Under the name, never in Copy's place: a click meant for Copy
           // mustn't delete the upload.
@@ -1370,9 +1385,15 @@ function RecentRow({
           </span>
         )}
       </div>
-      <Button size="small" onClick={() => copy("url")}>
-        {t("Copy")}
-      </Button>
+      {usedUp ? (
+        <Text size={200} className="secondary">
+          {t("Used up")}
+        </Text>
+      ) : (
+        <Button size="small" onClick={() => copy("url")}>
+          {t("Copy")}
+        </Button>
+      )}
       <Menu>
         <MenuTrigger disableButtonEnhancement>
           <Button size="small" appearance="subtle" icon={<MoreHorizontalRegular />} aria-label={t("More")} />
