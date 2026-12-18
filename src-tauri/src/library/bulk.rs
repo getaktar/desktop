@@ -710,11 +710,22 @@ pub async fn fetch_record(core: &SharedCore, record: &UploadRecord, target: &Pat
     if destination.capabilities().keys {
         return match storage.download(&record.object_key, target, max_bytes).await {
             Ok(true) => Ok(()),
-            Ok(false) => Err(t!("The file isn’t there any more.")),
+            Ok(false) => Err(missing_file_reason(&record.object_key)),
             Err(error) => Err(error.to_string()),
         };
     }
     fetch_url(&record.public_url, target, max_bytes).await
+}
+
+/// Why an upload's file couldn't be downloaded when it's gone from the
+/// bucket: a limited key's file is deleted by its last download
+/// (docs/aktar-edge.md, E2), so it says Used up.
+pub fn missing_file_reason(key: &str) -> String {
+    if crate::edge::links::is_limited_key(key) {
+        t!("Used up")
+    } else {
+        t!("The file isn’t there any more.")
+    }
 }
 
 pub async fn fetch_url(url: &str, target: &Path, max_bytes: u64) -> Result<(), String> {
@@ -1171,6 +1182,13 @@ mod tests {
         let mut record = crate::history::test_record("a.png", "image/png");
         record.object_key = key.into();
         record
+    }
+
+    #[test]
+    fn a_gone_limited_file_is_used_up() {
+        crate::i18n::apply(Some("en"));
+        assert_eq!(missing_file_reason("aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/a.png"), "Used up");
+        assert_eq!(missing_file_reason("2026/a.png"), "The file isn’t there any more.");
     }
 
     #[test]

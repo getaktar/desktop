@@ -56,3 +56,25 @@ export function parseUsedUp(raw: string | null | undefined): string[] {
 export function prunedUsedUp(ids: readonly string[], existing: ReadonlySet<string>): string[] {
   return ids.filter((id) => existing.has(id));
 }
+
+interface SplitLike {
+  eligible: string[];
+  ineligible: { id: string; name: string; reason: string }[];
+  reasons: { reason: string; message: string; count: number }[];
+}
+
+/** A bulk split (Download as ZIP) with the records whose own limited link
+ * is known to be used up moved out of the eligible ones, as "Used up"
+ * (`message`): their file is gone, so they're skipped up front instead of
+ * failing. The reasons stay most common first. */
+export function splitWithoutUsedUp<T extends SplitLike>(split: T, seenUsedUp: (id: string) => boolean, message: string): T {
+  const usedUp = split.eligible.filter(seenUsedUp);
+  if (usedUp.length === 0) return split;
+  const reasons = [...split.reasons, { reason: "usedUp", message, count: usedUp.length }].sort((a, b) => b.count - a.count);
+  return {
+    ...split,
+    eligible: split.eligible.filter((id) => !seenUsedUp(id)),
+    ineligible: [...split.ineligible, ...usedUp.map((id) => ({ id, name: "", reason: "usedUp" }))],
+    reasons,
+  };
+}

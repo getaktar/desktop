@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { goesToTrash, ownLinkLimited, ownLinkUsedUp, parseUsedUp, prunedUsedUp, withoutUsedUp } from "./usedUp.ts";
+import { goesToTrash, ownLinkLimited, ownLinkUsedUp, parseUsedUp, prunedUsedUp, splitWithoutUsedUp, withoutUsedUp } from "./usedUp.ts";
 
 const destinations = [
   { id: "r2", edge: { url: "https://files.example.com", mode: "route" } },
@@ -51,4 +51,19 @@ test("the used-up list reads back what was kept and drops records deleted for go
   assert.deepEqual(parseUsedUp(JSON.stringify({ a: 1 })), []);
   assert.deepEqual(parseUsedUp(JSON.stringify(["a", 2, null])), ["a"]);
   assert.deepEqual(prunedUsedUp(["a", "b", "c"], new Set(["a", "c", "d"])), ["a", "c"]);
+});
+
+test("Download as ZIP skips records known to be used up, as Used up", () => {
+  const split = { eligible: ["a", "b", "c"], ineligible: [{ id: "d", name: "d.png", reason: "encrypted" }], reasons: [{ reason: "encrypted", message: "Encrypted", count: 1 }], bytes: 30 };
+  const seen = (id: string) => id === "a" || id === "c";
+  const result = splitWithoutUsedUp(split, seen, "Used up");
+  assert.deepEqual(result.eligible, ["b"]);
+  assert.deepEqual(
+    result.ineligible.map((item) => [item.id, item.reason]),
+    [["d", "encrypted"], ["a", "usedUp"], ["c", "usedUp"]],
+  );
+  assert.deepEqual(result.reasons, [{ reason: "usedUp", message: "Used up", count: 2 }, { reason: "encrypted", message: "Encrypted", count: 1 }]);
+  assert.equal(result.bytes, 30);
+  // None known: the split is left as it is.
+  assert.equal(splitWithoutUsedUp(split, () => false, "Used up"), split);
 });

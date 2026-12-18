@@ -28,6 +28,8 @@ import { api, errorMessage, expiryRuleDurations } from "../../lib/api";
 import { deleteMessage, durationLabel, formatBytes } from "../../lib/format";
 import { useSettings, useTauriEvent } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
+import { ownLinkSeenUsedUp } from "../../lib/ownLink";
+import { splitWithoutUsedUp } from "../../lib/usedUp";
 import {
   libraryApi,
   libraryEvents,
@@ -235,7 +237,9 @@ export function useBulkActions() {
           break;
         }
         case "zip": {
-          const split = await libraryApi.split("zip", flow.ids);
+          // A record whose own limited link is known to be used up has no
+          // file left: skipped up front as Used up.
+          const split = splitWithoutUsedUp(await libraryApi.split("zip", flow.ids), ownLinkSeenUsedUp, t("Used up"));
           await withSplit(flow.kind, split, { title: t("Download as ZIP"), confirmLabel: t("Download"), always: false }, (ids) =>
             void runRemote(
               t("Downloading…"),
