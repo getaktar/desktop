@@ -305,10 +305,13 @@ export function HistoryView({
 
   // A record whose own limited link is known to be used up is skipped: its
   // link no longer opens (docs/aktar-edge.md, E2). With nothing left, the
-  // clipboard stays as it was.
+  // clipboard stays as it was and the bulk alert says so.
   const copyAll = (targets: UploadRecord[], mode: "url" | "markdown" | "html" | "custom") => {
     const copyable = withoutUsedUp(targets, ownLinkSeenUsedUp);
-    if (copyable.length === 0) return;
+    if (copyable.length === 0) {
+      if (targets.length > 0) bulk.alert(t("None of these can be used for this"), t("{0} ({1})", t("Used up"), targets.length));
+      return;
+    }
     api.copyText(
       copyable
         .map((record) => formatRecord(record, mode, settings?.customTemplate))

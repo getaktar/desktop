@@ -398,9 +398,11 @@ export default function Library() {
             linkHealth={linkHealth}
             requests={requests}
             copy={(targets) => {
-              // Known used-up own links are skipped (docs/aktar-edge.md, E2).
+              // Known used-up own links are skipped (docs/aktar-edge.md, E2);
+              // with nothing left the bulk alert says so.
               const copyable = withoutUsedUp(targets, ownLinkSeenUsedUp);
-              if (copyable.length > 0) void api.copyText(copyable.map((record) => formatRecord(record, settings?.outputMode ?? "url", settings?.customTemplate)).join("\n"));
+              if (copyable.length === 0 && targets.length > 0) bulk.alert(t("None of these can be used for this"), t("{0} ({1})", t("Used up"), targets.length));
+              else if (copyable.length > 0) void api.copyText(copyable.map((record) => formatRecord(record, settings?.outputMode ?? "url", settings?.customTemplate)).join("\n"));
             }}
             openUploads={(ids) => {
               setLayoutState("standard");

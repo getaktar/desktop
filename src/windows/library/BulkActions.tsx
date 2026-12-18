@@ -593,7 +593,10 @@ export function useBulkActions() {
     </>
   );
 
-  return { start, notify, element };
+  /** A message in the bulk actions' alert, e.g. "None of these can be used for this". */
+  const showAlert = (title: string, message: string) => setAlert({ title, message });
+
+  return { start, notify, alert: showAlert, element };
 }
 
 export type BulkActions = ReturnType<typeof useBulkActions>;
