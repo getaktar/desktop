@@ -43,6 +43,15 @@ export function EdgeLinksSection({ record, destinations, version }: { record: Up
     };
   }, [record.id, hasEdge, version, reload]);
 
+  // A link can be used up elsewhere (someone opens it in a browser) while
+  // the details stay open: they ask again when the window comes back.
+  useEffect(() => {
+    if (!hasEdge) return;
+    const again = () => setReload((value) => value + 1);
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [hasEdge]);
+
   if (!hasEdge || !links || (links.links.length === 0 && !links.own)) return null;
 
   const close = async (link: EdgeLinkView) => {
