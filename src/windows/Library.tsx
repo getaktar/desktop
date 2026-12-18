@@ -36,6 +36,8 @@ import { StatisticsView } from "./library/StatisticsView";
 import { TrashView } from "./library/TrashView";
 import { SyncStatusButton } from "./library/SyncStatusButton";
 import { useLinkHealth } from "../lib/linkHealth";
+import { ownLinkSeenUsedUp } from "../lib/ownLink";
+import { withoutUsedUp } from "../lib/usedUp";
 import { GlobalLayouts } from "./library/GlobalLayouts";
 import { historyLayouts, layoutForDigit, sidebarless, useLibraryLayout, type LibraryLayout } from "./library/layouts";
 
@@ -395,7 +397,11 @@ export default function Library() {
             overview={overview}
             linkHealth={linkHealth}
             requests={requests}
-            copy={(targets) => void api.copyText(targets.map((record) => formatRecord(record, settings?.outputMode ?? "url", settings?.customTemplate)).join("\n"))}
+            copy={(targets) => {
+              // Known used-up own links are skipped (docs/aktar-edge.md, E2).
+              const copyable = withoutUsedUp(targets, ownLinkSeenUsedUp);
+              if (copyable.length > 0) void api.copyText(copyable.map((record) => formatRecord(record, settings?.outputMode ?? "url", settings?.customTemplate)).join("\n"));
+            }}
             openUploads={(ids) => {
               setLayoutState("standard");
               openUploads(ids);

@@ -17,3 +17,10 @@ export function ownLinkLimited(record: { destinationId: string; objectKey: strin
 export function ownLinkUsedUp(links: { own: { state: string } | null } | null | undefined): boolean {
   return links?.own?.state === "usedUp";
 }
+
+/** What a bulk Copy URLs / Copy Markdown copies: the records without the
+ * ones whose own limited link is known to be used up, whose link no longer
+ * opens. Unknown records stay. */
+export function withoutUsedUp<T extends { id: string }>(records: readonly T[], seenUsedUp: (id: string) => boolean): T[] {
+  return records.filter((record) => !seenUsedUp(record.id));
+}

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ownLinkLimited, ownLinkUsedUp } from "./usedUp.ts";
+import { ownLinkLimited, ownLinkUsedUp, withoutUsedUp } from "./usedUp.ts";
 
 const destinations = [
   { id: "r2", edge: { url: "https://files.example.com", mode: "route" } },
@@ -26,4 +26,12 @@ test("the row says Used up only when the limit says so", () => {
   assert.equal(ownLinkUsedUp({ own: null }), false);
   assert.equal(ownLinkUsedUp(null), false);
   assert.equal(ownLinkUsedUp(undefined), false);
+});
+
+test("bulk copy skips only the records known to be used up", () => {
+  const records = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const seen = new Set(["b"]);
+  assert.deepEqual(withoutUsedUp(records, (id) => seen.has(id)), [{ id: "a" }, { id: "c" }]);
+  assert.deepEqual(withoutUsedUp(records, () => false), records);
+  assert.deepEqual(withoutUsedUp(records, () => true), []);
 });

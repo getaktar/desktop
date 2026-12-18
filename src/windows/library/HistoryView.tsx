@@ -89,6 +89,7 @@ import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
 import { EdgeLinksSection } from "./EdgeLinks";
 import { ownLinkSeenUsedUp, useOwnLinkUsedUp } from "../../lib/ownLink";
+import { withoutUsedUp } from "../../lib/usedUp";
 import { EdgeFeedbackSection } from "./EdgeFeedback";
 import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
@@ -302,12 +303,18 @@ export function HistoryView({
     return order;
   }, [filtered, locale, t]);
 
-  const copyAll = (targets: UploadRecord[], mode: "url" | "markdown" | "html" | "custom") =>
+  // A record whose own limited link is known to be used up is skipped: its
+  // link no longer opens (docs/aktar-edge.md, E2). With nothing left, the
+  // clipboard stays as it was.
+  const copyAll = (targets: UploadRecord[], mode: "url" | "markdown" | "html" | "custom") => {
+    const copyable = withoutUsedUp(targets, ownLinkSeenUsedUp);
+    if (copyable.length === 0) return;
     api.copyText(
-      targets
+      copyable
         .map((record) => formatRecord(record, mode, settings?.customTemplate))
         .join("\n"),
     );
+  };
 
   const removeFromHistory = (targets: UploadRecord[]) => api.removeFromHistory(targets.map((record) => record.id));
 
