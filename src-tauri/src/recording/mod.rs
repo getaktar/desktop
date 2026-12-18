@@ -237,6 +237,7 @@ pub struct RecordingOptions {
 }
 
 impl RecordingOptions {
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn has_audio(&self) -> bool {
         self.system_audio || self.microphone.is_some()
     }
@@ -245,14 +246,18 @@ impl RecordingOptions {
 pub const FRAME_RATES: [u32; 3] = [30, 60, 120];
 pub const DEFAULT_FRAME_RATE: u32 = 60;
 /// Longest side of a recording; bigger areas are scaled down.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub const MAX_LONG_EDGE: u32 = 3840;
 /// A recording ends by itself below this much free disk space.
 pub const MINIMUM_FREE_BYTES: u64 = 1_000_000_000;
 /// The audio every recorder hands to its AAC (or Opus) encoder.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub const SAMPLE_RATE: u32 = 48_000;
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub const AUDIO_BITRATE: u32 = 128_000;
 /// Fragments of about this long (seconds), and key frames at most this far
 /// apart.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub const FRAGMENT_SECONDS: u32 = 2;
 
 pub fn normalized_frame_rate(value: Option<u32>) -> u32 {
@@ -262,6 +267,7 @@ pub fn normalized_frame_rate(value: Option<u32>) -> u32 {
 /// The video's size for an area of `width` x `height` pixels: scaled down
 /// to 4K on the longest side, both sides even (H.264 and HEVC need it), at
 /// least 2.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub fn output_size(width: u32, height: u32) -> (u32, u32) {
     let (mut width, mut height) = (f64::from(width.max(2)), f64::from(height.max(2)));
     let long = width.max(height);
@@ -276,6 +282,7 @@ pub fn output_size(width: u32, height: u32) -> (u32, u32) {
 
 /// Average bitrate: bits per pixel per frame (Standard 0.07, High 0.15),
 /// HEVC 60% of H.264. At least 1 Mbit/s.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub fn bitrate(width: u32, height: u32, frame_rate: u32, quality: Quality, codec: Codec) -> u32 {
     let bits_per_pixel = if quality == Quality::High { 0.15 } else { 0.07 };
     let mut value = f64::from(width) * f64::from(height) * f64::from(frame_rate) * bits_per_pixel;
@@ -465,7 +472,7 @@ pub enum Target {
     /// HWND on Windows, the X11 window on X11.
     Window { handle: u64, frame: Area, monitor: Monitor },
     /// Wayland: the portal's own picker chooses a monitor or a window.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Portal,
 }
 
@@ -558,6 +565,7 @@ pub struct Progress {
 }
 
 impl Progress {
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn end(&self, reason: String) {
         *self.ended_reason.lock().unwrap() = Some(reason);
         self.ended.store(true, Ordering::SeqCst);
@@ -567,6 +575,7 @@ impl Progress {
         self.final_bytes.load(Ordering::SeqCst)
     }
 
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn add_final_bytes(&self, count: u64) {
         self.final_bytes.fetch_add(count, Ordering::SeqCst);
     }
@@ -579,6 +588,7 @@ impl Progress {
 }
 
 /// What a platform recorder is started with.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub struct Request {
     pub target: Target,
     pub options: RecordingOptions,

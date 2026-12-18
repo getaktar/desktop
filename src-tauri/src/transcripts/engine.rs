@@ -18,12 +18,10 @@ pub struct Heard {
 /// and, on x86-64, a CPU with the SSE4.2, AVX2, BMI2, FMA and F16C the
 /// library is built for (GGML_NATIVE=OFF, see .cargo/config.toml).
 pub fn available() -> bool {
-    if !cfg!(feature = "local-transcripts") {
-        return false;
-    }
     #[cfg(target_arch = "x86_64")]
     {
-        std::arch::is_x86_feature_detected!("sse4.2")
+        cfg!(feature = "local-transcripts")
+            && std::arch::is_x86_feature_detected!("sse4.2")
             && std::arch::is_x86_feature_detected!("avx2")
             && std::arch::is_x86_feature_detected!("bmi2")
             && std::arch::is_x86_feature_detected!("fma")
@@ -31,7 +29,7 @@ pub fn available() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        true
+        cfg!(feature = "local-transcripts")
     }
 }
 
