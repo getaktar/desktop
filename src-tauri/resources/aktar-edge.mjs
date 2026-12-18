@@ -615,6 +615,9 @@ function describeLimit(row) {
 function isLimitedKey(key) {
   return key.startsWith(LIMITED_PREFIX);
 }
+function isNestedLimitedKey(key) {
+  return key.includes(`/${LIMITED_PREFIX}`);
+}
 async function getLimit(env, key) {
   return env.DB.prepare(`SELECT * FROM limits WHERE key = ?`).bind(key).first();
 }
@@ -1473,7 +1476,7 @@ async function handle(request, env, ctx, url) {
     return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
   }
   const key = keyFromPath(path);
-  if (!key) return notFound();
+  if (!key || isNestedLimitedKey(key)) return notFound();
   if (isLimitedKey(key)) return limited(request, env, ctx, key);
   const fetched = await fetchObject(env, key, request, request.method);
   if (!fetched) {
@@ -1562,7 +1565,7 @@ async function signedLink(request, env, ctx, url, rest) {
   const revoked = await env.DB.prepare(`SELECT 1 AS r FROM revoked WHERE sig = ?`).bind(check.sig).first();
   if (revoked) return new Response("This link was closed by its owner.", { status: 410, headers: { "content-type": "text/plain; charset=utf-8", ...PRIVATE_HEADERS } });
   const key = check.payload.k;
-  if (isLimitedKey(key)) return notFound();
+  if (isLimitedKey(key) || isNestedLimitedKey(key)) return notFound();
   const fetched = await fetchObject(env, key, request, request.method);
   if (!fetched) return notFound();
   const hit = classify(key, request, isBot(request));
