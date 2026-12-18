@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-18
+
+### Added
+
+- Aktar Edge: an optional, open-source Cloudflare Worker
+  ([getaktar/edge](https://github.com/getaktar/edge), MIT) that Aktar sets
+  up in your own Cloudflare account, in front of your bucket. Set Up Aktar
+  Edge… is in a destination's Advanced tab (every S3-compatible destination
+  shows the section, and says why when Edge can't be set up there), and the
+  Cloudflare R2 setup has Also set up Aktar Edge. You paste one API token
+  from a link that fills in its permissions; Aktar creates a D1 database,
+  uploads the Worker, puts it on your bucket's own domain (every link is
+  counted) or on a workers.dev address, and adds Turnstile for comments.
+  The token isn't stored; the edge key is kept in Credential Manager or the
+  Secret Service. Update Edge…, Remove Edge… and Forget Edge are in the
+  same section.
+- Views and downloads in an upload's details, with link previews and
+  crawlers counted apart as bots.
+- Notifications for a first view, a reached download limit and a new
+  comment, read at launch and every 15 minutes. Also send to forwards them
+  to ntfy or a webhook, even while Aktar is closed.
+- Download limits: Upload with a Download Limit… in the panel and the tray
+  asks for 1 to 100 downloads, then the files; 1 makes a one-time link.
+  After the last download the link answers 404 and the file is deleted.
+  Limited Link… in the Library makes a limited copy of an earlier upload.
+  An upload's Edge links list every limited and long link with the
+  downloads left or the end date, with Copy and Close.
+- Private links longer than 7 days: Valid for 30 Days, Valid for 1 Year and
+  Until a Date… in Copy Temporary Link, and 30 days or 1 year as a
+  destination's link. Close ends any of them early.
+- Comments and reactions on share pages, off until you turn them on for one
+  page in the Library or for every new page in the Edge section, with the
+  reaction counts and each comment's Delete in the details.
+- Move and Keep Links…: moves a destination with Edge on your own domain to
+  another S3-compatible service while its links keep working, with Stop
+  Reading the Old Bucket when you're done. A finished move makes the target
+  the default destination when the source was.
+- Import from Another Service… in Settings > Destinations: Zipline,
+  chibisafe (v6 and v7) or XBackBone files uploaded to any destination with
+  their names and dates. With Edge on the target the old links redirect to
+  the new ones; without it, Export Redirect Map… saves redirects.csv,
+  _redirects or redirects.nginx.conf. Importing the same address again
+  skips what's already there.
+- The local API's comments endpoints (GET, PUT and DELETE
+  /v1/uploads/{id}/comments) for the aktar CLI.
+
+### Changed
+
+- A limited upload never goes to the Trash: deleting it deletes it for
+  good, closes its limit and says so first. It never gets a temporary link,
+  a share page or a gallery either.
+- Deleting an upload for good, from the Library, the Trash, the bucket
+  browser, Bucket Cleanup, the local API, a watched folder or a mirror, has
+  the Worker forget its counts and comments. These clean-ups are saved and
+  retried at launch when the Worker or the bucket can't be reached.
+- A link known to be used up shows Used up instead of Copy, also after a
+  restart, and bulk copies and ZIP downloads leave it out.
+- Opening an upload in the Library no longer counts as a view.
+- Turkish: "bağlantı" instead of "link", the informal "sen" throughout, and
+  typographic apostrophes.
+
+### Fixed
+
+- The Trash showed the trash folder's UTC day instead of the local day a
+  file was deleted.
+- On Linux, reopening Aktar could leave the local API down for a minute.
+- An R2 refusal without an error code (a malformed Access Key ID) now says
+  to check the keys.
+- Destination form footer buttons keep their labels on one line.
+- Singular texts such as "Copied 1 temporary link." read in the singular.
+
 ## [0.25.0] - 2026-12-13
 
 ### Changed
