@@ -573,6 +573,27 @@ function TableLayout(props: HistoryLayoutProps) {
   );
 }
 
+/** A wall item's Copy link, left out for an own limited link whose
+ * downloads are used up, like the Table's Link column. */
+function WallCopyButton({ record, destinations, onCopy }: { record: UploadRecord; destinations: DestinationConfig[]; onCopy: () => void }) {
+  const { t } = useI18n();
+  if (useOwnLinkUsedUp(record, destinations)) return null;
+  return (
+    <Button
+      size="small"
+      shape="circular"
+      className="wall-copy"
+      icon={<CopyRegular />}
+      onClick={(event) => {
+        event.stopPropagation();
+        onCopy();
+      }}
+    >
+      {t("Copy link")}
+    </Button>
+  );
+}
+
 /** A row's Link: Public with Copy, Link broken, or Used up (no Copy) for
  * an own limited link whose downloads are used up, as the details say. */
 function TableLinkCell({ record, broken, destinations, onCopy }: { record: UploadRecord; broken: boolean; destinations: DestinationConfig[]; onCopy: () => void }) {
@@ -679,18 +700,7 @@ function WallLayout(props: HistoryLayoutProps) {
                 >
                   <Visual record={record} />
                   <span className="wall-name ellipsis">{record.localFilename}</span>
-                  <Button
-                    size="small"
-                    shape="circular"
-                    className="wall-copy"
-                    icon={<CopyRegular />}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      props.copy([record]);
-                    }}
-                  >
-                    {t("Copy link")}
-                  </Button>
+                  <WallCopyButton record={record} destinations={props.destinations} onCopy={() => props.copy([record])} />
                 </div>
               );
             })}
