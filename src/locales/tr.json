@@ -583,6 +583,7 @@
   "Copied {0} of {1} files": "{1} dosyanın {0} tanesi kopyalandı",
   "Copied {0} of {1} files, {2} failed.": "{1} dosyanın {0} tanesi kopyalandı, {2} tanesi başarısız.",
   "Copied {0} temporary links.": "{0} süreli bağlantı kopyalandı.",
+  "Copied 1 temporary link.": "1 süreli bağlantı kopyalandı.",
   "Copies": "Kopyalar",
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": "Önizlemesi ve indirme düğmesi olan bir sayfanın bağlantısını kopyalar; sayfa bucket'ınızda dosyanın yanına yazılır. Slack, Discord, iMessage ve X bunun için bir kart gösterir.",
   "Copies and Fallback": "Kopyalar ve Yedek",

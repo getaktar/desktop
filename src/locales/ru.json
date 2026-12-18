@@ -583,6 +583,7 @@
   "Copied {0} of {1} files": "Скопировано файлов: {0} из {1}",
   "Copied {0} of {1} files, {2} failed.": "Скопировано файлов: {0} из {1}, с ошибкой: {2}.",
   "Copied {0} temporary links.": "Скопировано временных ссылок: {0}.",
+  "Copied 1 temporary link.": "Скопирована 1 временная ссылка.",
   "Copies": "Копии",
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": "Копирует ссылку на страницу с предпросмотром и кнопкой загрузки, записанную рядом с файлом в бакете. Slack, Discord, iMessage и X показывают для неё карточку.",
   "Copies and Fallback": "Копии и запасное место",

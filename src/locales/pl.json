@@ -583,6 +583,7 @@
   "Copied {0} of {1} files": "Skopiowano {0} z {1} plików",
   "Copied {0} of {1} files, {2} failed.": "Skopiowano {0} z {1} plików, nieudane: {2}.",
   "Copied {0} temporary links.": "Skopiowano {0} linków tymczasowych.",
+  "Copied 1 temporary link.": "Skopiowano 1 link tymczasowy.",
   "Copies": "Kopie",
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": "Kopiuje link do strony z podglądem i przyciskiem pobierania, zapisanej obok pliku w Twoim buckecie. Slack, Discord, iMessage i X pokazują dla niej kartę.",
   "Copies and Fallback": "Kopie i zapas",

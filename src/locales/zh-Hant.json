@@ -583,6 +583,7 @@
   "Copied {0} of {1} files": "已拷貝 {0}/{1} 個檔案",
   "Copied {0} of {1} files, {2} failed.": "已拷貝 {0}/{1} 個檔案，{2} 個失敗。",
   "Copied {0} temporary links.": "已拷貝 {0} 個暫時連結。",
+  "Copied 1 temporary link.": "已拷貝 1 個暫時連結。",
   "Copies": "副本",
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": "拷貝一個附預覽與下載按鈕的頁面連結，該頁面寫在儲存貯體中檔案的旁邊。Slack、Discord、iMessage 和 X 會為它顯示卡片。",
   "Copies and Fallback": "副本與備用",

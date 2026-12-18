@@ -583,6 +583,7 @@
   "Copied {0} of {1} files": "파일 {1}개 중 {0}개 복사됨",
   "Copied {0} of {1} files, {2} failed.": "파일 {1}개 중 {0}개 복사됨, {2}개 실패.",
   "Copied {0} temporary links.": "임시 링크 {0}개를 복사했습니다.",
+  "Copied 1 temporary link.": "임시 링크 1개를 복사했습니다.",
   "Copies": "복사본",
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": "미리보기와 다운로드 버튼이 있는 페이지의 링크를 복사합니다. 페이지는 버킷의 파일 옆에 저장됩니다. Slack, Discord, iMessage, X에서 카드로 표시됩니다.",
   "Copies and Fallback": "복사본 및 대체",

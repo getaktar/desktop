@@ -228,7 +228,7 @@ export function useBulkActions() {
               ids.length,
               0,
               (id) => libraryApi.temporaryLinks(id, ids, flow.seconds),
-              (count) => t("Copied {0} temporary links.", count),
+              (count) => (count === 1 ? t("Copied 1 temporary link.") : t("Copied {0} temporary links.", count)),
               (failed) => void start({ ...flow, ids: failed }),
             ),
           );
@@ -347,7 +347,8 @@ export function useBulkActions() {
             break;
           }
           const links = await libraryApi.bucketTemporaryLinks(flow.destinationId, flow.keys, flow.seconds);
-          const copied = t("Copied {0} temporary links.", links ? links.split("\n").length : 0);
+          const count = links ? links.split("\n").length : 0;
+          const copied = count === 1 ? t("Copied 1 temporary link.") : t("Copied {0} temporary links.", count);
           notify(skipped ? `${copied} ${skipped}` : copied);
           break;
         }

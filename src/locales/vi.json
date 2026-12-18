@@ -583,6 +583,7 @@
   "Copied {0} of {1} files": "Đã sao chép {0}/{1} tệp",
   "Copied {0} of {1} files, {2} failed.": "Đã sao chép {0}/{1} tệp, {2} tệp lỗi.",
   "Copied {0} temporary links.": "Đã sao chép {0} liên kết tạm thời.",
+  "Copied 1 temporary link.": "Đã sao chép 1 liên kết tạm thời.",
   "Copies": "Bản sao",
   "Copies a link to a page with a preview and a download button, written next to the file in your bucket. Slack, Discord, iMessage and X show a card for it.": "Sao chép liên kết đến một trang có bản xem trước và nút tải xuống, được ghi cạnh tệp trong bucket của bạn. Slack, Discord, iMessage và X hiển thị thẻ cho trang đó.",
   "Copies and Fallback": "Bản sao và dự phòng",
