@@ -718,7 +718,7 @@ impl StateFile {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportProgress {
-    /// Files in the import's state (done before or now).
+    /// Files this run imported (not the ones done before).
     pub imported: usize,
     pub failed: usize,
     pub total: usize,
@@ -755,7 +755,9 @@ pub(crate) trait ImportTransfer: Sync {
 /// Every file not done yet, one at a time: its new link and key go into
 /// the state, saved after each file. A failure is counted and the import
 /// goes on; Cancel stops before the next file (and the transfer itself may
-/// stop the one going).
+/// stop the one going). The progress counts only this run's files: one
+/// done before (already imported) is in neither `imported` nor `total`,
+/// and with nothing to do no progress is reported at all.
 pub(crate) async fn run_import<T: ImportTransfer>(
     items: &[ImportItem],
     state: &mut ImportState,
@@ -764,12 +766,15 @@ pub(crate) async fn run_import<T: ImportTransfer>(
     report: &(dyn Fn(ImportProgress) + Sync),
     cancel: &AtomicBool,
 ) -> RunResult {
-    let total = items.len();
+    let pending: Vec<&ImportItem> = items.iter().filter(|item| !state.done.contains_key(&item.source_id)).collect();
+    let total = pending.len();
     let mut failures = Vec::new();
-    let done_count = |state: &ImportState| items.iter().filter(|item| state.done.contains_key(&item.source_id)).count();
-    report(ImportProgress { imported: done_count(state), failed: 0, total });
+    let mut imported = 0;
+    if total > 0 {
+        report(ImportProgress { imported, failed: 0, total });
+    }
     let mut cancelled = false;
-    for item in items {
+    for item in pending {
         if state.done.contains_key(&item.source_id) {
             continue;
         }
@@ -781,6 +786,7 @@ pub(crate) async fn run_import<T: ImportTransfer>(
             Ok(uploaded) => {
                 state.done.insert(item.source_id.clone(), uploaded.link);
                 state.keys.insert(item.source_id.clone(), uploaded.key);
+                imported += 1;
                 save(state);
             }
             Err(message) => {
@@ -791,9 +797,9 @@ pub(crate) async fn run_import<T: ImportTransfer>(
                 failures.push(ImportFailure { source_id: item.source_id.clone(), file_name: item.file_name.clone(), message });
             }
         }
-        report(ImportProgress { imported: done_count(state), failed: failures.len(), total });
+        report(ImportProgress { imported, failed: failures.len(), total });
     }
-    RunResult { progress: ImportProgress { imported: done_count(state), failed: failures.len(), total }, failures, cancelled }
+    RunResult { progress: ImportProgress { imported, failed: failures.len(), total }, failures, cancelled }
 }
 
 // MARK: - Old links
@@ -1404,7 +1410,8 @@ mod tests {
         let transfer = FakeTransfer { fails: HashSet::new(), seen: Mutex::new(Vec::new()), cancel_after: None };
         let result = run_import(&items, &mut state, &transfer, &|_| {}, &|_| {}, &cancel).await;
         assert_eq!(*transfer.seen.lock().unwrap(), ["cm1b"]);
-        assert_eq!(result.progress, ImportProgress { imported: 3, failed: 0, total: 3 });
+        // Only that file is this run's: the two done before aren't counted.
+        assert_eq!(result.progress, ImportProgress { imported: 1, failed: 0, total: 1 });
     }
 
     /// One state per address and target: importing the same address into
@@ -1457,9 +1464,12 @@ mod tests {
         let mut again = state.clone();
         assert_eq!(forget_deleted(&items, &mut again, &|_| true), 3);
         let second = FakeTransfer { fails: HashSet::new(), seen: Mutex::new(Vec::new()), cancel_after: None };
-        let result = run_import(&items, &mut again, &second, &|_| {}, &|_| {}, &cancel).await;
+        let reports = Mutex::new(Vec::<ImportProgress>::new());
+        let result = run_import(&items, &mut again, &second, &|_| {}, &|progress| reports.lock().unwrap().push(progress), &cancel).await;
         assert!(second.seen.lock().unwrap().is_empty());
-        assert_eq!(result.progress, ImportProgress { imported: 3, failed: 0, total: 3 });
+        // Nothing to do: no "3 of 3" progress, straight to the summary.
+        assert_eq!(result.progress, ImportProgress { imported: 0, failed: 0, total: 0 });
+        assert!(reports.lock().unwrap().is_empty());
         assert_eq!(again, state);
 
         // The record of the first file was deleted: only it goes up again,

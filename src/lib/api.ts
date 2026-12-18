@@ -438,6 +438,7 @@ export type ImportService = "zipline" | "chibisafe" | "xbackbone";
 /** The format Export Redirect Map… saves. */
 export type RedirectMapFormat = "csv" | "redirects" | "nginx";
 
+/** This run's files only: ones imported before aren't in `imported` or `total`. */
 export interface ServiceImportProgress {
   imported: number;
   failed: number;

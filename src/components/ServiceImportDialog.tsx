@@ -384,8 +384,9 @@ export function ServiceImportDialog({ open, destinations: all, onClose }: { open
               {step === "result" && outcome && (
                 <DialogContent className="dialog-stack">
                   <Text weight="semibold">
-                    {/* Files skipped as already imported aren't counted as imported now. */}
-                    {[importSummary(t, outcome.imported - outcome.alreadyImported, outcome.failed, service === "zipline" ? outcome.shortLinks : null, number), alreadyImportedText(t, outcome.alreadyImported, number)]
+                    {/* The progress counts only this run's files; the ones
+                        already imported are named on their own. */}
+                    {[importSummary(t, outcome.imported, outcome.failed, service === "zipline" ? outcome.shortLinks : null, number), alreadyImportedText(t, outcome.alreadyImported, number)]
                       .filter(Boolean)
                       .join(" ")}
                   </Text>
