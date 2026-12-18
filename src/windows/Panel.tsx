@@ -1338,7 +1338,7 @@ function RecentRow({
     }
   };
 
-  const items: MenuEntry[] = [
+  const linkItems: MenuEntry[] = [
     ...shortLinkMenu(record, destinations, t, onError, usedUp),
     ...(usedUp
       ? []
@@ -1348,7 +1348,10 @@ function RecentRow({
           ...temporaryLinkMenu(record, destinations, t, onError, undefined, { onUntilDate: () => setAskingDate(true) }),
           { label: t("Show QR Code"), onClick: () => setShowingQr(true) },
         ]),
-    "divider",
+  ];
+  const items: MenuEntry[] = [
+    ...linkItems,
+    ...(linkItems.length > 0 ? (["divider"] as MenuEntry[]) : []),
     ...(usedUp ? [] : [{ label: t("Open in Browser"), onClick: () => api.openUrl(recordLink(record)) }]),
     { label: t("Show in Library"), onClick: () => api.openWindow("library") },
     ...(canDeleteRemotely(destinationOf(record, destinations), record)
