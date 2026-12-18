@@ -28,7 +28,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "../../components/Dialogs";
-import { api, errorMessage, usesTrash, type DestinationConfig } from "../../lib/api";
+import { api, errorMessage, isLimitedKey, usesTrash, type DestinationConfig } from "../../lib/api";
 import { deleteMessage, fileKind, formatBytes, formatDateTime, shortDay } from "../../lib/format";
 import { useHistory, useTauriEvent } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
@@ -626,7 +626,7 @@ export function BucketCleanupDialog({
         <ConfirmDialog
           open={confirming === "delete"}
           title={selected.size === 1 ? t("Delete 1 file ({0})?", formatBytes(selectedSize, locale)) : t("Delete {0} files ({1})?", selected.size, formatBytes(selectedSize, locale))}
-          message={deleteMessage(selected.size, usesTrash(destination) && destination.capabilities?.copy !== false, t)}
+          message={deleteMessage(selected.size, usesTrash(destination) && destination.capabilities?.copy !== false && ![...selected].some(isLimitedKey), t)}
           confirmLabel={t("Delete")}
           destructive
           onCancel={() => setConfirming(null)}

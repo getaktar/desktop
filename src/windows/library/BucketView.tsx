@@ -527,7 +527,7 @@ export function BucketView({
       <ConfirmDialog
         open={pendingDeletion.length > 0}
         title={deleteTitle(pendingDeletion)}
-        message={deleteMessage(pendingDeletion.length, usesTrash(destination), t)}
+        message={deleteMessage(pendingDeletion.length, usesTrash(destination) && !pendingDeletion.some(isLimitedKey), t)}
         confirmLabel={pendingDeletion.length > 1 ? t("Delete Remote Files") : t("Delete Remote File")}
         destructive
         onCancel={() => setPendingDeletion([])}

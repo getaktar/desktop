@@ -68,6 +68,13 @@ pub fn day_named(name: &str) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)
 }
 
+/// Whether a delete by key moves the object to the destination's trash: with
+/// Trash on, except a limited key (docs/aktar-edge.md, E2), which is deleted
+/// for good, since in the trash the Worker would serve it without its limit.
+pub fn key_goes_to_trash(destination: &DestinationConfig, key: &str) -> bool {
+    destination.uses_trash() && !crate::edge::links::is_limited_key(key)
+}
+
 pub fn is_trash_key(key: &str) -> bool {
     key.starts_with(PREFIX)
 }
@@ -569,6 +576,19 @@ mod tests {
 
     /// The list shows when this PC deleted a file (its local day), not the
     /// trash folder's UTC day: 00:20 on Dec 15 in UTC+3 is Dec 14 in UTC.
+    #[test]
+    fn a_limited_key_never_goes_to_the_trash() {
+        let mut destination: DestinationConfig = serde_json::from_value(serde_json::json!({
+            "id": "D", "name": "Files", "preset": "cloudflareR2", "endpoint": "https://x", "region": "auto", "bucket": "b",
+            "publicBaseURL": "https://files.example.com", "objectPathTemplate": "{uuid}.{ext}", "forcePathStyle": false,
+        }))
+        .unwrap();
+        assert!(key_goes_to_trash(&destination, "2026/a.png"));
+        assert!(!key_goes_to_trash(&destination, "aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/a.png"));
+        destination.trash = Some(false);
+        assert!(!key_goes_to_trash(&destination, "2026/a.png"));
+    }
+
     #[test]
     fn deleted_times_come_from_history() {
         let at = millis("2026-12-14T21:20:00Z");

@@ -567,6 +567,23 @@ pub fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &De
     super::cleanups::start(core, super::cleanups::Cleanup::new(&destination.id, &record.id, &record.object_key, page, links, true));
 }
 
+/// An object deleted for good by its key (the bucket browser, Bucket
+/// Cleanup, the local API, a watched folder): a limited key's limit is
+/// closed and the Worker forgets it, with its records' limited copies, like
+/// `record_deleted`. `records` are the history entries at the key, taken
+/// before they went. Other keys are left as they were.
+pub fn limited_object_deleted(core: &SharedCore, destination: &DestinationConfig, key: &str, records: &[UploadRecord]) {
+    if destination.edge.is_none() || !is_limited_key(key) {
+        return;
+    }
+    if records.is_empty() {
+        super::cleanups::start(core, super::cleanups::Cleanup::new(&destination.id, "", key, None, Vec::new(), true));
+    }
+    for record in records {
+        record_deleted(core, record, destination);
+    }
+}
+
 /// Records moved to the Trash: their counts stay (they can be restored),
 /// but their limited copies are closed like Close does (each one's limit
 /// taken away and the copy deleted, then the Worker forgets their keys)

@@ -333,7 +333,7 @@ pub async fn delete_copies(core: &SharedCore, copies: &[MirrorCopy]) {
         let result = async {
             let credentials = crate::credentials::load(&mirror.id).map_err(|error| error.to_string())?;
             let storage = crate::storage::backend(mirror, &credentials).map_err(|error| error.to_string())?;
-            if mirror.uses_trash() && mirror.capabilities().list {
+            if crate::trash::key_goes_to_trash(mirror, &copy.object_key) && mirror.capabilities().list {
                 crate::trash::trash_object(core, &copy.object_key, mirror, &storage).await.map_err(|error| error.to_string())
             } else {
                 let prefixes = crate::thumbnails::bucket_prefixes(mirror, &all);

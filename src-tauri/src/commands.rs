@@ -1542,11 +1542,12 @@ pub async fn bucket_delete(core: Core<'_>, destination_id: String, key: String) 
 
 /// The bucket browser's delete, which bucket cleanup uses too: to the
 /// trash when the destination has it on, else for good, with the records
-/// at the key marked deleted.
+/// at the key marked deleted. A limited key is always deleted for good,
+/// its limit closed (`trash::key_goes_to_trash`).
 pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: &str) -> Result<(), String> {
     bucket::check_not_sync(key)?;
     let (destination, storage) = storage_for(core, destination_id)?;
-    if destination.uses_trash() {
+    if crate::trash::key_goes_to_trash(&destination, key) {
         // To the trash, its history entries with it (`trash`).
         crate::trash::trash_object(core, key, &destination, &storage).await.map_err(|error| error.to_string())?;
         core.notify(events::HISTORY_CHANGED);
@@ -1555,7 +1556,8 @@ pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: 
     let prefixes = thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     bucket::delete_object(&storage, key, &prefixes).await.map_err(|error| error.to_string())?;
     // Its captions (docs/local-transcripts.md) go with it.
-    for record in core.history.with_object(&destination.id, key) {
+    let records = core.history.with_object(&destination.id, key);
+    for record in &records {
         if let Some(transcript) = record.transcript_key.as_deref() {
             if let Err(error) = storage.delete(transcript).await {
                 log::debug!("Could not delete the captions {transcript}: {error}");
@@ -1565,6 +1567,7 @@ pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: 
     thumbnails::remote::forget(core, &destination.id, key);
     crate::short_links::clean_up_object(core, &destination, key);
     core.history.object_deleted(key, &destination.id);
+    crate::edge::links::limited_object_deleted(core, &destination, key, &records);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
 }

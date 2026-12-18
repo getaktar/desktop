@@ -1154,8 +1154,9 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
             if let Err(response) = existing_key("key", key) {
                 return response;
             }
-            if destination.uses_trash() {
-                // To the trash (`trash`); history entries stay, hidden.
+            if crate::trash::key_goes_to_trash(&destination, key) {
+                // To the trash (`trash`); history entries stay, hidden. A
+                // limited key is deleted for good.
                 return match crate::trash::trash_object(core, key, &destination, &storage).await {
                     Ok(()) => {
                         core.notify(events::HISTORY_CHANGED);
@@ -1164,11 +1165,13 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                     Err(error) => Response::error(502, error.to_string()),
                 };
             }
+            let records = core.history.with_object(&destination.id, key);
             match bucket::delete_object(&storage, key, &thumbnail_prefixes).await {
                 Ok(()) => {
                     crate::thumbnails::remote::forget(core, &destination.id, key);
                     crate::short_links::clean_up_object(core, &destination, key);
                     core.history.object_deleted(key, &destination.id);
+                    crate::edge::links::limited_object_deleted(core, &destination, key, &records);
                     core.notify(events::HISTORY_CHANGED);
                     Response::json(200, serde_json::json!({ "deleted": key }))
                 }

@@ -250,8 +250,8 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
     let credentials = crate::credentials::load(&destination.id).map_err(|error| (error.to_string(), false))?;
     let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     let storage = crate::storage::backend(&destination, &credentials).map_err(|error| (error.to_string(), false))?;
-    if destination.uses_trash() {
-        // To the trash (`trash`).
+    if crate::trash::key_goes_to_trash(&destination, object_key) {
+        // To the trash (`trash`); a limited key is deleted for good.
         crate::trash::trash_object(core, object_key, &destination, &storage)
             .await
             .map_err(|error| (error.to_string(), error.is_transient()))?;
@@ -262,7 +262,9 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
         .await
         .map_err(|error| (error.to_string(), error.is_transient()))?;
     crate::thumbnails::remote::forget(core, &destination.id, object_key);
+    let gone = core.history.with_object(&destination.id, object_key);
     core.history.object_deleted(object_key, &destination.id);
+    crate::edge::links::limited_object_deleted(core, &destination, object_key, &gone);
     core.notify(events::HISTORY_CHANGED);
     Ok(())
 }
