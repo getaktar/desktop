@@ -445,7 +445,7 @@ pub async fn delete_for_good(core: &SharedCore, destination_id: &str, keys: Vec<
 /// deleted, so a gallery that went whole forgets its page.
 fn forget_on_edge(core: &SharedCore, destination: &DestinationConfig, records: &[UploadRecord]) {
     for record in records {
-        crate::edge::links::trashed_record_deleted(core, record, destination);
+        crate::edge::links::record_deleted(core, record, destination);
     }
 }
 

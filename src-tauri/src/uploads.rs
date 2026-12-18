@@ -3537,7 +3537,7 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
                 // A download limit on its key, and its limited copies
                 // (docs/aktar-edge.md, E2).
                 if destination.edge.is_some() {
-                    crate::edge::links::record_deleted(core, &record, &destination).await;
+                    crate::edge::links::record_deleted(core, &record, &destination);
                 }
                 // Its captions (docs/local-transcripts.md) go with it.
                 if let Some(key) = record.transcript_key.as_deref() {

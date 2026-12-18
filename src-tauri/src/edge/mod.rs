@@ -22,6 +22,7 @@
 //! against `docs/edge-vectors.json`.
 
 pub mod admin;
+pub mod cleanups;
 pub mod commands;
 pub mod events;
 pub mod feedback;

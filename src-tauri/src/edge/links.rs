@@ -547,111 +547,42 @@ pub fn forgotten_keys(record_key: &str, page: Option<&str>, links: &[EdgeLink]) 
     keys
 }
 
-/// After a record's file is deleted: its own limit goes (when its key is a
-/// limited one), and so do its limited copies, limit and file, which would
-/// otherwise keep serving a deleted file. Failures only go to the log.
-/// Answers the keys for `POST forget`.
-pub async fn clean_up_deleted<D, F>(admin: &Admin, record_key: &str, page: Option<&str>, links: &[EdgeLink], delete: D) -> Vec<String>
-where
-    D: Fn(String) -> F,
-    F: Future<Output = ()>,
-{
-    if is_limited_key(record_key) {
-        if let Err(error) = admin.delete_limit(record_key).await {
-            log::info!("Could not take away the download limit of {record_key}: {error}");
-        }
-    }
-    for link in links.iter().filter(|link| link.kind == LinkKind::Limit) {
-        if let Err(error) = admin.delete_limit(&link.key).await {
-            log::info!("Could not take away the download limit of {}: {error}", link.key);
-        }
-        delete(link.key.clone()).await;
-    }
-    forgotten_keys(record_key, page, links)
-}
-
-/// A record's file was deleted (Library, Delete After, the local API):
-/// `clean_up_deleted`, then the Worker forgets the record in the
-/// background, so the delete never waits on it. The record's links leave
-/// the list.
-pub async fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
-    let (links, page) = take_deleted(&core.edge_links, &core.history, record, &destination.id);
-    let Ok(context) = EdgeContext::for_destination(destination.clone()) else { return };
-    let keys = clean_up_deleted(&context.admin, &record.object_key, page.as_deref(), &links, |key| {
-        let context = &context;
-        async move { context.delete(&key).await }
-    })
-    .await;
-    tauri::async_runtime::spawn(async move { forget_quietly(&context.admin, &keys).await });
-}
-
-/// A record in the Trash went for good (Delete for Good, Empty Trash, or
-/// the Trash's own clean-up of one whose object is gone): the same as
-/// `record_deleted`, all in the background. Moving to the Trash keeps the
-/// counts, since the record can be restored. Call it once the history
-/// entries that went with it are deleted, so a gallery whose files all
-/// went together forgets its page.
-pub fn trashed_record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
+/// A record's file was deleted (Library, Delete After, the local API), or
+/// a record in the Trash went for good (Delete for Good, Empty Trash, or
+/// the Trash's own clean-up of one whose object is gone): its own limit
+/// goes (when its key is a limited one), and so do its limited copies,
+/// limit and file, which would otherwise keep serving a deleted file; then
+/// the Worker forgets the record. A pending clean-up (`cleanups`), saved
+/// first and run in the background, so the delete never waits on it and
+/// one the Worker couldn't take runs again at the next launch. The
+/// record's links leave the list. Moving to the Trash keeps the counts,
+/// since the record can be restored. Call it once the history entries
+/// that went with it are deleted, so a gallery whose files all went
+/// together forgets its page.
+pub fn record_deleted(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig) {
     if destination.edge.is_none() {
         return;
     }
     let (links, page) = take_deleted(&core.edge_links, &core.history, record, &destination.id);
-    let (record_key, destination) = (record.object_key.clone(), destination.clone());
-    tauri::async_runtime::spawn(async move {
-        let Ok(context) = EdgeContext::for_destination(destination) else { return };
-        let keys = clean_up_deleted(&context.admin, &record_key, page.as_deref(), &links, |key| {
-            let context = &context;
-            async move { context.delete(&key).await }
-        })
-        .await;
-        forget_quietly(&context.admin, &keys).await;
-    });
-}
-
-/// Closes limited copies like Close does, best effort: each one's limit is
-/// taken away and the copy deleted (also when the limit couldn't be, so a
-/// thrown away file can't be downloaded through it), then the Worker
-/// forgets their keys. Failures only go to the log.
-pub async fn close_copies<D, F>(admin: &Admin, copies: &[EdgeLink], delete: D)
-where
-    D: Fn(String) -> F,
-    F: Future<Output = ()>,
-{
-    let copies: Vec<&EdgeLink> = copies.iter().filter(|link| link.kind == LinkKind::Limit).collect();
-    for copy in &copies {
-        if let Err(error) = admin.delete_limit(&copy.key).await {
-            log::info!("Could not take away the download limit of {}: {error}", copy.key);
-        }
-        delete(copy.key.clone()).await;
-    }
-    let keys: Vec<String> = copies.iter().map(|copy| copy.key.clone()).collect();
-    forget_quietly(admin, &keys).await;
+    super::cleanups::start(core, super::cleanups::Cleanup::new(&destination.id, &record.id, &record.object_key, page, links, true));
 }
 
 /// Records moved to the Trash: their counts stay (they can be restored),
-/// but their limited copies are closed in the background and leave the
-/// list, so a file the user threw away can't still be downloaded through
-/// one. A restored record has none.
+/// but their limited copies are closed like Close does (each one's limit
+/// taken away and the copy deleted, then the Worker forgets their keys)
+/// and leave the list, so a file the user threw away can't still be
+/// downloaded through one. A pending clean-up per record, like
+/// `record_deleted`. A restored record has none.
 pub fn records_trashed(core: &SharedCore, records: &[UploadRecord], destination: &DestinationConfig) {
     if destination.edge.is_none() {
         return;
     }
-    let copies: Vec<EdgeLink> = records.iter().flat_map(|record| core.edge_links.remove_limited(&record.id)).collect();
-    if copies.is_empty() {
-        return;
+    for record in records {
+        let copies = core.edge_links.remove_limited(&record.id);
+        if !copies.is_empty() {
+            super::cleanups::start(core, super::cleanups::Cleanup::new(&destination.id, &record.id, &record.object_key, None, copies, false));
+        }
     }
-    let destination = destination.clone();
-    tauri::async_runtime::spawn(async move {
-        let context = match EdgeContext::for_destination(destination) {
-            Ok(context) => context,
-            Err(error) => return log::info!("Could not close the limited copies of a trashed file: {error}"),
-        };
-        close_copies(&context.admin, &copies, |key| {
-            let context = &context;
-            async move { context.delete(&key).await }
-        })
-        .await;
-    });
 }
 
 /// The record's links, out of the list, and its share page when the
@@ -817,36 +748,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deleting_sends_forget_after_the_limits() {
-        let (base, log) = serve(forgetting(200)).await;
-        let admin = Admin::new(&base, "edge_test-key").unwrap();
-        let links = vec![link("R", LinkKind::Limit, "aktar-limited/a/x.png", None), link("R", LinkKind::Signed, "aktar-limited/own/x.png", Some("p.s"))];
-        let deleted = Mutex::new(Vec::new());
-        let keys = clean_up_deleted(&admin, "aktar-limited/own/x.png", Some("p/abc.html"), &links, |key| {
-            deleted.lock().unwrap().push(key);
-            async {}
-        })
-        .await;
-        forget_quietly(&admin, &keys).await;
-        assert_eq!(*deleted.lock().unwrap(), vec!["aktar-limited/a/x.png".to_string()]);
-        let sent = requests(&log);
-        let routes: Vec<(String, String)> = sent.iter().map(|request| (request.method.clone(), request.target.clone())).collect();
-        assert_eq!(routes.len(), 3, "{routes:?}");
-        assert!(routes[0].0 == "DELETE" && routes[0].1.ends_with("limits?key=aktar-limited%2Fown%2Fx.png"), "{routes:?}");
-        assert!(routes[1].0 == "DELETE" && routes[1].1.ends_with("limits?key=aktar-limited%2Fa%2Fx.png"), "{routes:?}");
-        assert_eq!(sent[2].path(), "/_aktar/v1/admin/forget");
-        assert_eq!(sent[2].json(), serde_json::json!({ "keys": ["aktar-limited/own/x.png", "p/abc.html", "aktar-limited/a/x.png"] }));
-        // A record without a limit or copies only sends forget.
-        let (base, log) = serve(forgetting(200)).await;
-        let admin = Admin::new(&base, "edge_test-key").unwrap();
-        let keys = clean_up_deleted(&admin, "2026/y.png", None, &[], |_| async {}).await;
-        forget_quietly(&admin, &keys).await;
-        let sent = requests(&log);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].json(), serde_json::json!({ "keys": ["2026/y.png"] }));
-    }
-
-    #[tokio::test]
     async fn forget_goes_in_batches_of_100() {
         let (base, log) = serve(forgetting(200)).await;
         let admin = Admin::new(&base, "edge_test-key").unwrap();
@@ -869,8 +770,7 @@ mod tests {
             assert!(admin.forget(&["2026/x.png".to_string()]).await.is_err());
             // Deleting and closing still go through.
             let deleted = AtomicBool::new(false);
-            let keys = clean_up_deleted(&admin, "aktar-limited/own/x.png", None, &[], |_| async {}).await;
-            forget_quietly(&admin, &keys).await;
+            forget_quietly(&admin, &["aktar-limited/own/x.png".to_string()]).await;
             close_limited(&admin, "aktar-limited/a/x.png", || async { deleted.store(true, Ordering::SeqCst) }).await.unwrap();
             assert!(deleted.load(Ordering::SeqCst));
             assert_eq!(requests(&log).iter().filter(|request| request.path() == "/_aktar/v1/admin/forget").count(), 3);
@@ -917,42 +817,6 @@ mod tests {
         assert_eq!(LinkStore::load(&directory).for_record("R").len(), 1);
         assert!(store.remove_limited("R").is_empty());
         let _ = std::fs::remove_dir_all(&directory);
-    }
-
-    #[tokio::test]
-    async fn a_trashed_record_closes_its_copies_and_forgets_only_them() {
-        let (base, log) = serve(forgetting(200)).await;
-        let admin = Admin::new(&base, "edge_test-key").unwrap();
-        let copies = vec![
-            link("R", LinkKind::Limit, "aktar-limited/a/x.png", None),
-            link("R", LinkKind::Signed, "2026/x.png", Some("p.s")),
-            link("R", LinkKind::Limit, "aktar-limited/b/x.png", None),
-        ];
-        let deleted = Mutex::new(Vec::new());
-        close_copies(&admin, &copies, |key| {
-            deleted.lock().unwrap().push(key);
-            async {}
-        })
-        .await;
-        assert_eq!(*deleted.lock().unwrap(), vec!["aktar-limited/a/x.png".to_string(), "aktar-limited/b/x.png".to_string()]);
-        let sent = requests(&log);
-        assert_eq!(sent.len(), 3);
-        assert!(sent[0].method == "DELETE" && sent[0].target.ends_with("limits?key=aktar-limited%2Fa%2Fx.png"), "{}", sent[0].target);
-        assert!(sent[1].method == "DELETE" && sent[1].target.ends_with("limits?key=aktar-limited%2Fb%2Fx.png"), "{}", sent[1].target);
-        // The record's own key isn't forgotten: it can be restored.
-        assert_eq!(sent[2].json(), serde_json::json!({ "keys": ["aktar-limited/a/x.png", "aktar-limited/b/x.png"] }));
-        // A limit that can't be taken away still deletes the copy.
-        let (base, log) = serve(|_: &crate::storage::test_server::Request| Reply::json(500, r#"{"error":"D1 is down"}"#)).await;
-        let admin = Admin::new(&base, "edge_test-key").unwrap();
-        let deleted = AtomicBool::new(false);
-        close_copies(&admin, &copies[..1], |_| async { deleted.store(true, Ordering::SeqCst) }).await;
-        assert!(deleted.load(Ordering::SeqCst));
-        assert_eq!(requests(&log).len(), 2);
-        // No copies send nothing.
-        let (base, log) = serve(forgetting(200)).await;
-        let admin = Admin::new(&base, "edge_test-key").unwrap();
-        close_copies(&admin, &copies[1..2], |_| async {}).await;
-        assert!(requests(&log).is_empty());
     }
 
     fn link(record: &str, kind: LinkKind, key: &str, token: Option<&str>) -> EdgeLink {

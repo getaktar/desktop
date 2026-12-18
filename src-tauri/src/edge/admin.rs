@@ -237,6 +237,57 @@ impl Admin {
         Ok(())
     }
 
+    /// `DELETE limits` as a step of a pending clean-up (docs/aktar-edge.md,
+    /// "Pending clean-ups"): whether it's done, see `cleanup_step`.
+    pub async fn delete_limit_step(&self, key: &str) -> bool {
+        let route = format!("limits?key={}", super::encode_component(key));
+        self.cleanup_step(reqwest::Method::DELETE, &route, None).await
+    }
+
+    /// `POST forget` as a step of a pending clean-up, every batch tried:
+    /// whether all of them are done. No keys, no request.
+    pub async fn forget_step(&self, keys: &[String]) -> bool {
+        let keys: Vec<&String> = keys.iter().filter(|key| !key.is_empty()).collect();
+        let mut done = true;
+        for chunk in keys.chunks(FORGET_BATCH) {
+            done &= self.cleanup_step(reqwest::Method::POST, "forget", Some(json!({ "keys": chunk }))).await;
+        }
+        done
+    }
+
+    /// One clean-up request. Undone (false, tried again at the next launch)
+    /// when the Worker can't be reached: no answer, an answer that isn't
+    /// the Worker's JSON, or a 5xx. A 4xx (a refused key, the 404 of a
+    /// Worker made before `forget`) is final, since trying again can't
+    /// change it, so it counts as done like a 2xx.
+    async fn cleanup_step(&self, method: reqwest::Method, route: &str, body: Option<Value>) -> bool {
+        let name = route.split('?').next().unwrap_or(route).to_string();
+        let mut request = self.client.request(method, format!("{}/_aktar/v1/admin/{route}", self.base)).bearer_auth(&self.key);
+        if let Some(body) = body {
+            request = request.header("Content-Type", "application/json").body(body.to_string());
+        }
+        let answer = match request.send().await {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                response.bytes().await.ok().map(|bytes| (status, bytes))
+            }
+            Err(_) => None,
+        };
+        let Some((status, bytes)) = answer else {
+            log::info!("Edge clean-up: no answer to {name}, tried again at the next launch");
+            return false;
+        };
+        let from_edge = serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| value.is_object());
+        if !from_edge || status >= 500 {
+            log::info!("Edge clean-up: {name} answered {status}, tried again at the next launch");
+            return false;
+        }
+        if status >= 400 {
+            log::info!("Edge clean-up: {name} answered {status}, not tried again");
+        }
+        true
+    }
+
     /// Closes a long private link (E3): it answers 410 from then on.
     pub async fn revoke(&self, token: &str) -> Result<(), String> {
         self.send(reqwest::Method::POST, "links/revoke", Some(json!({ "token": token }))).await.map(|_| ())

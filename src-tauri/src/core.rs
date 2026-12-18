@@ -97,6 +97,8 @@ pub struct Core {
     pub edge_events: crate::edge::events::EventState,
     /// Aktar Edge: the limited and long links made on this PC.
     pub edge_links: crate::edge::links::LinkStore,
+    /// Aktar Edge: clean-ups of deleted or trashed records not finished yet.
+    pub edge_cleanups: crate::edge::cleanups::CleanupStore,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -144,6 +146,7 @@ impl Core {
             link_health,
             edge_events: crate::edge::events::EventState::load(&local_data_dir),
             edge_links: crate::edge::links::LinkStore::load(&local_data_dir),
+            edge_cleanups: crate::edge::cleanups::CleanupStore::load(&local_data_dir),
         }))
     }
 

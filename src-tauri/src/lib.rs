@@ -601,6 +601,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // Aktar Edge's events, as notifications (the Mac repo's
     // docs/aktar-edge.md, E1): at start and every 15 minutes.
     edge::events::schedule(&core);
+    // Edge clean-ups an earlier run couldn't finish (docs/aktar-edge.md,
+    // "Pending clean-ups").
+    edge::cleanups::resume(&core);
     // Widgets (docs/checks-and-extras.md, part 6): the Store package only.
     widgets::start(&core);
 
