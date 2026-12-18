@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 
 import { api, type DestinationConfig, type EdgeRecordLinks, type UploadRecord } from "./api";
-import { ownLinkLimited, ownLinkUsedUp } from "./usedUp";
+import { ownLinkLimited, ownLinkUsedUp, parseUsedUp, prunedUsedUp, USED_UP_STORAGE_KEY } from "./usedUp";
 
 /** One `edge_record_links` call per record at a time: the Edge links
  * section and the link row ask together when the details open. */
@@ -19,14 +19,51 @@ export function recordLinks(recordId: string): Promise<EdgeRecordLinks> {
   return pending;
 }
 
-/** Records whose own limited link was last seen used up, for menus built
- * on a click (the row's and the side panel's More menu), which can't wait
- * for an answer: unknown keeps today's menu. */
-const seenUsedUp = new Set<string>();
+/** Records whose own limited link was seen used up, for menus built on a
+ * click (the row's and the side panel's More menu), which can't wait for an
+ * answer: unknown keeps today's menu. Kept in localStorage, which every
+ * window reads, so they stay used up after a relaunch (a used-up link never
+ * opens again) until the record is deleted for good. */
+let cache: { raw: string | null; ids: Set<string> } = { raw: null, ids: new Set() };
 
-/** Whether the record's own limited link was seen used up in this window (the Library details or the panel's recent row). */
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function seenUsedUp(): Set<string> {
+  const raw = storage()?.getItem(USED_UP_STORAGE_KEY) ?? null;
+  if (raw !== cache.raw) cache = { raw, ids: new Set(parseUsedUp(raw)) };
+  return cache.ids;
+}
+
+function keepUsedUp(ids: string[]) {
+  try {
+    storage()?.setItem(USED_UP_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // A full or missing store keeps this launch's answers only.
+  }
+}
+
+/** Whether the record's own limited link was seen used up, in any window or an earlier launch. */
 export function ownLinkSeenUsedUp(recordId: string): boolean {
-  return seenUsedUp.has(recordId);
+  return seenUsedUp().has(recordId);
+}
+
+function markUsedUp(recordId: string) {
+  const ids = seenUsedUp();
+  if (!ids.has(recordId)) keepUsedUp([...ids, recordId]);
+}
+
+/** Drops the records that are gone from history (deleted for good). Call
+ * with the whole history once it has loaded. */
+export function forgetGoneUsedUp(records: readonly { id: string }[]) {
+  const ids = [...seenUsedUp()];
+  const kept = prunedUsedUp(ids, new Set(records.map((record) => record.id)));
+  if (kept.length !== ids.length) keepUsedUp(kept);
 }
 
 /** Whether the upload's own limited link (Upload with a Download Limit) is
@@ -37,13 +74,14 @@ export function useOwnLinkUsedUp(record: UploadRecord | null, destinations: Dest
   const id = record?.id ?? null;
   const [usedUp, setUsedUp] = useState<{ id: string; value: boolean } | null>(null);
   useEffect(() => {
-    if (!limited || !id) return;
+    // Seen used up already: it stays so, no need to ask.
+    if (!limited || !id || ownLinkSeenUsedUp(id)) return;
     let current = true;
     recordLinks(id)
       .then((links) => {
-        const value = ownLinkUsedUp(links);
-        if (value) seenUsedUp.add(id);
-        else seenUsedUp.delete(id);
+        // A used-up link never opens again, so a later answer doesn't undo it.
+        const value = ownLinkUsedUp(links) || ownLinkSeenUsedUp(id);
+        if (value) markUsedUp(id);
         if (current) setUsedUp({ id, value });
       })
       .catch(() => {});
@@ -51,5 +89,5 @@ export function useOwnLinkUsedUp(record: UploadRecord | null, destinations: Dest
       current = false;
     };
   }, [id, limited, version]);
-  return limited && usedUp?.id === id && usedUp.value;
+  return limited && ((usedUp?.id === id && usedUp.value) || (!!id && ownLinkSeenUsedUp(id)));
 }

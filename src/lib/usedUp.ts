@@ -34,3 +34,25 @@ export function goesToTrash(record: { destinationId: string; objectKey: string }
   const destination = destinations.find((candidate) => candidate.id === record.destinationId);
   return destination !== undefined && destination.trash !== false;
 }
+
+/** Where the records whose own limited link was seen used up are kept
+ * (localStorage, which the Library and the panel windows share), so they
+ * stay used up after a relaunch: a used-up link never opens again. */
+export const USED_UP_STORAGE_KEY = "aktar.edge.usedUp";
+
+/** The record IDs kept under `USED_UP_STORAGE_KEY`; nothing readable is none. */
+export function parseUsedUp(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The kept IDs without the records that are gone from history (deleted
+ * for good), or the same list when none is. */
+export function prunedUsedUp(ids: readonly string[], existing: ReadonlySet<string>): string[] {
+  return ids.filter((id) => existing.has(id));
+}

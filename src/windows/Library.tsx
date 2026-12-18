@@ -36,7 +36,7 @@ import { StatisticsView } from "./library/StatisticsView";
 import { TrashView } from "./library/TrashView";
 import { SyncStatusButton } from "./library/SyncStatusButton";
 import { useLinkHealth } from "../lib/linkHealth";
-import { ownLinkSeenUsedUp } from "../lib/ownLink";
+import { forgetGoneUsedUp, ownLinkSeenUsedUp } from "../lib/ownLink";
 import { withoutUsedUp } from "../lib/usedUp";
 import { GlobalLayouts } from "./library/GlobalLayouts";
 import { historyLayouts, layoutForDigit, sidebarless, useLibraryLayout, type LibraryLayout } from "./library/layouts";
@@ -71,6 +71,11 @@ export default function Library() {
   const [source, setSource] = useState<Source>({ kind: "history", filter: null });
   const [overview] = useLibraryOverview();
   const [records] = useHistory();
+  // Records deleted for good leave the kept used-up list (an empty list is
+  // also what shows before history loads, so it keeps the list).
+  useEffect(() => {
+    if (records.length > 0) forgetGoneUsedUp(records);
+  }, [records]);
   const [jobs] = useJobs();
   const [requests] = useRequests();
   const [settings] = useSettings();

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { goesToTrash, ownLinkLimited, ownLinkUsedUp, withoutUsedUp } from "./usedUp.ts";
+import { goesToTrash, ownLinkLimited, ownLinkUsedUp, parseUsedUp, prunedUsedUp, withoutUsedUp } from "./usedUp.ts";
 
 const destinations = [
   { id: "r2", edge: { url: "https://files.example.com", mode: "route" } },
@@ -42,4 +42,13 @@ test("a limited upload is deleted for good, not moved to the trash", () => {
   assert.equal(goesToTrash({ destinationId: "r2", objectKey: "aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/a.png" }, withTrash), false);
   assert.equal(goesToTrash({ destinationId: "b2", objectKey: "2026/a.png" }, withTrash), false);
   assert.equal(goesToTrash({ destinationId: "removed", objectKey: "2026/a.png" }, withTrash), false);
+});
+
+test("the used-up list reads back what was kept and drops records deleted for good", () => {
+  assert.deepEqual(parseUsedUp(JSON.stringify(["a", "b"])), ["a", "b"]);
+  assert.deepEqual(parseUsedUp(null), []);
+  assert.deepEqual(parseUsedUp("not json"), []);
+  assert.deepEqual(parseUsedUp(JSON.stringify({ a: 1 })), []);
+  assert.deepEqual(parseUsedUp(JSON.stringify(["a", 2, null])), ["a"]);
+  assert.deepEqual(prunedUsedUp(["a", "b", "c"], new Set(["a", "c", "d"])), ["a", "c"]);
 });
