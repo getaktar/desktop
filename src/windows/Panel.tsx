@@ -110,6 +110,7 @@ import { recordingApi, useRecordingStatus, videoLength } from "../lib/recording"
 import aktarMark from "../assets/aktar-mark.png";
 import { MiddleText } from "../components/MiddleText";
 import { useOwnLinkUsedUp } from "../lib/ownLink";
+import { goesToTrash } from "../lib/usedUp";
 import { dialogSubmit } from "../lib/forms";
 
 export default function Panel() {
@@ -1410,7 +1411,7 @@ function RecentRow({
       <ConfirmDialog
         open={confirmingDelete}
         title={t("Delete “{0}” from {1}?", record.localFilename, record.destinationName)}
-        message={deleteMessage(1, destinations.some((d) => d.id === record.destinationId && d.trash !== false), t)}
+        message={deleteMessage(1, goesToTrash(record, destinations), t)}
         confirmLabel={t("Delete Remote File")}
         destructive
         onCancel={() => setConfirmingDelete(false)}

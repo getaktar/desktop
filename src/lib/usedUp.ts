@@ -24,3 +24,13 @@ export function ownLinkUsedUp(links: { own: { state: string } | null } | null | 
 export function withoutUsedUp<T extends { id: string }>(records: readonly T[], seenUsedUp: (id: string) => boolean): T[] {
   return records.filter((record) => !seenUsedUp(record.id));
 }
+
+/** Whether deleting the record moves its file to its destination's trash
+ * (`usesTrash`, Trash on unless turned off). A limited upload doesn't: in
+ * the trash its file would sit at a key the Worker serves without the
+ * limit, so it's deleted for good and its limit closed. */
+export function goesToTrash(record: { destinationId: string; objectKey: string }, destinations: readonly { id: string; trash?: unknown }[]): boolean {
+  if (record.objectKey.startsWith(LIMITED_PREFIX)) return false;
+  const destination = destinations.find((candidate) => candidate.id === record.destinationId);
+  return destination !== undefined && destination.trash !== false;
+}

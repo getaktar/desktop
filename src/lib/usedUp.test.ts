@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ownLinkLimited, ownLinkUsedUp, withoutUsedUp } from "./usedUp.ts";
+import { goesToTrash, ownLinkLimited, ownLinkUsedUp, withoutUsedUp } from "./usedUp.ts";
 
 const destinations = [
   { id: "r2", edge: { url: "https://files.example.com", mode: "route" } },
@@ -34,4 +34,12 @@ test("bulk copy skips only the records known to be used up", () => {
   assert.deepEqual(withoutUsedUp(records, (id) => seen.has(id)), [{ id: "a" }, { id: "c" }]);
   assert.deepEqual(withoutUsedUp(records, () => false), records);
   assert.deepEqual(withoutUsedUp(records, () => true), []);
+});
+
+test("a limited upload is deleted for good, not moved to the trash", () => {
+  const withTrash = [{ id: "r2" }, { id: "b2", trash: false }];
+  assert.equal(goesToTrash({ destinationId: "r2", objectKey: "2026/a.png" }, withTrash), true);
+  assert.equal(goesToTrash({ destinationId: "r2", objectKey: "aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/a.png" }, withTrash), false);
+  assert.equal(goesToTrash({ destinationId: "b2", objectKey: "2026/a.png" }, withTrash), false);
+  assert.equal(goesToTrash({ destinationId: "removed", objectKey: "2026/a.png" }, withTrash), false);
 });

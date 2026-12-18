@@ -3491,6 +3491,14 @@ async fn delete_record(core: &SharedCore, record_id: &str, clean_up_short_links:
     result
 }
 
+/// Whether deleting `record` moves its file to the destination's trash. A
+/// limited upload (docs/aktar-edge.md, E2) doesn't: in the trash its file
+/// would sit at a key the Worker serves without the limit, so it's deleted
+/// for good and its limit closed, as on the Mac.
+pub(crate) fn goes_to_trash(record: &UploadRecord, destination: &DestinationConfig) -> bool {
+    destination.uses_trash() && !crate::trash::is_trash_key(&record.object_key) && !crate::edge::links::is_limited_key(&record.object_key) && record.edge_limit.is_none()
+}
+
 async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_links: bool, to_trash: bool) -> Result<(), Failure> {
     let Some(record) = core.history.get(record_id) else { return Ok(()) };
     let destination = core
@@ -3520,7 +3528,7 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
                     core.notify(events::HISTORY_CHANGED);
                     return Ok(());
                 }
-                if to_trash && destination.uses_trash() && !crate::trash::is_trash_key(&record.object_key) {
+                if to_trash && goes_to_trash(&record, &destination) {
                     crate::trash::move_to_trash(core, &record, &destination, &storage, crate::util::now_millis()).await?;
                     return Ok(());
                 }
@@ -3640,6 +3648,22 @@ mod tests {
             copied_text: "https://s.example.com/x".into(),
             file_url: file_url.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn a_limited_upload_skips_the_trash() {
+        let destination = destination("D", "https://files.example.com", "https://s3.example.com");
+        assert!(destination.uses_trash());
+        let mut record = crate::history::test_record("a.png", "image/png");
+        record.object_key = "2026/a.png".into();
+        assert!(goes_to_trash(&record, &destination));
+        record.object_key = ".aktar-trash/2026-12-18/2026/a.png".into();
+        assert!(!goes_to_trash(&record, &destination));
+        record.object_key = "aktar-limited/b7Hc2Jk9LmN4pQ6rS8tU0v/a.png".into();
+        assert!(!goes_to_trash(&record, &destination));
+        record.object_key = "2026/a.png".into();
+        record.edge_limit = Some(1);
+        assert!(!goes_to_trash(&record, &destination));
     }
 
     #[test]

@@ -60,7 +60,6 @@ import {
   isLimitedKey,
   presetCapabilities,
   temporaryLinkDurations,
-  usesTrash,
   type DestinationConfig,
   type Job,
   type MirrorCopy,
@@ -89,7 +88,7 @@ import { ShortLinkSection } from "./ShortLinkSection";
 import { EdgeViewsSection } from "./EdgeViews";
 import { EdgeLinksSection } from "./EdgeLinks";
 import { ownLinkSeenUsedUp, useOwnLinkUsedUp } from "../../lib/ownLink";
-import { withoutUsedUp } from "../../lib/usedUp";
+import { goesToTrash, withoutUsedUp } from "../../lib/usedUp";
 import { EdgeFeedbackSection } from "./EdgeFeedback";
 import { LimitedLinkDialog, UntilDateDialog } from "../../components/EdgeLinkDialogs";
 import { HistoryLayouts } from "./HistoryLayouts";
@@ -879,11 +878,9 @@ export function HistoryView({
         message={[
           deleteMessage(
             pendingDeletion.length,
-            // To the trash only when every one's destination keeps one.
-            pendingDeletion.every((record) => {
-              const destination = destinations.find((destination) => destination.id === record.destinationId);
-              return destination !== undefined && usesTrash(destination);
-            }),
+            // To the trash only when every one's destination keeps one and
+            // none is a limited upload, which is deleted for good.
+            pendingDeletion.every((record) => goesToTrash(record, destinations)),
             t,
           ),
           copyNames.length > 0 ? t("Also delete the copies on {0}?", copyNames.join(", ")) : "",
@@ -1449,10 +1446,7 @@ function showLinkError(text: string) {
 }
 
 function allUseTrash(records: UploadRecord[], destinations: DestinationConfig[]) {
-  return records.every((record) => {
-    const destination = destinations.find((candidate) => candidate.id === record.destinationId);
-    return destination !== undefined && usesTrash(destination);
-  });
+  return records.every((record) => goesToTrash(record, destinations));
 }
 
 async function starUploads(targets: UploadRecord[], star: boolean, bulk: BulkActions, t: Translate, onError: (message: string) => void) {
