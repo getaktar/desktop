@@ -37,7 +37,7 @@ label="aktar"
 runs=3
 start_settle=30
 settle=20
-late_settle=75
+late_settle=315
 open_for=3
 out=""
 while [[ $# -gt 0 ]]; do

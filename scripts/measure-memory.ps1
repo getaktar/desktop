@@ -40,7 +40,7 @@ param(
     [int]$Runs = 3,
     [int]$StartSettle = 30,
     [int]$Settle = 20,
-    [int]$LateSettle = 75,
+    [int]$LateSettle = 315,
     [int]$OpenFor = 3,
     # NAME=VALUE pairs separated by ';', set for the app only.
     [string]$AppEnv = '',

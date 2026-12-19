@@ -35,7 +35,8 @@ tables).
    (on the async runtime, like `windows::open`, since creating a webview on
    the main thread deadlocks on Windows), keeps it hidden until its page has
    reported its height (at most 1.5 s), then shows it.
-3. **Release a hidden panel** (`panel.rs`): 60 s after it was hidden, the
+3. **Release a hidden panel** (`panel.rs`): 5 minutes after it was hidden
+   (60 s in the study), the
    panel window is destroyed. Any show or hide in between cancels that (a
    generation counter); it's skipped while the panel's file picker is open.
    With no webview left, WebView2's whole process tree exits.
@@ -47,8 +48,8 @@ tables).
    `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` with wry's own defaults kept):
    `--in-process-gpu` and `--enable-low-end-device-mode`.
 
-For the study, one build switches between these with environment variables
-(`panel::study`, not meant to ship): `AKTAR_STUDY_EAGER_PANEL=1` creates the
+For the study, one build switched between these with environment variables
+(`panel::study`, removed before shipping along with 4 and `webview2-com`): `AKTAR_STUDY_EAGER_PANEL=1` creates the
 panel at launch as before, `AKTAR_STUDY_PANEL_RELEASE_SECS=n` sets the
 release delay (0 = never), `AKTAR_STUDY_SUSPEND_HIDDEN=1` turns on 4.
 
@@ -176,9 +177,10 @@ and the script now uses the monotonic boot clock.
 
 ## Recommendation
 
-Ship 1 + 2 + 3 (split, lazy panel, release), with the release delay at 60 s
-or a little longer, and without the `panel::study` switches and the
-suspend experiment (and then without the `webview2-com` dependency). Don't
+Ship 1 + 2 + 3 (split, lazy panel, release). Decided 2026-12-19: the release
+delay is 5 minutes, so the panel stays instant while someone is actively
+using it and memory goes back down after a break. The `panel::study`
+switches, the suspend experiment and `webview2-com` are removed. Don't
 change WebView2's browser arguments. Device QA before release: tray click
 and double click, Share Once and download limit from the tray, rename and
 password prompts, drag and drop onto a newly created panel, the first launch

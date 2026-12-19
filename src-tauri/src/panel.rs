@@ -34,7 +34,7 @@ const FIRST_SHOW_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long a hidden panel is kept before its window is destroyed. Opening
 /// it again within this time is instant; after it, the window is created
 /// again (a few hundred milliseconds).
-const RELEASE_AFTER: Duration = Duration::from_secs(60);
+const RELEASE_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// A popup by the tray icon that closes when the user clicks elsewhere, on
 /// Windows. Linux tray icons don't report clicks or where they are (the
@@ -63,40 +63,6 @@ pub struct PanelState {
     /// Bumped by every show and hide, so a release timer started by a hide
     /// is cancelled by anything that happens after it.
     generation: AtomicU64,
-}
-
-/// Memory study switches (docs/memory-usage.md); not meant to ship.
-pub mod study {
-    use std::sync::OnceLock;
-    use std::time::Duration;
-
-    fn flag(name: &str) -> bool {
-        std::env::var_os(name).is_some_and(|value| value == "1")
-    }
-
-    /// `AKTAR_STUDY_EAGER_PANEL=1`: create the panel at launch, as before.
-    pub fn eager_panel() -> bool {
-        static VALUE: OnceLock<bool> = OnceLock::new();
-        *VALUE.get_or_init(|| flag("AKTAR_STUDY_EAGER_PANEL"))
-    }
-
-    /// `AKTAR_STUDY_PANEL_RELEASE_SECS=<n>`: destroy a hidden panel after n
-    /// seconds; 0 keeps it forever.
-    pub fn release_after(default: Duration) -> Option<Duration> {
-        static VALUE: OnceLock<Option<Duration>> = OnceLock::new();
-        *VALUE.get_or_init(|| match std::env::var("AKTAR_STUDY_PANEL_RELEASE_SECS").ok().and_then(|value| value.parse::<u64>().ok()) {
-            Some(0) => None,
-            Some(seconds) => Some(Duration::from_secs(seconds)),
-            None => Some(default),
-        })
-    }
-
-    /// `AKTAR_STUDY_SUSPEND_HIDDEN=1` (Windows): a hidden panel's WebView2
-    /// is made invisible, asked to use little memory and suspended.
-    pub fn suspend_hidden() -> bool {
-        static VALUE: OnceLock<bool> = OnceLock::new();
-        *VALUE.get_or_init(|| flag("AKTAR_STUDY_SUSPEND_HIDDEN"))
-    }
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -204,9 +170,8 @@ pub fn show(app: &AppHandle) {
     });
 }
 
-/// Creates the panel unless it's there already (at launch with
-/// `study::eager_panel`, or by a show racing this one).
-pub fn create_once(app: &AppHandle) -> tauri::Result<()> {
+/// Creates the panel unless it's there already (a show racing this one).
+fn create_once(app: &AppHandle) -> tauri::Result<()> {
     let state = app.state::<PanelState>();
     let _creating = state.creating.lock().unwrap();
     if window(app).is_none() {
@@ -219,9 +184,6 @@ fn reveal(app: &AppHandle, window: &WebviewWindow) {
     let state = app.state::<PanelState>();
     state.opening.store(false, Ordering::SeqCst);
     state.generation.fetch_add(1, Ordering::SeqCst);
-    if study::suspend_hidden() {
-        set_suspended(window, false);
-    }
     if FLOATING {
         place(app, window);
     }
@@ -255,14 +217,10 @@ pub fn hide(app: &AppHandle) {
     state.opening.store(false, Ordering::SeqCst);
     let Some(window) = window(app) else { return };
     let _ = window.hide();
-    if study::suspend_hidden() {
-        set_suspended(&window, true);
-    }
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    let Some(delay) = study::release_after(RELEASE_AFTER) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(delay).await;
+        tokio::time::sleep(RELEASE_AFTER).await;
         let state = app.state::<PanelState>();
         let _creating = state.creating.lock().unwrap();
         if state.generation.load(Ordering::SeqCst) != generation || state.showing_dialog.load(Ordering::SeqCst) {
@@ -275,37 +233,6 @@ pub fn hide(app: &AppHandle) {
         }
     });
 }
-
-/// WebView2 keeps a hidden window's page running at full size unless told
-/// otherwise; this marks it invisible, lowers its memory target and
-/// suspends its script timers (and undoes all three).
-#[cfg(windows)]
-fn set_suspended(window: &WebviewWindow, suspended: bool) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    };
-    use windows_core::Interface;
-    let _ = window.with_webview(move |webview| unsafe {
-        let controller = webview.controller();
-        let _ = controller.SetIsVisible(!suspended);
-        let Ok(core) = controller.CoreWebView2() else { return };
-        if let Ok(core) = core.cast::<ICoreWebView2_19>() {
-            let level = if suspended { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
-            let _ = core.SetMemoryUsageTargetLevel(level);
-        }
-        if let Ok(core) = core.cast::<ICoreWebView2_3>() {
-            if suspended {
-                let handler = webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
-                let _ = core.TrySuspend(&handler);
-            } else {
-                let _ = core.Resume();
-            }
-        }
-    });
-}
-
-#[cfg(not(windows))]
-fn set_suspended(_window: &WebviewWindow, _suspended: bool) {}
 
 pub fn set_showing_dialog(app: &AppHandle, showing: bool) {
     app.state::<PanelState>().showing_dialog.store(showing, Ordering::SeqCst);
