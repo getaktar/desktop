@@ -381,6 +381,26 @@
         "note": "One region; each extra region costs more.",
         "source": "https://bunny.net/pricing/storage/"
       }
+    },
+    {
+      "id": "gcs",
+      "name": "Google Cloud Storage",
+      "endpoint": "https://storage.googleapis.com",
+      "regions": [],
+      "defaultRegion": "auto",
+      "pathStyle": true,
+      "publicURL": "https://storage.googleapis.com/{bucket}",
+      "lifecycle": false,
+      "publicBuckets": "limited",
+      "docs": "https://cloud.google.com/storage/docs/aws-simple-migration",
+      "price": {
+        "currency": "USD",
+        "unit": "GiB",
+        "perGBMonth": 0.02,
+        "freePlanGB": 5,
+        "note": "Standard storage in us-central1; 5 GB free in us-west1, us-central1 and us-east1.",
+        "source": "https://cloud.google.com/storage/pricing"
+      }
     }
   ],
   "presetPrices": {

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-19
+
+### Added
+
+- Google Cloud Storage in the S3 Service list (Other S3-Compatible): the
+  XML API endpoint with HMAC keys, path-style addressing, region `auto`.
+  Lifecycle rules (Delete after) aren't offered: GCS's XML API wants its
+  own lifecycle format.
+- After Upload webhooks to Slack and Discord post a readable message
+  (`<file name>: <link>`, the short link when there is one) instead of the
+  JSON payload. Recognised by address, like a file request's notify URL.
+
 ## [0.26.0] - 2026-12-18
 
 ### Added

@@ -112,7 +112,7 @@ async fn webhook(core: &SharedCore, url: &str, payload: &serde_json::Value) -> R
         .post(url)
         .header("Content-Type", "application/json")
         .header("User-Agent", format!("Aktar/{}", core.app.package_info().version))
-        .body(payload.to_string())
+        .body(body(url, payload))
         .send()
         .await
         .map_err(|error| error.to_string())?;
@@ -121,6 +121,33 @@ async fn webhook(core: &SharedCore, url: &str, payload: &serde_json::Value) -> R
     } else {
         Err(format!("HTTP {}", response.status().as_u16()))
     }
+}
+
+/// The body for a webhook address: Slack and Discord webhooks get a chat
+/// message (`<file name>: <link>`, the short link when there is one),
+/// recognised the same way as a file request's notify URL
+/// (`request_webhook::kind`); any other address gets the JSON payload.
+pub(crate) fn body(url: &str, payload: &serde_json::Value) -> String {
+    use crate::request_webhook::{kind, Kind};
+    match kind(url.trim()) {
+        Kind::Slack => serde_json::json!({ "text": chat_text(payload) }).to_string(),
+        Kind::Discord => {
+            let text: String = chat_text(payload).chars().take(2000).collect();
+            serde_json::json!({ "content": text }).to_string()
+        }
+        _ => payload.to_string(),
+    }
+}
+
+/// The line a Slack or Discord webhook posts.
+pub(crate) fn chat_text(payload: &serde_json::Value) -> String {
+    let name = payload["file"]["name"].as_str().unwrap_or_default();
+    let link = payload["upload"]["shortUrl"]
+        .as_str()
+        .filter(|short| !short.is_empty())
+        .or_else(|| payload["upload"]["url"].as_str())
+        .unwrap_or_default();
+    format!("{name}: {link}")
 }
 
 /// `.ps1` through PowerShell, anything else (`.bat` and `.cmd` included) run
@@ -205,6 +232,24 @@ mod tests {
         let values = ["https://x.dev/-a.png", "-Force.png", "C:\\Users\\me\\-Force.png", "-Shots"];
         assert_eq!(script_arguments("ps1", values), ["https://x.dev/-a.png", "", "C:\\Users\\me\\-Force.png", ""]);
         assert_eq!(script_arguments("bat", values), values);
+    }
+
+    #[test]
+    fn slack_and_discord_get_a_chat_message() {
+        let payload = serde_json::json!({
+            "event": "upload.succeeded",
+            "file": { "path": "/tmp/shot.png", "name": "shot.png", "size": 10 },
+            "upload": { "key": "a/shot.png", "url": "https://cdn.example.com/a/shot.png", "shortUrl": null },
+        });
+        let slack: serde_json::Value = serde_json::from_str(&body(" https://hooks.slack.com/services/T/B/x ", &payload)).unwrap();
+        assert_eq!(slack, serde_json::json!({ "text": "shot.png: https://cdn.example.com/a/shot.png" }));
+        let mut short = payload.clone();
+        short["upload"]["shortUrl"] = serde_json::json!("https://s.example/x");
+        let discord: serde_json::Value = serde_json::from_str(&body("https://discord.com/api/webhooks/1/abc", &short)).unwrap();
+        assert_eq!(discord, serde_json::json!({ "content": "shot.png: https://s.example/x" }));
+        for other in ["https://discord.com/channels/1", "https://example.com/hook", "https://ntfy.sh/topic"] {
+            assert_eq!(body(other, &payload), payload.to_string(), "{other}");
+        }
     }
 
     #[test]
