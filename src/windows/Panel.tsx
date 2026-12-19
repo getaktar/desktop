@@ -135,15 +135,29 @@ export default function Panel() {
   const [notice, setNotice] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
-  // The window sizes itself to its content.
+  // The window sizes itself to its content. A newly created panel is shown
+  // by its first report (panel.rs), so that one waits until the page has
+  // painted: shown before, the window sits empty until it has.
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    const report = () => api.setPanelHeight(Math.ceil(element.getBoundingClientRect().height));
+    let painted = false;
+    const report = () => {
+      if (painted) api.setPanelHeight(Math.ceil(element.getBoundingClientRect().height));
+    };
     const observer = new ResizeObserver(report);
     observer.observe(element);
-    report();
-    return () => observer.disconnect();
+    // The second frame's callback runs after the first frame was painted.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        painted = true;
+        report();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
 
   useTauriEvent(events.panelShown, () => setNotice(null));

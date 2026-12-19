@@ -133,11 +133,16 @@ pub fn toggle(app: &AppHandle) {
 }
 
 pub fn show(app: &AppHandle) {
+    let state = app.state::<PanelState>();
     if let Some(window) = window(app) {
+        // Created but its page isn't there yet (the second click of a
+        // double-click): it shows itself once it is.
+        if state.opening.load(Ordering::SeqCst) && !window.is_visible().unwrap_or(false) {
+            return;
+        }
         reveal(app, &window);
         return;
     }
-    let state = app.state::<PanelState>();
     // Already being created: it shows itself when it's ready.
     if state.opening.swap(true, Ordering::SeqCst) {
         return;
