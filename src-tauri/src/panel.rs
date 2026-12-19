@@ -225,16 +225,27 @@ pub fn hide(app: &AppHandle) {
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(RELEASE_AFTER).await;
-        let state = app.state::<PanelState>();
-        let _creating = state.creating.lock().unwrap();
-        if state.generation.load(Ordering::SeqCst) != generation || state.showing_dialog.load(Ordering::SeqCst) {
-            return;
-        }
-        if let Some(window) = app.get_webview_window(LABEL) {
-            if !window.is_visible().unwrap_or(false) {
-                let _ = window.destroy();
+        loop {
+            tokio::time::sleep(RELEASE_AFTER).await;
+            let state = app.state::<PanelState>();
+            if state.generation.load(Ordering::SeqCst) != generation {
+                return;
             }
+            // The panel's file picker is still open: try again later, so
+            // the memory still comes back once it's closed.
+            if state.showing_dialog.load(Ordering::SeqCst) {
+                continue;
+            }
+            let _creating = state.creating.lock().unwrap();
+            if state.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if let Some(window) = app.get_webview_window(LABEL) {
+                if !window.is_visible().unwrap_or(false) {
+                    let _ = window.destroy();
+                }
+            }
+            return;
         }
     });
 }

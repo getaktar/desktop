@@ -150,6 +150,15 @@ and the script now uses the monotonic boot clock.
 
 ## Risks of lazy creation and release
 
+Device QA on aktar-win (2026-12-20, release build with 7576da9) measured
+latency to the first frame with content rather than to the window appearing:
+a newly created panel shows its content after about 1.1-1.2 s (the
+0.73-0.81 s above is when the window appeared, before the fix that waits for
+the first paint). With no webview left (idle, or after the panel was
+released), Settings and the Library also start WebView2 from scratch: about
+1.2 s to content, against 0.4 s with the panel alive and 0.5 s on main.
+
+
 - **First open after launch or release is about 0.7 s slower.** Mitigations
   if it feels slow: a longer release delay (5 min), or showing the window
   right away with its background colour instead of waiting for the page.
