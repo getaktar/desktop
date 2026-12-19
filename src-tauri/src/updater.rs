@@ -178,7 +178,8 @@ fn is_idle(core: &SharedCore) -> bool {
         .snapshot()
         .iter()
         .any(|job| matches!(job.state, JobState::Waiting | JobState::Uploading { .. } | JobState::Offline { .. }));
-    // The panel always exists (hidden); every other window only while open.
+    // A hidden panel may still exist for a while; every other window only
+    // while open.
     let window_open = core
         .app
         .webview_windows()

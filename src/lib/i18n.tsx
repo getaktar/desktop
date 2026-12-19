@@ -6,43 +6,29 @@ import { listen } from "@tauri-apps/api/event";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api, events, type AppInfo } from "./api";
-import de from "../locales/de.json";
-import en from "../locales/en.json";
-import es from "../locales/es.json";
-import fr from "../locales/fr.json";
-import ja from "../locales/ja.json";
-import ptBR from "../locales/pt-BR.json";
-import tr from "../locales/tr.json";
-import zhHans from "../locales/zh-Hans.json";
-import zhHant from "../locales/zh-Hant.json";
-import ko from "../locales/ko.json";
-import it from "../locales/it.json";
-import nl from "../locales/nl.json";
-import pl from "../locales/pl.json";
-import ru from "../locales/ru.json";
-import uk from "../locales/uk.json";
-import id from "../locales/id.json";
-import vi from "../locales/vi.json";
+// Only the UI language's table is loaded (each is its own chunk): all
+// seventeen in every window cost each renderer memory for nothing
+// (docs/memory-usage.md).
+const loaders = import.meta.glob<Record<string, string>>("../locales/*.json", { import: "default" });
+const tables: Record<string, Record<string, string>> = {};
 
-const tables: Record<string, Record<string, string>> = {
-  en,
-  tr,
-  de,
-  fr,
-  es,
-  "pt-BR": ptBR,
-  ja,
-  "zh-Hans": zhHans,
-  "zh-Hant": zhHant,
-  ko,
-  it,
-  nl,
-  pl,
-  ru,
-  uk,
-  id,
-  vi,
-};
+async function loadTable(language: string) {
+  if (tables[language]) return;
+  const load = loaders[`../locales/${language}.json`] ?? loaders["../locales/en.json"];
+  tables[language] = await load();
+}
+
+let launchInfo: AppInfo | null = null;
+
+/** Loads the UI language's strings before the first render. */
+export async function loadLanguage() {
+  try {
+    launchInfo = await api.appInfo();
+  } catch {
+    launchInfo = null;
+  }
+  await loadTable(launchInfo?.language ?? "en").catch(() => {});
+}
 
 export type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -57,7 +43,7 @@ interface I18n {
 }
 
 function translator(language: string): Translate {
-  const table = tables[language] ?? tables.en;
+  const table = tables[language] ?? tables.en ?? {};
   return (key, ...args) => {
     let text = table[key] ?? key;
     args.forEach((arg, index) => {
@@ -76,10 +62,16 @@ const I18nContext = createContext<I18n>({
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [info, setInfo] = useState<AppInfo | null>(launchInfo);
 
   const reload = useCallback(() => {
-    api.appInfo().then(setInfo).catch(() => {});
+    api
+      .appInfo()
+      .then(async (next) => {
+        await loadTable(next.language ?? "en").catch(() => {});
+        setInfo(next);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {

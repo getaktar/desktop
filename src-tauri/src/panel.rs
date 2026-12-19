@@ -5,8 +5,15 @@
 //! starts a drag: dragging a file in from File Explorer first activates
 //! Explorer, and closing the panel then would pull the drop target away
 //! before the file arrives.
+//!
+//! The window (and with it a whole WebView2 or WebKit process tree) only
+//! exists while it's needed: it's created the first time the panel is
+//! shown, and destroyed once it has been hidden for a while (see
+//! docs/memory-usage.md). Everything that shows the panel goes through
+//! `show`, which creates it when it's missing; its page reads whatever is
+//! waiting for it (names, passwords, Share Once) when it loads.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -21,6 +28,13 @@ pub const LABEL: &str = "panel";
 const WIDTH: f64 = 340.0;
 const MARGIN: f64 = 12.0;
 const DEFAULT_HEIGHT: f64 = 420.0;
+/// A new panel is shown once its page has reported its height (so it
+/// doesn't flash empty at the default size), or after this at the latest.
+const FIRST_SHOW_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long a hidden panel is kept before its window is destroyed. Opening
+/// it again within this time is instant; after it, the window is created
+/// again (a few hundred milliseconds).
+const RELEASE_AFTER: Duration = Duration::from_secs(60);
 
 /// A popup by the tray icon that closes when the user clicks elsewhere, on
 /// Windows. Linux tray icons don't report clicks or where they are (the
@@ -42,6 +56,47 @@ pub struct PanelState {
     /// window is placed from this and the target monitor's scale, not from
     /// its current physical size, which belongs to the monitor it was on.
     height: Mutex<Option<f64>>,
+    /// Set while a new panel window's page is loading, until it's shown.
+    opening: AtomicBool,
+    /// Serializes creating the window.
+    creating: Mutex<()>,
+    /// Bumped by every show and hide, so a release timer started by a hide
+    /// is cancelled by anything that happens after it.
+    generation: AtomicU64,
+}
+
+/// Memory study switches (docs/memory-usage.md); not meant to ship.
+pub mod study {
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    fn flag(name: &str) -> bool {
+        std::env::var_os(name).is_some_and(|value| value == "1")
+    }
+
+    /// `AKTAR_STUDY_EAGER_PANEL=1`: create the panel at launch, as before.
+    pub fn eager_panel() -> bool {
+        static VALUE: OnceLock<bool> = OnceLock::new();
+        *VALUE.get_or_init(|| flag("AKTAR_STUDY_EAGER_PANEL"))
+    }
+
+    /// `AKTAR_STUDY_PANEL_RELEASE_SECS=<n>`: destroy a hidden panel after n
+    /// seconds; 0 keeps it forever.
+    pub fn release_after(default: Duration) -> Option<Duration> {
+        static VALUE: OnceLock<Option<Duration>> = OnceLock::new();
+        *VALUE.get_or_init(|| match std::env::var("AKTAR_STUDY_PANEL_RELEASE_SECS").ok().and_then(|value| value.parse::<u64>().ok()) {
+            Some(0) => None,
+            Some(seconds) => Some(Duration::from_secs(seconds)),
+            None => Some(default),
+        })
+    }
+
+    /// `AKTAR_STUDY_SUSPEND_HIDDEN=1` (Windows): a hidden panel's WebView2
+    /// is made invisible, asked to use little memory and suspended.
+    pub fn suspend_hidden() -> bool {
+        static VALUE: OnceLock<bool> = OnceLock::new();
+        *VALUE.get_or_init(|| flag("AKTAR_STUDY_SUSPEND_HIDDEN"))
+    }
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -79,7 +134,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                     }
                 }
             }
-            // Alt+F4 hides the panel; it's created once and reused.
+            // Alt+F4 hides the panel (destroyed later, see `hide`).
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 hide(&handle);
@@ -95,7 +150,10 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 pub fn remember_tray_rect(app: &AppHandle, rect: Rect) {
-    let scale = window(app).and_then(|window| window.scale_factor().ok()).unwrap_or(1.0);
+    let scale = window(app)
+        .and_then(|window| window.scale_factor().ok())
+        .or_else(|| app.primary_monitor().ok().flatten().map(|monitor| monitor.scale_factor()))
+        .unwrap_or(1.0);
     let position = rect.position.to_physical::<f64>(scale);
     let size = rect.size.to_physical::<f64>(scale);
     *app.state::<PanelState>().tray_rect.lock().unwrap() = Some((position, size));
@@ -109,9 +167,63 @@ pub fn toggle(app: &AppHandle) {
 }
 
 pub fn show(app: &AppHandle) {
-    let Some(window) = window(app) else { return };
+    if let Some(window) = window(app) {
+        reveal(app, &window);
+        return;
+    }
+    let state = app.state::<PanelState>();
+    // Already being created: it shows itself when it's ready.
+    if state.opening.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    // Creating a webview from the main thread (the tray handler, a sync
+    // command) deadlocks on Windows, so it's made on the async runtime.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = create_once(&app) {
+            log::error!("Could not open the panel: {error}");
+            app.state::<PanelState>().opening.store(false, Ordering::SeqCst);
+            return;
+        }
+        // Hidden before it was even there (another window opened): it's
+        // released like any hidden panel.
+        if !app.state::<PanelState>().opening.load(Ordering::SeqCst) {
+            if window(&app).is_some_and(|window| !window.is_visible().unwrap_or(false)) {
+                hide(&app);
+            }
+            return;
+        }
+        tokio::time::sleep(FIRST_SHOW_TIMEOUT).await;
+        // The page never reported its height: show it anyway.
+        if app.state::<PanelState>().opening.load(Ordering::SeqCst) {
+            if let Some(window) = window(&app) {
+                reveal(&app, &window);
+            }
+        }
+    });
+}
+
+/// Creates the panel unless it's there already (at launch with
+/// `study::eager_panel`, or by a show racing this one).
+pub fn create_once(app: &AppHandle) -> tauri::Result<()> {
+    let state = app.state::<PanelState>();
+    let _creating = state.creating.lock().unwrap();
+    if window(app).is_none() {
+        create(app)?;
+    }
+    Ok(())
+}
+
+fn reveal(app: &AppHandle, window: &WebviewWindow) {
+    let state = app.state::<PanelState>();
+    state.opening.store(false, Ordering::SeqCst);
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    if study::suspend_hidden() {
+        set_suspended(window, false);
+    }
     if FLOATING {
-        place(app, &window);
+        place(app, window);
     }
     let _ = window.show();
     let _ = window.unminimize();
@@ -138,10 +250,62 @@ pub fn show(app: &AppHandle) {
 }
 
 pub fn hide(app: &AppHandle) {
-    if let Some(window) = window(app) {
-        let _ = window.hide();
+    let state = app.state::<PanelState>();
+    // A panel still loading stays hidden.
+    state.opening.store(false, Ordering::SeqCst);
+    let Some(window) = window(app) else { return };
+    let _ = window.hide();
+    if study::suspend_hidden() {
+        set_suspended(&window, true);
     }
+    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let Some(delay) = study::release_after(RELEASE_AFTER) else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(delay).await;
+        let state = app.state::<PanelState>();
+        let _creating = state.creating.lock().unwrap();
+        if state.generation.load(Ordering::SeqCst) != generation || state.showing_dialog.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(window) = app.get_webview_window(LABEL) {
+            if !window.is_visible().unwrap_or(false) {
+                let _ = window.destroy();
+            }
+        }
+    });
 }
+
+/// WebView2 keeps a hidden window's page running at full size unless told
+/// otherwise; this marks it invisible, lowers its memory target and
+/// suspends its script timers (and undoes all three).
+#[cfg(windows)]
+fn set_suspended(window: &WebviewWindow, suspended: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let _ = window.with_webview(move |webview| unsafe {
+        let controller = webview.controller();
+        let _ = controller.SetIsVisible(!suspended);
+        let Ok(core) = controller.CoreWebView2() else { return };
+        if let Ok(core) = core.cast::<ICoreWebView2_19>() {
+            let level = if suspended { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+            let _ = core.SetMemoryUsageTargetLevel(level);
+        }
+        if let Ok(core) = core.cast::<ICoreWebView2_3>() {
+            if suspended {
+                let handler = webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = core.TrySuspend(&handler);
+            } else {
+                let _ = core.Resume();
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_suspended(_window: &WebviewWindow, _suspended: bool) {}
 
 pub fn set_showing_dialog(app: &AppHandle, showing: bool) {
     app.state::<PanelState>().showing_dialog.store(showing, Ordering::SeqCst);
@@ -153,7 +317,10 @@ pub fn set_height(app: &AppHandle, height: f64) {
     let height = height.clamp(120.0, 720.0);
     *app.state::<PanelState>().height.lock().unwrap() = Some(height);
     let _ = window.set_size(LogicalSize::new(WIDTH, height));
-    if FLOATING && window.is_visible().unwrap_or(false) {
+    // A new panel's first report: its page is there, so it can show.
+    if app.state::<PanelState>().opening.load(Ordering::SeqCst) {
+        reveal(app, &window);
+    } else if FLOATING && window.is_visible().unwrap_or(false) {
         place(app, &window);
     }
 }

@@ -1,28 +1,10 @@
 import { FluentProvider } from "@fluentui/react-components";
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
-import { I18nProvider } from "./lib/i18n";
+import { I18nProvider, loadLanguage } from "./lib/i18n";
 import { isLinux } from "./lib/platform";
 import { darkTheme, lightTheme } from "./lib/theme";
-import Library from "./windows/Library";
-import Onboarding from "./windows/Onboarding";
-import Panel from "./windows/Panel";
-import SettingsWindow from "./windows/Settings";
-import Update from "./windows/Update";
-import Countdown from "./windows/capture/Countdown";
-import Editor from "./windows/capture/Editor";
-import Overlay from "./windows/capture/Overlay";
-import Pin from "./windows/capture/Pin";
-import QuickAccess from "./windows/capture/QuickAccess";
-import RecordingBar, { RecordingBorder } from "./windows/capture/RecordingBar";
-import RecordingEffects from "./windows/capture/RecordingEffects";
-import RecordingWebcam from "./windows/capture/RecordingWebcam";
-import Scrolling from "./windows/capture/Scrolling";
-import Steps from "./windows/capture/Steps";
-import VideoEditor from "./windows/capture/VideoEditor";
-import ScreenRead from "./windows/ScreenRead";
-import SensitivePrompt from "./windows/SensitivePrompt";
 import "./styles.css";
 
 // Every window loads the same page; the route is the window's job (with
@@ -40,6 +22,33 @@ if (import.meta.env.MODE === "mock") {
   installMockBackend(route);
 }
 
+// Each window loads only its own screen's code (and only the UI language's
+// strings, see lib/i18n): every window is a renderer process of its own,
+// and the whole app in each of them cost memory for nothing
+// (docs/memory-usage.md).
+const screens: Record<string, () => Promise<ComponentType>> = {
+  panel: () => import("./windows/Panel").then((module) => module.default),
+  library: () => import("./windows/Library").then((module) => module.default),
+  settings: () => import("./windows/Settings").then((module) => module.default),
+  onboarding: () => import("./windows/Onboarding").then((module) => module.default),
+  update: () => import("./windows/Update").then((module) => module.default),
+  overlay: () => import("./windows/capture/Overlay").then((module) => module.default),
+  editor: () => import("./windows/capture/Editor").then((module) => module.default),
+  "video-editor": () => import("./windows/capture/VideoEditor").then((module) => module.default),
+  pin: () => import("./windows/capture/Pin").then((module) => module.default),
+  "quick-access": () => import("./windows/capture/QuickAccess").then((module) => module.default),
+  countdown: () => import("./windows/capture/Countdown").then((module) => module.default),
+  scrolling: () => import("./windows/capture/Scrolling").then((module) => module.default),
+  steps: () => import("./windows/capture/Steps").then((module) => module.default),
+  "recording-bar": () => import("./windows/capture/RecordingBar").then((module) => module.default),
+  "recording-border": () => import("./windows/capture/RecordingBar").then((module) => module.RecordingBorder),
+  "recording-webcam": () => import("./windows/capture/RecordingWebcam").then((module) => module.default),
+  "recording-effects": () => import("./windows/capture/RecordingEffects").then((module) => module.default),
+  sensitive: () => import("./windows/SensitivePrompt").then((module) => module.default),
+  "screen-read": () => import("./windows/ScreenRead").then((module) => module.default),
+};
+const [Screen] = await Promise.all([(screens[route] ?? screens.panel)(), loadLanguage()]);
+
 function usePrefersDark() {
   const query = window.matchMedia("(prefers-color-scheme: dark)");
   const [dark, setDark] = useState(query.matches);
@@ -53,55 +62,15 @@ function usePrefersDark() {
 
 function Root() {
   const dark = usePrefersDark();
-  const screen = (() => {
-    switch (route) {
-      case "library":
-        return <Library />;
-      case "settings":
-        return <SettingsWindow />;
-      case "onboarding":
-        return <Onboarding />;
-      case "update":
-        return <Update />;
-      case "overlay":
-        return <Overlay />;
-      case "editor":
-        return <Editor />;
-      case "video-editor":
-        return <VideoEditor />;
-      case "pin":
-        return <Pin />;
-      case "quick-access":
-        return <QuickAccess />;
-      case "countdown":
-        return <Countdown />;
-      case "scrolling":
-        return <Scrolling />;
-      case "steps":
-        return <Steps />;
-      case "recording-bar":
-        return <RecordingBar />;
-      case "recording-border":
-        return <RecordingBorder />;
-      case "recording-webcam":
-        return <RecordingWebcam />;
-      case "recording-effects":
-        return <RecordingEffects />;
-      case "sensitive":
-        return <SensitivePrompt />;
-      case "screen-read":
-        return <ScreenRead />;
-      default:
-        return <Panel />;
-    }
-  })();
   return (
     // Layout classes go on an inner element: FluentProvider copies its own
     // className onto every portal (menus, dialogs), which would make each
     // popup a full-window sheet.
     <FluentProvider theme={dark ? darkTheme : lightTheme}>
       <div className={`app app-${route}`}>
-        <I18nProvider>{screen}</I18nProvider>
+        <I18nProvider>
+          <Screen />
+        </I18nProvider>
       </div>
     </FluentProvider>
   );

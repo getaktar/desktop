@@ -570,7 +570,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     clipboard::remove_leftovers();
     shell::register_context_menu();
 
-    panel::create(&handle)?;
+    // The panel is created the first time it's shown (see panel.rs).
+    if panel::study::eager_panel() {
+        panel::create_once(&handle)?;
+    }
     tray::create(&handle)?;
     tray::follow_taskbar_theme(&handle);
     for (shortcut, message) in hotkey::register(&handle, &settings) {

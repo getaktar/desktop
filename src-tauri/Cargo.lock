@@ -168,6 +168,7 @@ dependencies = [
  "webkit2gtk",
  "webp",
  "webpki-root-certs",
+ "webview2-com",
  "whisper-rs",
  "windows",
  "windows-core",
