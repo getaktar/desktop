@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-20
+
+### Changed
+
+- Aktar uses much less memory while it waits in the tray: about 38 MB
+  instead of about 185 MB on Windows, and about 115 MB instead of about
+  325 MB on Linux.
+- The tray panel is made when it's needed and let go 5 minutes after it's
+  hidden. On Windows it starts getting ready as soon as the pointer rests on
+  the tray icon.
+- Settings and the other windows open straight in the app's language, with
+  no English flash first.
+- On Linux the panel opens faster.
+
+### Added
+
+- Settings > General > Keep the Panel Ready (off by default): the panel
+  opens instantly, at the cost of keeping it in memory the whole time.
+
 ## [0.27.0] - 2026-12-19
 
 ### Added
