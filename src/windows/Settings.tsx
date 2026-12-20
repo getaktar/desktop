@@ -337,6 +337,12 @@ function GeneralSettings() {
               }
             }}
           />
+          <ToggleRow
+            title={t("Keep the panel ready")}
+            subtitle={t("Opens the panel instantly, but keeps it in memory the whole time: about {0} MB more.", isLinux ? 250 : 130)}
+            checked={settings.keepPanelReady ?? false}
+            onChange={(value) => api.updateSettings({ keepPanelReady: value })}
+          />
         </Card>
         {launchError && (
           <Text size={200} className="text-error">

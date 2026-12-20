@@ -1841,7 +1841,11 @@ pub fn get_settings(core: Core) -> Settings {
 
 #[tauri::command]
 pub fn update_settings(core: Core, patch: SettingsPatch) -> Settings {
+    let keep_panel_ready = patch.keep_panel_ready;
     let settings = core.settings.apply_patch(patch);
+    if keep_panel_ready.is_some() {
+        panel::keep_ready_changed(&core.app);
+    }
     core.notify(events::SETTINGS_CHANGED);
     settings
 }

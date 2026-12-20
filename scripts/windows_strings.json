@@ -28641,5 +28641,42 @@
     "zh-Hans": "只统计 Edge 链接和分享页面。此文件自身的链接直接指向存储桶。",
     "zh-Hant": "只計算 Edge 連結和分享頁面。此檔案本身的連結直接指向儲存貯體。",
     "ko": "Edge 링크와 공유 페이지만 집계됩니다. 이 파일 자체의 링크는 버킷으로 바로 연결됩니다."
+  },
+  "// Memory (December 2026)": "Settings > General > Startup: Keep the panel ready (docs/memory-usage.md). The number is the extra memory in MB: about 130 on Windows, about 250 on Linux.",
+  "Keep the panel ready": {
+    "tr": "Paneli hazır tut",
+    "de": "Panel bereithalten",
+    "fr": "Garder le panneau prêt",
+    "es": "Mantener el panel listo",
+    "pt-BR": "Manter o painel pronto",
+    "it": "Tieni pronto il pannello",
+    "nl": "Houd het paneel klaar",
+    "pl": "Trzymaj panel w gotowości",
+    "ru": "Держать панель наготове",
+    "uk": "Тримати панель напоготові",
+    "id": "Selalu siapkan panel",
+    "vi": "Luôn giữ bảng sẵn sàng",
+    "ja": "パネルを常に準備しておく",
+    "zh-Hans": "让面板随时待命",
+    "zh-Hant": "讓面板隨時待命",
+    "ko": "패널을 항상 준비해 두기"
+  },
+  "Opens the panel instantly, but keeps it in memory the whole time: about {0} MB more.": {
+    "tr": "Panel anında açılır, ama hep bellekte kalır: yaklaşık {0} MB fazla.",
+    "de": "Das Panel öffnet sich sofort, bleibt dafür aber ständig im Speicher: etwa {0} MB mehr.",
+    "fr": "Le panneau s’ouvre instantanément, mais reste en mémoire en permanence : environ {0} Mo de plus.",
+    "es": "El panel se abre al instante, pero se queda en memoria todo el tiempo: unos {0} MB más.",
+    "pt-BR": "O painel abre na hora, mas fica na memória o tempo todo: cerca de {0} MB a mais.",
+    "it": "Il pannello si apre all’istante, ma resta sempre in memoria: circa {0} MB in più.",
+    "nl": "Het paneel opent meteen, maar blijft de hele tijd in het geheugen: ongeveer {0} MB extra.",
+    "pl": "Panel otwiera się od razu, ale cały czas zajmuje pamięć: około {0} MB więcej.",
+    "ru": "Панель открывается мгновенно, но всё время занимает память: примерно на {0} МБ больше.",
+    "uk": "Панель відкривається миттєво, але весь час займає пам’ять: приблизно на {0} МБ більше.",
+    "id": "Panel terbuka seketika, tetapi selalu tersimpan di memori: sekitar {0} MB lebih banyak.",
+    "vi": "Bảng mở ngay lập tức nhưng luôn chiếm bộ nhớ: nhiều hơn khoảng {0} MB.",
+    "ja": "パネルがすぐに開きますが、常にメモリを使います (約 {0} MB 多く)。",
+    "zh-Hans": "面板会立即打开，但会一直占用内存：多约 {0} MB。",
+    "zh-Hant": "面板會立即打開，但會一直佔用記憶體：多約 {0} MB。",
+    "ko": "패널이 바로 열리지만 항상 메모리를 차지합니다. 약 {0}MB를 더 사용합니다."
   }
 }

@@ -253,6 +253,7 @@ let settings: Settings = {
   keepCapturesDays: 30,
   checkSensitiveInfo: true,
   checkLinksDaily: true,
+  keepPanelReady: false,
   reuseDuplicateLinks: true,
   copyLinkRightAway: true,
   localApiEnabled: true,

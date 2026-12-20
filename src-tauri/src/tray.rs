@@ -37,6 +37,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => panel::show(tray.app_handle()),
+            // The pointer resting on the icon usually comes before a click:
+            // the panel gets made then (hidden), so the click shows it at
+            // once (docs/memory-usage.md). Linux tray icons don't report this.
+            TrayIconEvent::Enter { rect, .. } | TrayIconEvent::Move { rect, .. } => {
+                panel::remember_tray_rect(tray.app_handle(), rect);
+                panel::prepare(tray.app_handle());
+            }
             _ => {}
         })
         .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))

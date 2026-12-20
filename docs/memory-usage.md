@@ -195,6 +195,70 @@ and double click, Share Once and download limit from the tray, rename and
 password prompts, drag and drop onto a newly created panel, the first launch
 (Welcome), on Windows and Linux (KDE and GNOME).
 
+## Making the panel ahead of time (2026-12-20)
+
+Two follow-ups to the lazy panel, both in `panel.rs` (`prepare`), so the
+first open doesn't have to pay for making the panel.
+
+**Hover prewarm (Windows).** When the pointer enters or moves over the tray
+icon (`TrayIconEvent::Enter` / `Move`), the panel is made hidden if it isn't
+there and isn't being made; nothing is shown. Move events keep coming while
+the pointer rests there: `prepare` returns at once when the window exists or
+is being made (`opening`, `preparing`), so it's made once. A prewarmed panel
+that's never shown gets the same 5 minute release as a hidden one. It's made
+without focus (`create(.., focused: false)`): made ahead of time with focus,
+it took the keyboard from Settings when the switch below was turned on, so
+Alt+F4 went to the hidden panel. A panel made to be shown right away still
+takes the focus when it's made. A show while the prewarmed page is still
+loading waits for its first paint, as a new panel does (`ready`). Linux tray
+icons don't report the pointer, so there the setting is the answer.
+
+**Keep the Panel Ready** (Settings > General > Startup, `keepPanelReady`, off
+by default). On: the panel is made at launch, as before the study, and never
+released (the release timer checks the setting before destroying). Turning
+it on makes the hidden panel right away; turning it off gives a hidden panel
+the usual 5 minute release. The help text says about 130 MB more on Windows
+and about 250 MB on Linux (a kept panel against a released one, below).
+
+Device QA on aktar-win (release builds with the QA identifier, 2026-12-20).
+Latency is from the click (pointer gliding onto the icon in about 200 ms,
+then resting there for the time given) to the panel window being visible;
+the panel is only shown once its page has painted, so that's content on
+screen, give or take one blank frame (below):
+
+| Pointer on the icon before the click | Click to panel, ms (3 runs) |
+|---|---|
+| none (moved there and clicked at once) | 1175, 1209 (and 1834 on the first run after the build) |
+| 300 ms | 748, 778, 816 |
+| 800 ms | 273, 289, 356 |
+| 1500 ms (prewarm done) | 25, 29, 34 |
+
+Making the panel takes about 1.1 s on this laptop, so hovering saves what
+the pointer rested, and from about 1.1 s on the open is as quick as a kept
+panel. Showing a panel made ahead of time sometimes paints one blank frame
+first (gone within about 100 ms); a panel shown more than about a second
+after it was made never did.
+
+| State (Windows, private MB, processes) | Result |
+|---|---|
+| idle 33 s after launch, nobody hovered | 39 (1), the same as without prewarm |
+| prewarmed by hovering 1.5 s, never shown, after 5 min | 42 (1): released |
+| pointer wiggled on the icon for 4 s | one panel window, the same handle throughout |
+| Keep the Panel Ready, at launch | 168 (7), panel hidden |
+| the same, 5.5 min after the panel was shown and hidden | 162 (7): kept |
+| turned off in Settings, 5.5 min later | 40 (1): released |
+
+On the Linux VM (Xvfb, `measure-memory.sh`, PSS MB, processes): with the
+setting on, idle is 316-333 (3) against 114-136 (1) off, and a panel that
+was opened stays at 434-455 (3) where off it goes back to 186-193 (2) after
+the release; opening it takes 100 ms instead of 720-900 ms.
+
+The Linux runs also showed that waiting for the first paint (7576da9) cost
+Linux 1.5 s on every new panel: WebKitGTK runs no animation frames for a
+window that isn't on screen, so the page never reported and the panel only
+showed at `FIRST_SHOW_TIMEOUT` (1730-1890 ms). The page now reports at once
+on Linux, as it did before (`Panel.tsx`), and the wait stays on Windows.
+
 ## Reproduce
 
 ```powershell

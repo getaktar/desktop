@@ -12,6 +12,11 @@
 //! docs/memory-usage.md). Everything that shows the panel goes through
 //! `show`, which creates it when it's missing; its page reads whatever is
 //! waiting for it (names, passwords, Share Once) when it loads.
+//!
+//! Two things make it there before it's asked for: pointing at the tray
+//! icon on Windows (`prepare`, from the icon's Enter and Move events), and
+//! Settings > General > Keep the Panel Ready, which makes it at launch and
+//! never releases it.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -58,6 +63,12 @@ pub struct PanelState {
     height: Mutex<Option<f64>>,
     /// Set while a new panel window's page is loading, until it's shown.
     opening: AtomicBool,
+    /// Set once the window's page has painted and reported its height;
+    /// cleared when a new window is made.
+    ready: AtomicBool,
+    /// Set while `prepare` makes the window, so pointer moves over the tray
+    /// icon don't start it again.
+    preparing: AtomicBool,
     /// Serializes creating the window.
     creating: Mutex<()>,
     /// Bumped by every show and hide, so a release timer started by a hide
@@ -65,7 +76,13 @@ pub struct PanelState {
     generation: AtomicU64,
 }
 
-pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+/// `focused`: whether it may take the keyboard when it's made. One made
+/// ahead of time (the pointer on the tray icon, Keep the Panel Ready turned
+/// on in Settings) mustn't take it from the window in front; `reveal`
+/// focuses it when it's shown. One made to be shown takes it right away,
+/// which also lets WebView2 present its first frame sooner.
+pub fn create(app: &AppHandle, focused: bool) -> tauri::Result<WebviewWindow> {
+    app.state::<PanelState>().ready.store(false, Ordering::SeqCst);
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#/panel".into()))
         .title("Aktar")
         .inner_size(WIDTH, DEFAULT_HEIGHT)
@@ -80,6 +97,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // a shadow, so the panel looks like the system flyouts.
         .shadow(FLOATING)
         .visible(false)
+        .focused(focused)
         .build()?;
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
@@ -135,12 +153,18 @@ pub fn toggle(app: &AppHandle) {
 pub fn show(app: &AppHandle) {
     let state = app.state::<PanelState>();
     if let Some(window) = window(app) {
-        // Created but its page isn't there yet (the second click of a
-        // double-click): it shows itself once it is.
-        if state.opening.load(Ordering::SeqCst) && !window.is_visible().unwrap_or(false) {
+        if state.ready.load(Ordering::SeqCst) || window.is_visible().unwrap_or(false) {
+            reveal(app, &window);
             return;
         }
-        reveal(app, &window);
+        // Made (by `prepare`, or a show a moment ago: the second click of a
+        // double-click) but its page isn't there yet: it shows itself once
+        // it is.
+        if !state.opening.swap(true, Ordering::SeqCst) {
+            state.generation.fetch_add(1, Ordering::SeqCst);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { reveal_late(&app).await });
+        }
         return;
     }
     // Already being created: it shows itself when it's ready.
@@ -152,7 +176,7 @@ pub fn show(app: &AppHandle) {
     // command) deadlocks on Windows, so it's made on the async runtime.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = create_once(&app) {
+        if let Err(error) = create_once(&app, true) {
             log::error!("Could not open the panel: {error}");
             app.state::<PanelState>().opening.store(false, Ordering::SeqCst);
             return;
@@ -165,22 +189,73 @@ pub fn show(app: &AppHandle) {
             }
             return;
         }
-        tokio::time::sleep(FIRST_SHOW_TIMEOUT).await;
-        // The page never reported its height: show it anyway.
-        if app.state::<PanelState>().opening.load(Ordering::SeqCst) {
+        // Its page was quicker than this task (a `prepare` made the window).
+        if app.state::<PanelState>().ready.load(Ordering::SeqCst) {
             if let Some(window) = window(&app) {
                 reveal(&app, &window);
             }
+            return;
+        }
+        reveal_late(&app).await;
+    });
+}
+
+/// A panel whose page never reported its height is shown anyway.
+async fn reveal_late(app: &AppHandle) {
+    tokio::time::sleep(FIRST_SHOW_TIMEOUT).await;
+    if app.state::<PanelState>().opening.load(Ordering::SeqCst) {
+        if let Some(window) = window(app) {
+            reveal(app, &window);
+        }
+    }
+}
+
+/// Makes the panel, hidden, when it isn't there, so showing it soon after
+/// is instant: when the pointer is over the tray icon (Windows), at launch
+/// and when Keep the Panel Ready is turned on. Unless that setting is on,
+/// a panel nobody opens is released like a hidden one.
+pub fn prepare(app: &AppHandle) {
+    let state = app.state::<PanelState>();
+    if state.opening.load(Ordering::SeqCst) || window(app).is_some() || state.preparing.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let made = create_once(&app, false);
+        let state = app.state::<PanelState>();
+        state.preparing.store(false, Ordering::SeqCst);
+        if let Err(error) = made {
+            log::error!("Could not make the panel: {error}");
+            return;
+        }
+        // Not asked for while it was being made.
+        if !state.opening.load(Ordering::SeqCst) && window(&app).is_some_and(|window| !window.is_visible().unwrap_or(false)) {
+            release_later(&app);
         }
     });
 }
 
+/// Whether Settings > General > Keep the Panel Ready is on.
+fn keep_ready(app: &AppHandle) -> bool {
+    crate::core::core(app).settings.get().keep_panel_ready
+}
+
+/// Keep the Panel Ready was switched: on makes the panel now (hidden), off
+/// lets a hidden one go after the usual delay.
+pub fn keep_ready_changed(app: &AppHandle) {
+    if keep_ready(app) {
+        prepare(app);
+    } else if window(app).is_some_and(|window| !window.is_visible().unwrap_or(false)) && !app.state::<PanelState>().opening.load(Ordering::SeqCst) {
+        release_later(app);
+    }
+}
+
 /// Creates the panel unless it's there already (a show racing this one).
-fn create_once(app: &AppHandle) -> tauri::Result<()> {
+fn create_once(app: &AppHandle, focused: bool) -> tauri::Result<()> {
     let state = app.state::<PanelState>();
     let _creating = state.creating.lock().unwrap();
     if window(app).is_none() {
-        create(app)?;
+        create(app, focused)?;
     }
     Ok(())
 }
@@ -222,6 +297,13 @@ pub fn hide(app: &AppHandle) {
     state.opening.store(false, Ordering::SeqCst);
     let Some(window) = window(app) else { return };
     let _ = window.hide();
+    release_later(app);
+}
+
+/// Destroys the hidden panel after `RELEASE_AFTER`, unless it's shown or
+/// hidden again before then, or Keep the Panel Ready is on by then.
+fn release_later(app: &AppHandle) {
+    let state = app.state::<PanelState>();
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -237,7 +319,7 @@ pub fn hide(app: &AppHandle) {
                 continue;
             }
             let _creating = state.creating.lock().unwrap();
-            if state.generation.load(Ordering::SeqCst) != generation {
+            if state.generation.load(Ordering::SeqCst) != generation || keep_ready(&app) {
                 return;
             }
             if let Some(window) = app.get_webview_window(LABEL) {
@@ -259,6 +341,7 @@ pub fn set_height(app: &AppHandle, height: f64) {
     let Some(window) = window(app) else { return };
     let height = height.clamp(120.0, 720.0);
     *app.state::<PanelState>().height.lock().unwrap() = Some(height);
+    app.state::<PanelState>().ready.store(true, Ordering::SeqCst);
     let _ = window.set_size(LogicalSize::new(WIDTH, height));
     // A new panel's first report: its page is there, so it can show.
     if app.state::<PanelState>().opening.load(Ordering::SeqCst) {

@@ -136,17 +136,20 @@ export default function Panel() {
   const root = useRef<HTMLDivElement>(null);
 
   // The window sizes itself to its content. A newly created panel is shown
-  // by its first report (panel.rs), so that one waits until the page has
-  // painted: shown before, the window sits empty until it has.
+  // by its first report (panel.rs), so on Windows that one waits until the
+  // page has painted: shown before, the window sits empty until it has.
+  // WebKitGTK runs no animation frames for a window that isn't on screen,
+  // so on Linux the page reports at once, as it always did there.
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    let painted = false;
+    let painted = isLinux;
     const report = () => {
       if (painted) api.setPanelHeight(Math.ceil(element.getBoundingClientRect().height));
     };
     const observer = new ResizeObserver(report);
     observer.observe(element);
+    report();
     // The second frame's callback runs after the first frame was painted.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {

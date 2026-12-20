@@ -57,6 +57,10 @@ pub struct Settings {
     /// "Check shared links daily" (link health, docs/checks-and-extras.md
     /// part 2): on unless turned off.
     pub check_links_daily: bool,
+    /// Settings > General > Keep the Panel Ready (docs/memory-usage.md):
+    /// the panel is made at launch and never released, so it opens at
+    /// once, for its webview's memory the whole time. Off by default.
+    pub keep_panel_ready: bool,
     /// The folder a tool Aktar waits for saves to (Spectacle), when it's
     /// not the tool's default.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,6 +183,7 @@ impl Default for Settings {
             keep_captures_days: crate::captures::DEFAULT_KEEP_DAYS,
             check_sensitive_info: true,
             check_links_daily: true,
+            keep_panel_ready: false,
             capture_folder: None,
             undo_shortcut: None,
             read_qr_shortcut: None,
@@ -241,6 +246,7 @@ pub struct SettingsPatch {
     pub keep_captures_days: Option<u32>,
     pub check_sensitive_info: Option<bool>,
     pub check_links_daily: Option<bool>,
+    pub keep_panel_ready: Option<bool>,
     /// An empty string is Automatic.
     pub transcript_language: Option<String>,
     pub recording: Option<crate::recording::RecordingSettings>,
@@ -362,6 +368,9 @@ impl SettingsStore {
             if let Some(value) = patch.check_links_daily {
                 settings.check_links_daily = value;
             }
+            if let Some(value) = patch.keep_panel_ready {
+                settings.keep_panel_ready = value;
+            }
             if let Some(value) = patch.transcript_language {
                 settings.transcript_language = Some(value).filter(|code| crate::transcripts::languages::is_supported(code));
             }
@@ -411,6 +420,8 @@ mod tests {
         assert_eq!(settings.keep_captures_days, 30);
         assert!(settings.check_sensitive_info);
         assert!(settings.check_links_daily);
+        // The panel is released when hidden unless the user keeps it.
+        assert!(!settings.keep_panel_ready);
         assert_eq!(settings.capture_delay, 0);
         // Settings from before screen recording record as on the Mac.
         assert_eq!(settings.recording, crate::recording::RecordingSettings::default());

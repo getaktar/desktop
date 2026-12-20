@@ -570,7 +570,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     clipboard::remove_leftovers();
     shell::register_context_menu();
 
-    // The panel is created the first time it's shown (see panel.rs).
+    // The panel is created the first time it's shown (see panel.rs), or
+    // now when Keep the Panel Ready is on.
+    if settings.keep_panel_ready {
+        panel::prepare(&handle);
+    }
     tray::create(&handle)?;
     tray::follow_taskbar_theme(&handle);
     for (shortcut, message) in hotkey::register(&handle, &settings) {

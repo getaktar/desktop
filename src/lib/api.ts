@@ -1229,6 +1229,9 @@ export interface Settings {
   checkSensitiveInfo: boolean;
   /** "Check shared links daily" (link health). */
   checkLinksDaily: boolean;
+  /** "Keep the panel ready": the panel is made at launch and never
+   * released (docs/memory-usage.md). Off by default. */
+  keepPanelReady: boolean;
   /** The folder a tool Aktar waits for saves to, when it isn't the
    * tool's own default; left out then. */
   captureFolder?: string;
@@ -1331,6 +1334,7 @@ export type SettingsPatch = Partial<
     | "keepCapturesDays"
     | "checkSensitiveInfo"
     | "checkLinksDaily"
+    | "keepPanelReady"
   >
 > & {
   /** An empty string goes back to the tool's own folder. */
