@@ -797,6 +797,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
   padding: 20px 8px 14px;
 }
 
@@ -833,6 +834,127 @@ body {
 
 .settings-header h1 {
   margin: 0;
+}
+
+/* An inner page: "Screenshots > Copy Text from Screen", the first part
+   goes back (Windows 11 Settings' breadcrumb). */
+.settings-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-breadcrumb-parent {
+  font: inherit;
+  color: var(--colorNeutralForeground2);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.settings-breadcrumb-parent:hover {
+  color: var(--colorNeutralForeground1);
+}
+
+.settings-breadcrumb-chevron {
+  font-size: 20px;
+  color: var(--colorNeutralForeground3);
+}
+
+/* A row that opens an inner page. */
+.nav-row {
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  width: 100%;
+  cursor: pointer;
+}
+
+.nav-row:hover {
+  background: var(--colorNeutralBackground1Hover);
+}
+
+.nav-row:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: -2px;
+}
+
+.nav-row-chevron {
+  font-size: 16px;
+  color: var(--colorNeutralForeground3);
+  flex: none;
+}
+
+/* The sidebar: search, Destinations as a card, then the pages in groups. */
+.settings-nav-search {
+  margin: 0 4px;
+}
+
+.settings-nav-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 4px;
+  padding: 10px 12px;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  background: var(--colorNeutralBackground1);
+  border: 1px solid var(--colorNeutralStroke3);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings-nav-card:hover {
+  background: var(--colorNeutralBackground1Hover);
+}
+
+.settings-nav-card[aria-current="page"] {
+  border-color: var(--colorBrandStroke1);
+  background: var(--colorBrandBackground2);
+}
+
+.settings-nav-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 8px;
+  font-size: 20px;
+  color: #fff;
+  background: var(--colorBrandBackground);
+}
+
+.settings-nav-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-nav-card-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-nav-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.settings-nav-group-title {
+  padding: 0 12px;
+}
+
+.settings-nav-empty {
+  padding: 0 12px;
 }
 
 .settings-section {

@@ -35,7 +35,7 @@ export function CaptureToolsSection({ settings, tools }: { settings: Settings; t
   const ordered = [...tools].sort((a, b) => rank(a) - rank(b) || Number(b.installed) - Number(a.installed));
 
   return (
-    <SettingsSection title={t("Capture")}>
+    <SettingsSection title={t("Capture tool")}>
       <Card>
         <CardRow title={t("Capture with")} subtitle={toolDescription(selected, t)}>
           <Select value={selected.id} onChange={(_, data) => api.updateSettings({ captureTool: data.value as CaptureToolStatus["id"] })}>
@@ -56,12 +56,6 @@ export function CaptureToolsSection({ settings, tools }: { settings: Settings; t
         {selected.id === "aktar" && <AktarCaptureRows settings={settings} />}
         {selected.kind === "wait" && <SaveFolderRow tool={selected} folder={settings.captureFolder ?? null} />}
         {selected.kind === "send" && <SendSetup tool={selected} />}
-        <ToggleRow
-          title={t("Check for sensitive info before uploading")}
-          subtitle={t("Looks for API keys, tokens, email addresses, card numbers and the like in images and text before they go up, on this PC. Uploads nobody waits for (watched folders, the local API) go on, and a notification says what was found.")}
-          checked={settings.checkSensitiveInfo ?? true}
-          onChange={(value) => api.updateSettings({ checkSensitiveInfo: value })}
-        />
       </Card>
       {selected.id === "spectacle" && (
         <Text size={200} className="secondary break">
@@ -73,20 +67,28 @@ export function CaptureToolsSection({ settings, tools }: { settings: Settings; t
 }
 
 /** Aktar's own capture (the Mac repo's docs/capture-editor.md,
- * "Settings"): what a capture does, its delay, how long captures stay. */
+ * "Settings"): what a capture does. Its delay and how long captures stay
+ * are on Capture Options. */
 function AktarCaptureRows({ settings }: { settings: Settings }) {
+  const { t } = useI18n();
+  return (
+    <CardRow title={t("After a capture")} subtitle={t("What Enter, a click on a window and F do. The toolbar under the area has every action.")}>
+      <Select value={settings.afterCapture} onChange={(_, data) => api.updateSettings({ afterCapture: data.value as AfterCapture })}>
+        <option value="upload">{t("Upload right away")}</option>
+        <option value="quickAccess">{t("Show the quick access overlay")}</option>
+        <option value="editor">{t("Open the editor")}</option>
+      </Select>
+    </CardRow>
+  );
+}
+
+/** Settings > Screenshots > Capture Options: Aktar's own capture. */
+export function CaptureOptionsCard({ settings }: { settings: Settings }) {
   const { t } = useI18n();
   const delays = [0, 3, 5, 10];
   const keep = [7, 30, 90, 0];
   return (
-    <>
-      <CardRow title={t("After a capture")} subtitle={t("What Enter, a click on a window and F do. The toolbar under the area has every action.")}>
-        <Select value={settings.afterCapture} onChange={(_, data) => api.updateSettings({ afterCapture: data.value as AfterCapture })}>
-          <option value="upload">{t("Upload right away")}</option>
-          <option value="quickAccess">{t("Show the quick access overlay")}</option>
-          <option value="editor">{t("Open the editor")}</option>
-        </Select>
-      </CardRow>
+    <Card>
       <CardRow title={t("Capture delay")}>
         <Select value={String(settings.captureDelay)} onChange={(_, data) => api.updateSettings({ captureDelay: Number(data.value) })}>
           {delays.map((seconds) => (
@@ -105,7 +107,24 @@ function AktarCaptureRows({ settings }: { settings: Settings }) {
           ))}
         </Select>
       </CardRow>
-    </>
+    </Card>
+  );
+}
+
+/** Settings > Privacy & Security: the sensitive info check. */
+export function SensitiveCheckSection({ settings }: { settings: Settings }) {
+  const { t } = useI18n();
+  return (
+    <SettingsSection title={t("Before uploading")}>
+      <Card>
+        <ToggleRow
+          title={t("Check for sensitive info before uploading")}
+          subtitle={t("Looks for API keys, tokens, email addresses, card numbers and the like in images and text before they go up, on this PC. Uploads nobody waits for (watched folders, the local API) go on, and a notification says what was found.")}
+          checked={settings.checkSensitiveInfo ?? true}
+          onChange={(value) => api.updateSettings({ checkSensitiveInfo: value })}
+        />
+      </Card>
+    </SettingsSection>
   );
 }
 

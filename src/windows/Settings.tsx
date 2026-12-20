@@ -36,13 +36,23 @@ import {
   BugRegular,
   DrinkCoffeeRegular,
   WarningFilled,
-  DocumentCopyRegular,
   CloudAddRegular,
   QrCodeRegular,
   ArrowImportRegular,
   ArrowSyncRegular,
   RecordRegular,
   ScreenshotRegular,
+  CameraRegular,
+  GifRegular,
+  ImageMultipleRegular,
+  KeyboardRegular,
+  LinkRegular,
+  NumberSymbolSquareRegular,
+  SearchRegular,
+  ShieldLockRegular,
+  SlideSettingsRegular,
+  TextDescriptionRegular,
+  VideoClipRegular,
 } from "@fluentui/react-icons";
 import { message } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactElement } from "react";
@@ -51,12 +61,12 @@ import { CloudflareSetupDialog } from "../components/CloudflareSetupDialog";
 import { ProviderGlyph, ProviderPickerDialog } from "../components/ProviderPicker";
 import { ConfirmDialog } from "../components/Dialogs";
 import { DestinationForm, fileKindLabel } from "../components/DestinationForm";
-import { Card, CardRow, SettingsPage, SettingsSection, ToggleRow } from "../components/SettingsLayout";
+import { Card, CardRow, NavRow, SettingsNavigation, SettingsPage, SettingsSection, ToggleRow, type SettingsSubpage } from "../components/SettingsLayout";
 import { ServiceImportDialog } from "../components/ServiceImportDialog";
 import { ShareXImportDialog, type ImportSource } from "../components/ShareXImportDialog";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
-import { CaptureToolsSection, useCaptureTools } from "./settings/CaptureTools";
-import { RecordingSection } from "./settings/Recording";
+import { CaptureOptionsCard, CaptureToolsSection, SensitiveCheckSection, useCaptureTools } from "./settings/CaptureTools";
+import { RecordingEffectsCard, RecordingGifCard, RecordingSection, RecordingVideoCard } from "./settings/Recording";
 import { ImportDestinationDialog, ShareDestinationDialog, type ShareRequest } from "../components/TransferDialogs";
 import { api, errorMessage, events, fileKinds, type AppShortcut, type CopiedLink, type DestinationConfig, type OutputMode, type ProviderPreset, type Settings, type TextFormat } from "../lib/api";
 import { formatBytes, formatOutput, destinationProviderName, storageLocation } from "../lib/format";
@@ -74,14 +84,130 @@ import { useSyncStatus } from "../lib/sync";
 import { isLinux } from "../lib/platform";
 import { layoutChoices } from "./library/layouts";
 
-type TabName = "general" | "destinations" | "watched" | "sync" | "output" | "recording" | "capture" | "integrations" | "about";
+type TabName =
+  | "destinations"
+  | "screenshots"
+  | "recording"
+  | "shortcuts"
+  | "uploads"
+  | "watched"
+  | "library"
+  | "sync"
+  | "privacy"
+  | "general"
+  | "integrations"
+  | "about";
+
+type Translate = ReturnType<typeof useI18n>["t"];
+
+/** The sidebar below the Destinations card, in groups. */
+const groups: { title: string; tabs: TabName[] }[] = [
+  { title: "Capturing", tabs: ["screenshots", "recording", "shortcuts"] },
+  { title: "Sharing", tabs: ["uploads", "watched"] },
+  { title: "Your Data", tabs: ["library", "sync", "privacy"] },
+  { title: "App", tabs: ["general", "integrations", "about"] },
+];
+
+const tabTitles: Record<TabName, string> = {
+  destinations: "Destinations",
+  screenshots: "Screenshots",
+  recording: "Screen Recording",
+  shortcuts: "Keyboard shortcuts",
+  uploads: "Uploads & Links",
+  watched: "Watched Folders",
+  library: "Library",
+  sync: "Sync",
+  privacy: "Privacy & Security",
+  general: "General",
+  integrations: "Integrations",
+  about: "About",
+};
+
+const tabIcons: Record<TabName, ReactElement> = {
+  destinations: <CloudRegular />,
+  screenshots: <ScreenshotRegular />,
+  recording: <RecordRegular />,
+  shortcuts: <KeyboardRegular />,
+  uploads: <LinkRegular />,
+  watched: <EyeRegular />,
+  library: <ImageMultipleRegular />,
+  sync: <ArrowSyncRegular />,
+  privacy: <ShieldLockRegular />,
+  general: <SettingsRegular />,
+  integrations: <PuzzlePieceRegular />,
+  about: <InfoRegular />,
+};
+
+/** What the sidebar search finds each page by: its settings, as keys of
+ * the translations (looked up in the app's language). */
+const searchKeys: Record<TabName, string[]> = {
+  destinations: ["Add Destination", "Set Up Cloudflare R2…", "Import from ShareX", "Use For"],
+  screenshots: ["Capture with", "After a capture", "Capture delay", "Keep captures for", "Copy text from screen", "Read QR code", "Start or finish steps", "Copy text as", "ShareX", "Flameshot"],
+  recording: ["Video format", "Frame rate", "Quality", "Microphone", "Record system audio", "Webcam", "Show clicks", "Show keystrokes", "Upload while recording", "GIF", "Show the cursor"],
+  shortcuts: ["Shortcuts", "Paste & upload from anywhere", "Capture and upload", "Record screen", "Undo the last upload", "Rename and upload clipboard"],
+  uploads: ["Copied link format", "Format", "Markdown", "HTML", "Custom template", "Holding Shift copies", "Show notification after upload", "Close panel after upload", "Copy the link right away", "Reuse links for duplicate files", "Check shared links daily"],
+  watched: ["Watched Folders"],
+  library: ["Default view", "Search Text in Images", "Transcripts", "Thumbnails"],
+  sync: ["History Sync", "Devices"],
+  privacy: ["Check for sensitive info before uploading", "VirusTotal", "Requests"],
+  general: ["App language", "Updates", "Launch at login", "Keep the panel ready"],
+  integrations: ["Raycast", "Local API", "API Tokens", "Token", "Port"],
+  about: ["Version", "Website", "Source Code"],
+};
+
+function tabMatches(tab: TabName, query: string, t: Translate) {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return [tabTitles[tab], ...searchKeys[tab]].some(
+    (key) => t(key).toLocaleLowerCase().includes(needle) || key.toLocaleLowerCase().includes(needle),
+  );
+}
+
+/** Which page each inner page belongs to, and what it says on top. */
+const subpages: Record<SettingsSubpage, { parent: TabName; title: string; subtitle: string }> = {
+  captureOptions: {
+    parent: "screenshots",
+    title: "Capture Options",
+    subtitle: "How long Aktar waits before a capture, and how long captures stay on this PC.",
+  },
+  copyText: {
+    parent: "screenshots",
+    title: "Copy Text from Screen",
+    subtitle: "Select an area and its text is copied, read on this PC. Nothing is uploaded.",
+  },
+  readQrCode: {
+    parent: "screenshots",
+    title: "Read QR Code",
+    subtitle: "Select an area with a QR code in it. Aktar shows what it says, with Open Link for a web link and Copy. Nothing is uploaded.",
+  },
+  steps: {
+    parent: "screenshots",
+    title: "Step-by-Step Guides",
+    subtitle: "Starts a step-by-step guide: every capture becomes a numbered step with a caption. Press it again to finish and upload the guide as one page.",
+  },
+  recordingVideo: { parent: "recording", title: "Video", subtitle: "How recordings are encoded, and when they go up." },
+  recordingGif: { parent: "recording", title: "GIF", subtitle: "Frame rate, size and quality of GIFs made from a recording." },
+  recordingEffects: {
+    parent: "recording",
+    title: "Webcam and Effects",
+    subtitle: "Your camera, clicks, the cursor and the keys you press, drawn into the recording.",
+  },
+};
 
 export default function SettingsWindow() {
   const { t, info } = useI18n();
   const [tab, setTab] = useState<TabName>("general");
+  const [subpage, setSubpage] = useState<SettingsSubpage | null>(null);
+  const [query, setQuery] = useState("");
+  const [destinations] = useDestinations();
   const [watchPath, setWatchPath] = useState<string | null>(null);
   const [importLink, setImportLink] = useState<string | null>(null);
   const [shareXRequested, setShareXRequested] = useState(false);
+
+  const show = (next: TabName) => {
+    setTab(next);
+    setSubpage(null);
+  };
 
   // aktar://watch and File Explorer's "Watch with Aktar" open a tab (and
   // add a folder there), aktar://import opens the import with its link,
@@ -90,14 +216,14 @@ export default function SettingsWindow() {
     api
       .takeSettingsRequest()
       .then((request) => {
-        if (request.tab === "watched") setTab("watched");
+        if (request.tab === "watched") show("watched");
         if (request.watchPath) setWatchPath(request.watchPath);
         if (request.importLink) {
-          setTab("destinations");
+          show("destinations");
           setImportLink(request.importLink);
         }
         if (request.shareXImport) {
-          setTab("destinations");
+          show("destinations");
           setShareXRequested(true);
         }
       })
@@ -106,31 +232,73 @@ export default function SettingsWindow() {
   useEffect(takeRequest, []);
   useTauriEvent(events.settingsRequest, takeRequest);
 
-  const tabs: { name: TabName; title: string; icon: ReactElement }[] = [
-    { name: "general", title: t("General"), icon: <SettingsRegular /> },
-    { name: "destinations", title: t("Destinations"), icon: <CloudRegular /> },
-    { name: "watched", title: t("Watched Folders"), icon: <EyeRegular /> },
-    { name: "sync", title: t("Sync"), icon: <ArrowSyncRegular /> },
-    { name: "output", title: t("Output"), icon: <DocumentCopyRegular /> },
-    { name: "recording", title: t("Recording"), icon: <RecordRegular /> },
-    { name: "capture", title: t("Capture tools"), icon: <ScreenshotRegular /> },
-    { name: "integrations", title: t("Integrations"), icon: <PuzzlePieceRegular /> },
-    { name: "about", title: t("About"), icon: <InfoRegular /> },
-  ];
+  const searching = query.trim() !== "";
+  const matches = (Object.keys(tabTitles) as TabName[]).filter((name) => tabMatches(name, query, t));
+  // The first match opens as you type, as in Windows Settings.
+  useEffect(() => {
+    if (searching && matches.length > 0 && !matches.includes(tab)) show(matches[0]);
+  }, [query]);
 
+  const defaultDestination = destinations.find((destination) => destination.isDefault) ?? destinations[0];
+  const tabList = (names: TabName[]) => (
+    <TabList vertical selectedValue={tab} onTabSelect={(_, data) => show(data.value as TabName)}>
+      {names.map((name) => (
+        <Tab key={name} value={name} icon={tabIcons[name]}>
+          {t(tabTitles[name])}
+        </Tab>
+      ))}
+    </TabList>
+  );
+
+  const page = subpage ? subpages[subpage] : null;
   return (
     <div className="settings">
       <nav className="settings-nav">
-        <Text size={500} weight="semibold" className="settings-nav-title">
-          {t("Settings")}
-        </Text>
-        <TabList vertical size="large" selectedValue={tab} onTabSelect={(_, data) => setTab(data.value as TabName)}>
-          {tabs.map((item) => (
-            <Tab key={item.name} value={item.name} icon={item.icon}>
-              {item.title}
-            </Tab>
-          ))}
-        </TabList>
+        <Input
+          className="settings-nav-search"
+          contentBefore={<SearchRegular />}
+          placeholder={t("Search")}
+          aria-label={t("Search")}
+          value={query}
+          onChange={(_, data) => setQuery(data.value)}
+          onKeyDown={(event) => event.key === "Escape" && setQuery("")}
+        />
+        <div className="settings-nav-groups">
+          {searching ? (
+            matches.length > 0 ? (
+              tabList(matches)
+            ) : (
+              <Text className="secondary settings-nav-empty">{t("No Results")}</Text>
+            )
+          ) : (
+            <>
+              <button
+                type="button"
+                className="settings-nav-card"
+                aria-current={tab === "destinations" ? "page" : undefined}
+                onClick={() => show("destinations")}
+              >
+                <span className="settings-nav-card-icon">
+                  <CloudRegular />
+                </span>
+                <span className="settings-nav-card-text">
+                  <Text weight="semibold">{t("Destinations")}</Text>
+                  <Text size={200} className="secondary">
+                    {defaultDestination ? t("Default: {0}", defaultDestination.name) : t("No destinations yet")}
+                  </Text>
+                </span>
+              </button>
+              {groups.map((group) => (
+                <div key={group.title}>
+                  <Text size={200} weight="semibold" className="secondary settings-nav-group-title">
+                    {t(group.title)}
+                  </Text>
+                  {tabList(group.tabs)}
+                </div>
+              ))}
+            </>
+          )}
+        </div>
         <div className="spacer" />
         {info && (
           <Text size={100} className="secondary settings-nav-footer">
@@ -138,23 +306,36 @@ export default function SettingsWindow() {
           </Text>
         )}
       </nav>
-      <main className="settings-main">
-        {tab === "general" && <GeneralSettings />}
-        {tab === "destinations" && (
-          <DestinationsSettings
-            importLink={importLink}
-            onImportLinkHandled={() => setImportLink(null)}
-            shareXRequested={shareXRequested}
-            onShareXHandled={() => setShareXRequested(false)}
-          />
-        )}
-        {tab === "watched" && <WatchedFoldersSettings pendingPath={watchPath} onPendingHandled={() => setWatchPath(null)} />}
-        {tab === "sync" && <SyncSettings />}
-        {tab === "output" && <OutputSettings />}
-        {tab === "recording" && <RecordingSettings />}
-        {tab === "capture" && <CaptureSettings />}
-        {tab === "integrations" && <IntegrationsSettings />}
-        {tab === "about" && <AboutSettings />}
+      <main className="settings-main" key={`${tab}/${subpage ?? ""}`}>
+        <SettingsNavigation.Provider value={setSubpage}>
+          {subpage && page ? (
+            <SettingsPage title={t(page.title)} subtitle={t(page.subtitle)} parent={{ title: t(tabTitles[page.parent]), onBack: () => setSubpage(null) }}>
+              <SubpageContent page={subpage} />
+            </SettingsPage>
+          ) : (
+            <>
+              {tab === "destinations" && (
+                <DestinationsSettings
+                  importLink={importLink}
+                  onImportLinkHandled={() => setImportLink(null)}
+                  shareXRequested={shareXRequested}
+                  onShareXHandled={() => setShareXRequested(false)}
+                />
+              )}
+              {tab === "screenshots" && <ScreenshotsSettings />}
+              {tab === "recording" && <RecordingSettings />}
+              {tab === "shortcuts" && <ShortcutsSettings />}
+              {tab === "uploads" && <UploadsSettings />}
+              {tab === "watched" && <WatchedFoldersSettings pendingPath={watchPath} onPendingHandled={() => setWatchPath(null)} />}
+              {tab === "library" && <LibrarySettings />}
+              {tab === "sync" && <SyncSettings />}
+              {tab === "privacy" && <PrivacySettings />}
+              {tab === "general" && <GeneralSettings />}
+              {tab === "integrations" && <IntegrationsSettings />}
+              {tab === "about" && <AboutSettings />}
+            </>
+          )}
+        </SettingsNavigation.Provider>
       </main>
     </div>
   );
@@ -205,26 +386,139 @@ function UseForSummary({ destinations }: { destinations: DestinationConfig[] }) 
   );
 }
 
-// MARK: - Recording and Capture tools
+// MARK: - Screenshots, Screen Recording and their inner pages
 
-function RecordingSettings() {
-  const { t } = useI18n();
-  return (
-    <SettingsPage title={t("Recording")} subtitle={t("Video format, sound, camera bubble and effects for screen recordings.")}>
-      <RecordingSection />
-    </SettingsPage>
-  );
-}
-
-function CaptureSettings() {
+function ScreenshotsSettings() {
   const { t } = useI18n();
   const [settings] = useSettings();
   const captureTools = useCaptureTools();
   if (!settings) return null;
   return (
-    <SettingsPage title={t("Capture tools")} subtitle={t("What captures the screen, and what happens after a capture.")}>
+    <SettingsPage title={t("Screenshots")} subtitle={t("Which tool takes the screenshot, and what happens after.")}>
       <CaptureToolsSection settings={settings} tools={captureTools} />
+      <SettingsSection title={t("More")}>
+        <Card>
+          {settings.captureTool === "aktar" && <NavRow page="captureOptions" icon={<SlideSettingsRegular />} title={t("Capture Options")} />}
+          <NavRow page="copyText" icon={<TextDescriptionRegular />} title={t("Copy Text from Screen")} />
+          <NavRow page="readQrCode" icon={<QrCodeRegular />} title={t("Read QR Code")} />
+          <NavRow page="steps" icon={<NumberSymbolSquareRegular />} title={t("Step-by-Step Guides")} />
+        </Card>
+      </SettingsSection>
     </SettingsPage>
+  );
+}
+
+function RecordingSettings() {
+  const { t } = useI18n();
+  return (
+    <SettingsPage title={t("Screen Recording")} subtitle={t("Record an area, a window or the whole screen as a video or a GIF.")}>
+      <RecordingSection />
+      <SettingsSection title={t("More")}>
+        <Card>
+          <NavRow page="recordingVideo" icon={<VideoClipRegular />} title={t("Video")} />
+          <NavRow page="recordingGif" icon={<GifRegular />} title="GIF" />
+          <NavRow page="recordingEffects" icon={<CameraRegular />} title={t("Webcam and Effects")} />
+        </Card>
+      </SettingsSection>
+    </SettingsPage>
+  );
+}
+
+function SubpageContent({ page }: { page: SettingsSubpage }) {
+  const { t } = useI18n();
+  const [settings] = useSettings();
+  if (!settings) return null;
+  switch (page) {
+    case "captureOptions":
+      return <CaptureOptionsCard settings={settings} />;
+    case "copyText":
+      return (
+        <>
+          <ShortcutList settings={settings} actions={["copyText"]} />
+          <Card>
+            <CardRow
+              title={t("Copy text as")}
+              subtitle={t("Markdown keeps tables as tables. JSON has every piece of text with its place in the picture.")}
+            >
+              <Select value={settings.textFormat ?? "plain"} onChange={(_, data) => api.updateSettings({ textFormat: data.value as TextFormat })}>
+                <option value="plain">{t("Plain Text")}</option>
+                <option value="markdown">Markdown</option>
+                <option value="json">JSON</option>
+              </Select>
+            </CardRow>
+          </Card>
+        </>
+      );
+    case "readQrCode":
+      return <ShortcutList settings={settings} actions={["readQrCode"]} />;
+    case "steps":
+      return <ShortcutList settings={settings} actions={["steps"]} />;
+    case "recordingVideo":
+      return <RecordingVideoCard />;
+    case "recordingGif":
+      return <RecordingGifCard />;
+    case "recordingEffects":
+      return <RecordingEffectsCard />;
+  }
+}
+
+// MARK: - Shortcuts
+
+function ShortcutsSettings() {
+  const { t, info } = useI18n();
+  const [settings] = useSettings();
+  if (!settings) return null;
+  const sections: { title: string; actions: AppShortcut[] }[] = [
+    { title: t("Uploads"), actions: ["upload", "uploadAndPaste", "rename", "undo"] },
+    { title: t("Screenshots"), actions: ["capture", "captureAndPaste", "copyText", "readQrCode", "steps"] },
+    { title: t("Screen Recording"), actions: ["record"] },
+  ];
+  return (
+    <SettingsPage
+      title={t("Keyboard shortcuts")}
+      subtitle={
+        info?.wayland
+          ? t("Bind the commands below to keys in your system’s keyboard shortcut settings. The command goes to the running Aktar.")
+          : t("Click a shortcut to record a new one, or press Delete to clear it. They work even when the panel is closed.")
+      }
+    >
+      {sections.map((section) => (
+        <SettingsSection key={section.title} title={section.title}>
+          <ShortcutList settings={settings} actions={section.actions} />
+        </SettingsSection>
+      ))}
+    </SettingsPage>
+  );
+}
+
+/** Some of the app's shortcuts: recorders, or on Wayland the command to
+ * bind for each. */
+function ShortcutList({ settings, actions }: { settings: Settings; actions: AppShortcut[] }) {
+  const { t, info } = useI18n();
+  const captureTools = useCaptureTools();
+  const [shortcutErrors, setShortcutErrors] = useState<Partial<Record<AppShortcut, string | null>>>({});
+  const captureToolName = captureTools?.find((tool) => tool.id === settings.captureTool && tool.installed && tool.canStart && tool.id !== "system")?.name;
+  const shown = appShortcuts(settings, t, captureToolName).filter(({ action }) => actions.includes(action));
+  if (info?.wayland) return <WaylandShortcuts launchCommand={info.launchCommand ?? "aktar"} actions={shown} />;
+  return (
+    <Card>
+      {shown.map(({ action, title, subtitle, value }) => (
+        <CardRow key={action} title={actions.length === 1 ? t("Shortcut") : title} subtitle={actions.length === 1 ? undefined : subtitle}>
+          <ShortcutRecorder
+            value={value}
+            error={shortcutErrors[action] ?? null}
+            onChange={async (accelerator) => {
+              try {
+                await api.setActionShortcut(action, accelerator);
+                setShortcutErrors((errors) => ({ ...errors, [action]: null }));
+              } catch (error) {
+                setShortcutErrors((errors) => ({ ...errors, [action]: errorMessage(error) }));
+              }
+            }}
+          />
+        </CardRow>
+      ))}
+    </Card>
   );
 }
 
@@ -235,9 +529,7 @@ function GeneralSettings() {
   const [settings] = useSettings();
   const [updateStatus] = useUpdateStatus();
   const [launchAtLogin, setLaunchAtLogin] = useState<boolean | null>(null);
-  const [shortcutErrors, setShortcutErrors] = useState<Partial<Record<AppShortcut, string | null>>>({});
   const [launchError, setLaunchError] = useState<string | null>(null);
-  const captureTools = useCaptureTools();
 
   useEffect(() => {
     api.getLaunchAtLogin().then(setLaunchAtLogin).catch(() => setLaunchAtLogin(false));
@@ -245,11 +537,11 @@ function GeneralSettings() {
 
   if (!settings) return null;
   const checking = updateStatus.kind === "checking" || updateStatus.kind === "downloading";
-  const captureToolName = captureTools?.find((tool) => tool.id === settings.captureTool && tool.installed && tool.canStart && tool.id !== "system")?.name;
+  const updateMode = !settings.autoCheckUpdates ? "off" : settings.autoInstallUpdates ? "install" : "check";
 
   return (
     <SettingsPage title={t("General")} subtitle={t("Control how the app behaves.")}>
-      <SettingsSection title={t("Language")}>
+      <SettingsSection title={t("App")}>
         <Card>
           <CardRow title={t("App language")} subtitle={isLinux ? t("Follows your system language unless you pick one here.") : t("Follows your Windows display language unless you pick one here.")}>
             <Select
@@ -266,62 +558,6 @@ function GeneralSettings() {
               ))}
             </Select>
           </CardRow>
-        </Card>
-      </SettingsSection>
-
-      {/* The Store (and a Linux package manager) updates its own packages. */}
-      {info?.updatesItself && (
-        <SettingsSection title={t("Updates")}>
-          <Card>
-            <ToggleRow
-              title={t("Automatically check for updates")}
-              subtitle={t("Look for a new version on GitHub once a day")}
-              checked={settings.autoCheckUpdates}
-              onChange={(value) => api.updateSettings({ autoCheckUpdates: value })}
-            />
-            <ToggleRow
-              title={t("Automatically install updates")}
-              subtitle={t("Download new versions in the background and install them when you’re not using Aktar")}
-              checked={settings.autoInstallUpdates}
-              disabled={!settings.autoCheckUpdates}
-              onChange={(value) => api.updateSettings({ autoInstallUpdates: value })}
-            />
-          </Card>
-          <div>
-            <Button disabled={checking} onClick={() => api.checkForUpdates()}>
-              {t("Check for Updates…")}
-            </Button>
-          </div>
-        </SettingsSection>
-      )}
-
-      <SettingsSection title={t("Shared links")}>
-        <Card>
-          <ToggleRow
-            title={t("Check shared links daily")}
-            subtitle={t("Once a day, Aktar asks each link of the last 90 days whether it still works, and tells you when one stopped. Only the links themselves are contacted.")}
-            checked={settings.checkLinksDaily ?? true}
-            onChange={(value) => api.updateSettings({ checkLinksDaily: value })}
-          />
-        </Card>
-      </SettingsSection>
-
-      <SettingsSection title={t("Library")}>
-        <Card>
-          <CardRow title={t("Default view")} subtitle={t("The view a new Library window opens in. Each window remembers the view you pick there.")}>
-            <Select value={settings.libraryView ?? "standard"} onChange={(_, data) => api.updateSettings({ libraryView: data.value === "standard" ? "" : data.value })}>
-              {layoutChoices(t).map((choice) => (
-                <option key={choice.value} value={choice.value}>
-                  {choice.label}
-                </option>
-              ))}
-            </Select>
-          </CardRow>
-        </Card>
-      </SettingsSection>
-
-      <SettingsSection title={t("Startup")}>
-        <Card>
           <ToggleRow
             title={t("Launch at login")}
             subtitle={t("Open the app automatically when you sign in")}
@@ -351,90 +587,54 @@ function GeneralSettings() {
         )}
       </SettingsSection>
 
-      <SettingsSection title={t("Keyboard shortcuts")}>
-        {info?.wayland ? (
-          <WaylandShortcuts launchCommand={info.launchCommand ?? "aktar"} actions={appShortcuts(settings, t, captureToolName)} />
-        ) : (
+      {/* The Store (and a Linux package manager) updates its own packages. */}
+      {info?.updatesItself && (
+        <SettingsSection title={t("Updates")}>
           <Card>
-            {appShortcuts(settings, t, captureToolName).map(({ action, title, subtitle, value }) => (
-              <CardRow key={action} title={title} subtitle={subtitle}>
-                <ShortcutRecorder
-                  value={value}
-                  error={shortcutErrors[action] ?? null}
-                  onChange={async (accelerator) => {
-                    try {
-                      await api.setActionShortcut(action, accelerator);
-                      setShortcutErrors((errors) => ({ ...errors, [action]: null }));
-                    } catch (error) {
-                      setShortcutErrors((errors) => ({ ...errors, [action]: errorMessage(error) }));
-                    }
-                  }}
-                />
-              </CardRow>
-            ))}
+            <CardRow title={t("Updates")} subtitle={info ? t("Version {0}", info.version) : undefined}>
+              <Select
+                value={updateMode}
+                aria-label={t("Updates")}
+                onChange={(_, data) =>
+                  api.updateSettings({ autoCheckUpdates: data.value !== "off", autoInstallUpdates: data.value === "install" })
+                }
+              >
+                <option value="install">{t("Install Automatically")}</option>
+                <option value="check">{t("Only Check")}</option>
+                <option value="off">{t("Off")}</option>
+              </Select>
+              <Button disabled={checking} onClick={() => api.checkForUpdates()}>
+                {t("Check Now")}
+              </Button>
+            </CardRow>
           </Card>
-        )}
-      </SettingsSection>
+        </SettingsSection>
+      )}
+    </SettingsPage>
+  );
+}
 
-      <SettingsSection title={t("Uploads")}>
+// MARK: - Library and Privacy & Security
+
+function LibrarySettings() {
+  const { t } = useI18n();
+  const [settings] = useSettings();
+  if (!settings) return null;
+  return (
+    <SettingsPage title={t("Library")} subtitle={t("How the Library opens, and what Aktar keeps on this PC to search and show your uploads.")}>
+      <SettingsSection title={t("View")}>
         <Card>
-          <ToggleRow
-            title={t("Show notification after upload")}
-            subtitle={t("Notify me when an upload completes")}
-            checked={settings.showNotification}
-            onChange={(value) => api.updateSettings({ showNotification: value })}
-          />
-          <ToggleRow
-            title={t("Close panel after upload")}
-            subtitle={t("Automatically close after a successful upload")}
-            checked={settings.closePanelAfterUpload}
-            onChange={(value) => api.updateSettings({ closePanelAfterUpload: value })}
-          />
-          <ToggleRow
-            title={t("Reuse links for duplicate files")}
-            subtitle={t(
-              "When a file you already uploaded to the same destination comes up again, Aktar copies its existing link instead of uploading it again.",
-            )}
-            checked={settings.reuseDuplicateLinks}
-            onChange={(value) => api.updateSettings({ reuseDuplicateLinks: value })}
-          />
-          <ToggleRow
-            title={t("Copy the link right away")}
-            subtitle={t(
-              "Copies the link as soon as Aktar knows where the file goes, before the upload finishes, so even a large video doesn’t keep you waiting. The link works once the upload is done. Offline, it waits and uploads when you’re back online.",
-            )}
-            checked={settings.copyLinkRightAway}
-            onChange={(value) => api.updateSettings({ copyLinkRightAway: value })}
-          />
-          <CardRow
-            title={t("Holding Shift copies")}
-            subtitle={t("Hold Shift while dropping, pasting or choosing files to copy this link instead of the destination’s Link to copy, without a short link.")}
-          >
-            <Select
-              value={settings.shiftCopiedLink ?? "file"}
-              onChange={(_, data) => api.updateSettings({ shiftCopiedLink: data.value as CopiedLink })}
-            >
-              <option value="file">{t("Direct File Link")}</option>
-              <option value="page">{t("Page Link")}</option>
-              <option value="best">{t("Nothing Different")}</option>
-            </Select>
-          </CardRow>
-          <CardRow
-            title={t("Copy text as")}
-            subtitle={t("Markdown keeps tables as tables. JSON has every piece of text with its place in the picture.")}
-          >
-            <Select
-              value={settings.textFormat ?? "plain"}
-              onChange={(_, data) => api.updateSettings({ textFormat: data.value as TextFormat })}
-            >
-              <option value="plain">{t("Plain Text")}</option>
-              <option value="markdown">Markdown</option>
-              <option value="json">JSON</option>
+          <CardRow title={t("Default view")} subtitle={t("The view a new Library window opens in. Each window remembers the view you pick there.")}>
+            <Select value={settings.libraryView ?? "standard"} onChange={(_, data) => api.updateSettings({ libraryView: data.value === "standard" ? "" : data.value })}>
+              {layoutChoices(t).map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
             </Select>
           </CardRow>
         </Card>
       </SettingsSection>
-      <RequestsSection settings={settings} />
       <TextInImagesSection settings={settings} />
       <TranscriptsSection />
       <ThumbnailsSection />
@@ -442,8 +642,18 @@ function GeneralSettings() {
   );
 }
 
-/** The app's shortcuts, in the order Settings shows them. All but the
- * first are unset until the user records one. */
+function PrivacySettings() {
+  const { t } = useI18n();
+  const [settings] = useSettings();
+  if (!settings) return null;
+  return (
+    <SettingsPage title={t("Privacy & Security")} subtitle={t("What Aktar checks before and after an upload.")}>
+      <SensitiveCheckSection settings={settings} />
+      <RequestsSection settings={settings} />
+    </SettingsPage>
+  );
+}
+
 /** The command line flag that runs each shortcut's action (`shell.rs`). */
 const actionFlags: Record<AppShortcut, string> = {
   upload: "--upload-clipboard",
@@ -510,6 +720,8 @@ function WaylandShortcuts({ launchCommand, actions }: { launchCommand: string; a
   );
 }
 
+/** The app's shortcuts. All but the first are unset until the user
+ * records one. */
 function appShortcuts(settings: Settings, t: ReturnType<typeof useI18n>["t"], captureTool?: string) {
   return [
     {
@@ -1125,7 +1337,7 @@ function DestinationsSettings({
 
 // MARK: - Output
 
-function OutputSettings() {
+function UploadsSettings() {
   const { t } = useI18n();
   const [settings] = useSettings();
   const [template, setTemplate] = useState<string | null>(null);
@@ -1152,7 +1364,7 @@ function OutputSettings() {
   );
 
   return (
-    <SettingsPage title={t("Output")} subtitle={t("Choose what is copied after an upload.")}>
+    <SettingsPage title={t("Uploads & Links")} subtitle={t("Choose what is copied after an upload.")}>
       <SettingsSection title={t("Copied link format")}>
         <Card>
           <CardRow title={t("Format")} subtitle={t("What lands on the clipboard after each upload")}>
@@ -1210,6 +1422,58 @@ function OutputSettings() {
       )}
       <SettingsSection title={t("Preview")}>
         <div className="output-preview mono">{preview}</div>
+      </SettingsSection>
+      <SettingsSection title={t("After an upload")}>
+        <Card>
+          <ToggleRow
+            title={t("Copy the link right away")}
+            subtitle={t(
+              "Copies the link as soon as Aktar knows where the file goes, before the upload finishes, so even a large video doesn’t keep you waiting. The link works once the upload is done. Offline, it waits and uploads when you’re back online.",
+            )}
+            checked={settings.copyLinkRightAway}
+            onChange={(value) => api.updateSettings({ copyLinkRightAway: value })}
+          />
+          <CardRow
+            title={t("Holding Shift copies")}
+            subtitle={t("Hold Shift while dropping, pasting or choosing files to copy this link instead of the destination’s Link to copy, without a short link.")}
+          >
+            <Select value={settings.shiftCopiedLink ?? "file"} onChange={(_, data) => api.updateSettings({ shiftCopiedLink: data.value as CopiedLink })}>
+              <option value="file">{t("Direct File Link")}</option>
+              <option value="page">{t("Page Link")}</option>
+              <option value="best">{t("Nothing Different")}</option>
+            </Select>
+          </CardRow>
+          <ToggleRow
+            title={t("Show notification after upload")}
+            subtitle={t("Notify me when an upload completes")}
+            checked={settings.showNotification}
+            onChange={(value) => api.updateSettings({ showNotification: value })}
+          />
+          <ToggleRow
+            title={t("Close panel after upload")}
+            subtitle={t("Automatically close after a successful upload")}
+            checked={settings.closePanelAfterUpload}
+            onChange={(value) => api.updateSettings({ closePanelAfterUpload: value })}
+          />
+        </Card>
+      </SettingsSection>
+      <SettingsSection title={t("Links")}>
+        <Card>
+          <ToggleRow
+            title={t("Reuse links for duplicate files")}
+            subtitle={t(
+              "When a file you already uploaded to the same destination comes up again, Aktar copies its existing link instead of uploading it again.",
+            )}
+            checked={settings.reuseDuplicateLinks}
+            onChange={(value) => api.updateSettings({ reuseDuplicateLinks: value })}
+          />
+          <ToggleRow
+            title={t("Check shared links daily")}
+            subtitle={t("Once a day, Aktar asks each link of the last 90 days whether it still works, and tells you when one stopped. Only the links themselves are contacted.")}
+            checked={settings.checkLinksDaily ?? true}
+            onChange={(value) => api.updateSettings({ checkLinksDaily: value })}
+          />
+        </Card>
       </SettingsSection>
     </SettingsPage>
   );

@@ -1,9 +1,9 @@
 // Settings > Screen Recording (the Mac repo's docs/screen-recording.md,
-// "Settings"): the format, frame rate and quality of recordings, their
-// sound and cursor, and Upload while recording; Record as GIF and the GIF
-// options, the webcam bubble, clicks, the cursor highlight and keystrokes
-// (docs/recording-tools.md, parts 1 and 2). The overlay's Options change
-// the same values.
+// "Settings"): the format and sound on the page itself; the video options
+// with Upload while recording, the GIF options, and the webcam bubble,
+// clicks, the cursor highlight and keystrokes (docs/recording-tools.md,
+// parts 1 and 2) on its inner pages. The overlay's Options change the
+// same values.
 
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Select, Text } from "@fluentui/react-components";
 import { useEffect, useState } from "react";
@@ -83,24 +83,30 @@ export function useRecordingOptions() {
   return { options, change };
 }
 
-export function RecordingSection() {
+/** The options every recording page reads, with a problem shown on top
+ * when recording isn't available. */
+function useRecordingPage() {
   const { t } = useI18n();
   const { options, change } = useRecordingOptions();
-  const cameras = useCameras();
-  const keystrokes = useKeystrokesToggle(options, change);
+  const problem = options && !options.capabilities.available && options.capabilities.problem && (
+    <Text size={200} className="text-error break">
+      {options.capabilities.problem}
+    </Text>
+  );
+  return { t, options, change, problem };
+}
+
+/** Settings > Screen Recording: what's recorded, and its sound. Video, GIF
+ * and Webcam and Effects are inner pages. */
+export function RecordingSection() {
+  const { t, options, change, problem } = useRecordingPage();
   if (!options) return null;
-  const { settings, capabilities, microphones } = options;
+  const { settings, microphones } = options;
   const gif = settings.format === "gif";
-  const cameraKnown = settings.webcam === null || cameras.includes(settings.webcam);
-  const noInput = capabilities.inputEvents ? undefined : t("Not available on Wayland: it has no way for apps to see clicks and keys.");
   const microphoneKnown = settings.microphone === null || microphones.some((microphone) => microphone.id === settings.microphone);
   return (
-    <SettingsSection title={t("Screen Recording")}>
-      {!capabilities.available && capabilities.problem && (
-        <Text size={200} className="text-error break">
-          {capabilities.problem}
-        </Text>
-      )}
+    <SettingsSection title={t("Recording")}>
+      {problem}
       <Card>
         <CardRow title={t("Format")} subtitle={gif ? t("The recording is made into a GIF when you stop. The video stays with the capture, for editing.") : undefined}>
           <Select value={settings.format} onChange={(_, data) => change({ format: data.value as RecordingSettings["format"] })}>
@@ -108,6 +114,39 @@ export function RecordingSection() {
             <option value="gif">GIF</option>
           </Select>
         </CardRow>
+        <CardRow title={t("Microphone")} subtitle={t("Mixed with the system audio into one track.")}>
+          <Select value={gif ? "" : (settings.microphone ?? "")} disabled={gif} onChange={(_, data) => change({ microphone: data.value || null })}>
+            <option value="">{t("Off")}</option>
+            {!microphoneKnown && settings.microphone && <option value={settings.microphone}>{t("Not connected")}</option>}
+            {microphones.map((microphone) => (
+              <option key={microphone.id} value={microphone.id}>
+                {microphone.name}
+              </option>
+            ))}
+          </Select>
+        </CardRow>
+        <ToggleRow
+          title={t("Record system audio")}
+          subtitle={gif ? t("GIFs have no sound.") : t("What the PC plays, without the microphone.")}
+          checked={settings.systemAudio && !gif}
+          disabled={gif}
+          onChange={(value) => change({ systemAudio: value })}
+        />
+      </Card>
+    </SettingsSection>
+  );
+}
+
+/** Settings > Screen Recording > Video. */
+export function RecordingVideoCard() {
+  const { t, options, change, problem } = useRecordingPage();
+  if (!options) return null;
+  const { settings, capabilities } = options;
+  const gif = settings.format === "gif";
+  return (
+    <>
+      {problem}
+      <Card>
         <CardRow
           title={t("Video format")}
           subtitle={
@@ -146,24 +185,6 @@ export function RecordingSection() {
           </Select>
         </CardRow>
         <ToggleRow
-          title={t("Record system audio")}
-          subtitle={gif ? t("GIFs have no sound.") : t("What the PC plays, without the microphone.")}
-          checked={settings.systemAudio && !gif}
-          disabled={gif}
-          onChange={(value) => change({ systemAudio: value })}
-        />
-        <CardRow title={t("Microphone")} subtitle={t("Mixed with the system audio into one track.")}>
-          <Select value={gif ? "" : (settings.microphone ?? "")} disabled={gif} onChange={(_, data) => change({ microphone: data.value || null })}>
-            <option value="">{t("Off")}</option>
-            {!microphoneKnown && settings.microphone && <option value={settings.microphone}>{t("Not connected")}</option>}
-            {microphones.map((microphone) => (
-              <option key={microphone.id} value={microphone.id}>
-                {microphone.name}
-              </option>
-            ))}
-          </Select>
-        </CardRow>
-        <ToggleRow
           title={t("Show the cursor")}
           subtitle={t("The pointer is drawn into the recording.")}
           checked={settings.showsCursor}
@@ -177,42 +198,60 @@ export function RecordingSection() {
           onChange={(value) => change({ uploadWhileRecording: value })}
         />
       </Card>
-      <Text as="h3" size={200} weight="semibold" className="settings-subheading">
-        GIF
-      </Text>
-      <Card>
-        <CardRow title={t("Frame rate")}>
-          <Select value={String(settings.gif.frameRate)} onChange={(_, data) => change({ gif: { ...settings.gif, frameRate: Number(data.value) } })}>
-            {GIF_FRAME_RATES.map((rate) => (
-              <option key={rate} value={rate}>
-                {t("{0} fps", rate)}
-              </option>
-            ))}
-          </Select>
-        </CardRow>
-        <CardRow title={t("Width")} subtitle={t("Never larger than the video.")}>
-          <Select value={String(settings.gif.width)} onChange={(_, data) => change({ gif: { ...settings.gif, width: Number(data.value) } })}>
-            {GIF_WIDTHS.map((width) => (
-              <option key={width} value={width}>
-                {width === 0 ? t("Original") : t("{0} px", width)}
-              </option>
-            ))}
-          </Select>
-        </CardRow>
-        <CardRow
-          title={t("Quality")}
-          subtitle={settings.gif.quality === "high" ? t("Smoother colors, with a palette for every frame; larger files.") : t("One palette per scene; smaller files.")}
-        >
-          <Select value={settings.gif.quality} onChange={(_, data) => change({ gif: { ...settings.gif, quality: data.value as RecordingSettings["gif"]["quality"] } })}>
-            <option value="standard">{t("Standard")}</option>
-            <option value="high">{t("High")}</option>
-          </Select>
-        </CardRow>
-        <ToggleRow title={t("Loop")} subtitle={t("The GIF starts again when it ends.")} checked={settings.gif.loops} onChange={(value) => change({ gif: { ...settings.gif, loops: value } })} />
-      </Card>
-      <Text as="h3" size={200} weight="semibold" className="settings-subheading">
-        {t("In the recording")}
-      </Text>
+    </>
+  );
+}
+
+/** Settings > Screen Recording > GIF. */
+export function RecordingGifCard() {
+  const { t, options, change } = useRecordingPage();
+  if (!options) return null;
+  const { settings } = options;
+  return (
+    <Card>
+      <CardRow title={t("Frame rate")}>
+        <Select value={String(settings.gif.frameRate)} onChange={(_, data) => change({ gif: { ...settings.gif, frameRate: Number(data.value) } })}>
+          {GIF_FRAME_RATES.map((rate) => (
+            <option key={rate} value={rate}>
+              {t("{0} fps", rate)}
+            </option>
+          ))}
+        </Select>
+      </CardRow>
+      <CardRow title={t("Width")} subtitle={t("Never larger than the video.")}>
+        <Select value={String(settings.gif.width)} onChange={(_, data) => change({ gif: { ...settings.gif, width: Number(data.value) } })}>
+          {GIF_WIDTHS.map((width) => (
+            <option key={width} value={width}>
+              {width === 0 ? t("Original") : t("{0} px", width)}
+            </option>
+          ))}
+        </Select>
+      </CardRow>
+      <CardRow
+        title={t("Quality")}
+        subtitle={settings.gif.quality === "high" ? t("Smoother colors, with a palette for every frame; larger files.") : t("One palette per scene; smaller files.")}
+      >
+        <Select value={settings.gif.quality} onChange={(_, data) => change({ gif: { ...settings.gif, quality: data.value as RecordingSettings["gif"]["quality"] } })}>
+          <option value="standard">{t("Standard")}</option>
+          <option value="high">{t("High")}</option>
+        </Select>
+      </CardRow>
+      <ToggleRow title={t("Loop")} subtitle={t("The GIF starts again when it ends.")} checked={settings.gif.loops} onChange={(value) => change({ gif: { ...settings.gif, loops: value } })} />
+    </Card>
+  );
+}
+
+/** Settings > Screen Recording > Webcam and Effects. */
+export function RecordingEffectsCard() {
+  const { t, options, change } = useRecordingPage();
+  const cameras = useCameras();
+  const keystrokes = useKeystrokesToggle(options, change);
+  if (!options) return null;
+  const { settings, capabilities } = options;
+  const cameraKnown = settings.webcam === null || cameras.includes(settings.webcam);
+  const noInput = capabilities.inputEvents ? undefined : t("Not available on Wayland: it has no way for apps to see clicks and keys.");
+  return (
+    <>
       <Card>
         <CardRow title={t("Webcam")} subtitle={t("A bubble with your camera in a corner of the recording. Drag it to another corner while recording.")}>
           <Select value={settings.webcam ?? ""} onChange={(_, data) => change({ webcam: data.value || null })}>
@@ -273,6 +312,6 @@ export function RecordingSection() {
         )}
       </Card>
       {keystrokes.dialog}
-    </SettingsSection>
+    </>
   );
 }
