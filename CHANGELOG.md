@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-22
+
+### Added
+
+- pCloud as a destination. Sign in with pCloud opens pCloud's own page in
+  the browser and comes back to Aktar with the account; no password or app
+  key is typed or stored by Aktar, only pCloud's access token. Uploads go to
+  a folder (`/Aktar` by default, made when missing), and each upload gets a
+  pCloud public link: a page with a download button. Accounts in pCloud's
+  Europe region are picked up from the sign-in.
+
+### Fixed
+
+- pCloud: Test Connection and uploads no longer fail with "File or folder
+  not found. (2055)" when the file isn't there yet; pCloud answers that way
+  now instead of the codes its documentation lists.
+
 ## [0.29.0] - 2026-12-20
 
 ### Changed

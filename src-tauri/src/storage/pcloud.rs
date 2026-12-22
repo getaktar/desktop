@@ -25,10 +25,10 @@ use crate::destinations::DestinationConfig;
 use crate::history::RemoteIds;
 use crate::t;
 
-/// Aktar's app registered with pCloud. TODO(more-destinations.md, "Open
-/// questions"): the app isn't registered yet; while this is empty, "Sign
-/// in with pCloud" says it isn't configured in this build.
-pub const CLIENT_ID: &str = "";
+/// Aktar's app registered with pCloud (redirect `aktar://pcloud`). If this
+/// were empty, "Sign in with pCloud" would say it isn't configured in this
+/// build.
+pub const CLIENT_ID: &str = "k5XVD2l2EiV";
 pub const REDIRECT_URI: &str = "aktar://pcloud";
 pub const DEFAULT_FOLDER: &str = "/Aktar";
 /// The waits before trying a call pCloud answered 5000 / 5001 again.
@@ -95,8 +95,10 @@ fn pcloud_error(code: i64, message: &str) -> StorageError {
     }
 }
 
-/// Codes that mean "no such file or folder".
-const MISSING: [i64; 3] = [2002, 2005, 2009];
+/// Codes that mean "no such file or folder". 2055 ("File or folder not
+/// found.") is what pCloud answers `stat` with now; its docs only list the
+/// older codes.
+const MISSING: [i64; 4] = [2002, 2005, 2009, 2055];
 
 pub struct PcloudProvider {
     config: DestinationConfig,
@@ -505,7 +507,7 @@ mod tests {
             match request.path() {
                 "/createfolderifnotexists" => Reply::json(200, r#"{"result":0,"metadata":{"folderid":42}}"#),
                 "/stat" if request.query("path").as_deref() == Some("/Aktar/a/old.png") => Reply::json(200, r#"{"result":0,"metadata":{"fileid":7,"size":3,"modified":"Thu, 21 Mar 2013 18:31:47 +0000"}}"#),
-                "/stat" => Reply::json(200, r#"{"result":2009,"error":"File not found."}"#),
+                "/stat" => Reply::json(200, r#"{"result":2055,"error":"File or folder not found."}"#),
                 "/uploadfile" => Reply::json(200, r#"{"result":0,"fileids":[99],"metadata":[{"fileid":99}]}"#),
                 "/getfilepublink" => Reply::json(200, r#"{"result":0,"link":"https://u.pcloud.link/publink/show?code=XZ","linkid":5}"#),
                 "/deletefile" => Reply::json(200, r#"{"result":2009,"error":"File not found."}"#),
