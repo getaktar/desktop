@@ -34,7 +34,7 @@ import {
   TrayItemAddRegular,
 } from "@fluentui/react-icons";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AlertDialog, ConfirmDialog, ContextMenu, MenuEntries, PromptDialog, type ContextMenuState, type MenuEntry } from "../../components/Dialogs";
 import { ExpiryBadge, FileIcon, Thumbnail, useThumbnailURL } from "../../components/FileVisuals";
@@ -44,7 +44,7 @@ import { JobStatusLine } from "../../components/JobStatus";
 import { RecordImage, RecordPreview } from "../../components/Preview";
 import { QrCodeDialog } from "../../components/QrCodeDialog";
 import { TranscribingLine, TranscriptDialogHost, transcriptMenu } from "../../components/TranscriptViews";
-import { useTranscripts } from "../../lib/transcripts";
+import { useTranscripts, type TranscriptsState } from "../../lib/transcripts";
 import { linkHealthApi, useLinkHealth, type LinkHealthEntry, type LinkHealthOverview } from "../../lib/linkHealth";
 import { capturesApi, COMBINE_MAX, COMBINE_MIN, useCaptureIds } from "../../lib/captures";
 import { shortLinkMenu } from "../../components/shortLinkMenu";
@@ -109,6 +109,8 @@ function matchesFilter(record: UploadRecord, filter: LibraryFilter | null, healt
 
 /** The filter for every watched folder's uploads, next to the destinations. */
 const WATCHED_FILTER = "watched";
+
+const NO_SNIPPETS: Record<string, Snippet> = {};
 
 /** "Watched: Screenshots" for a watched folder's upload. */
 function sourceLabel(record: UploadRecord, t: ReturnType<typeof useI18n>["t"]) {
@@ -236,7 +238,7 @@ export function HistoryView({
     );
   }, [records, query, searchResult, destinationFilter, filter, deviceFilter, destinations, linkHealth]);
 
-  const snippets: Record<string, Snippet> = query && searchResult ? searchResult.snippets : {};
+  const snippets = query && searchResult ? searchResult.snippets : NO_SNIPPETS;
   const tags = overview.tags;
   const collections = overview.collections;
   const filterGroup =
@@ -265,6 +267,15 @@ export function HistoryView({
   const selection = useSelection(ids);
   const selectedRecords = filtered.filter((record) => selection.selected.has(record.id));
 
+  // Scrolls to an upload; one the list hasn't got to yet is added to it
+  // first (HistoryRows).
+  const [rowToShow, setRowToShow] = useState<{ id: string } | null>(null);
+  const showRow = useCallback((id: string) => {
+    const row = document.getElementById(`record-${id}`);
+    if (row) row.scrollIntoView({ block: "nearest" });
+    else setRowToShow({ id });
+  }, []);
+
   // Select the newest upload when nothing is selected yet, where the
   // layout has a details pane to fill.
   const selectionIsEmpty = selection.selected.size === 0;
@@ -280,15 +291,17 @@ export function HistoryView({
     const wanted = selectRequest.filter((id) => ids.includes(id));
     if (wanted.length > 0 || records.length > 0) {
       selectRecords(wanted);
-      if (wanted[0]) window.setTimeout(() => document.getElementById(`record-${wanted[0]}`)?.scrollIntoView({ block: "nearest" }), 0);
+      if (wanted[0]) window.setTimeout(() => showRow(wanted[0]), 0);
       onSelectHandled();
     }
-  }, [selectRequest, active, ids, records.length, selectRecords, onSelectHandled]);
+  }, [selectRequest, active, ids, records.length, selectRecords, onSelectHandled, showRow]);
 
+  // "Today" is another day after midnight.
+  const today = new Date().toDateString();
   const sections = useMemo(() => {
     if (filtered.length <= 1) return filtered.length ? [{ key: "all", title: "", records: filtered }] : [];
-    const order: { key: string; title: string; records: UploadRecord[] }[] = [];
-    const byKey = new Map<string, (typeof order)[number]>();
+    const order: DaySection[] = [];
+    const byKey = new Map<string, DaySection>();
     for (const record of filtered) {
       const bucket = dayBucket(record.createdAt, locale, t);
       let section = byKey.get(bucket.key);
@@ -300,7 +313,7 @@ export function HistoryView({
       section.records.push(record);
     }
     return order;
-  }, [filtered, locale, t]);
+  }, [filtered, locale, t, today]);
 
   // A record whose own limited link is known to be used up is skipped: its
   // link no longer opens (docs/aktar-edge.md, E2). With nothing left, the
@@ -486,7 +499,7 @@ export function HistoryView({
         return;
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp" || (layout !== "standard" && (event.key === "ArrowLeft" || event.key === "ArrowRight"))) {
         const id = selection.move(event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1);
-        if (id) document.getElementById(`record-${id}`)?.scrollIntoView({ block: "nearest" });
+        if (id) showRow(id);
       } else if (event.key === " " && layout === "viewer" && selectedRecords.length === 1) {
         setZoomed(selectedRecords[0]);
       } else if (event.ctrlKey && event.key.toLowerCase() === "c" && selectedRecords.length === 1 && !hasTextSelection()) {
@@ -573,6 +586,27 @@ export function HistoryView({
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
+
+  // What the rows call: always this render's, behind functions that stay the
+  // same, so a render of this view isn't one of every row.
+  const latestActions = useRef<RowActions | null>(null);
+  latestActions.current = {
+    click: (record, event) => selection.click(record.id, event),
+    mouseDown: (record, event) => startDrag(event, record),
+    contextMenu: (record, event) => {
+      event.preventDefault();
+      if (!selection.selected.has(record.id)) selection.set([record.id]);
+      setContextMenu({ x: event.clientX, y: event.clientY, items: recordMenu(record) });
+    },
+  };
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      click: (record, event) => latestActions.current?.click(record, event),
+      mouseDown: (record, event) => latestActions.current?.mouseDown(record, event),
+      contextMenu: (record, event) => latestActions.current?.contextMenu(record, event),
+    }),
+    [],
+  );
 
   return (
     <div className={layout === "standard" && filter?.kind !== "broken" ? "library-content-and-detail" : "library-layout"} hidden={!active}>
@@ -766,44 +800,20 @@ export function HistoryView({
                     {query ? <Link onClick={() => setSearchText("")}>{t("Clear Search")}</Link> : filter && <Link onClick={onClearFilter}>{t("Show All Uploads")}</Link>}
                   </div>
                 ) : (
-                  sections.map((section) => (
-                    <div key={section.key} role="group" aria-label={section.title || undefined}>
-                      {section.title && (
-                        <Text size={200} weight="semibold" className="section-header secondary">
-                          {section.title}
-                        </Text>
-                      )}
-                      {section.records.map((record) => (
-                        <RecordRow
-                          key={record.id}
-                          record={record}
-                          tags={tags}
-                          snippet={snippets[record.id]}
-                          onMouseDown={(event) => startDrag(event, record)}
-                          selected={selection.selected.has(record.id)}
-                          deleting={deleting.has(record.id)}
-                          transcribing={<TranscribingLine recordId={record.id} state={transcripts} />}
-                          notHere={!isHere(record)}
-                          health={linkHealth.entries[record.id]}
-                          subtitle={[
-                            record.destinationName,
-                            !isHere(record) && t("Not on this device"),
-                            record.originName,
-                            sourceLabel(record, t),
-                            `${shortDay(record.createdAt, locale, t)}, ${formatTime(record.createdAt, locale)}`,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                          onClick={(event) => selection.click(record.id, event)}
-                          onContextMenu={(event) => {
-                            event.preventDefault();
-                            if (!selection.selected.has(record.id)) selection.set([record.id]);
-                            setContextMenu({ x: event.clientX, y: event.clientY, items: recordMenu(record) });
-                          }}
-                        />
-                      ))}
-                    </div>
-                  ))
+                  <HistoryRows
+                    sections={sections}
+                    today={today}
+                    minute={Math.floor(Date.now() / 60_000)}
+                    tags={tags}
+                    snippets={snippets}
+                    selected={selection.selected}
+                    deleting={deleting}
+                    destinations={destinations}
+                    transcripts={transcripts}
+                    health={linkHealth.entries}
+                    rowToShow={rowToShow}
+                    actions={rowActions}
+                  />
                 )}
               </div>
             </div>
@@ -959,46 +969,175 @@ function EmptyLibrary({ onUpload }: { onUpload: () => void }) {
   );
 }
 
-function RecordRow(props: {
+interface DaySection {
+  key: string;
+  title: string;
+  records: UploadRecord[];
+}
+
+interface RowActions {
+  click: (record: UploadRecord, event: React.MouseEvent) => void;
+  mouseDown: (record: UploadRecord, event: React.MouseEvent) => void;
+  contextMenu: (record: UploadRecord, event: React.MouseEvent) => void;
+}
+
+/** How many rows the list starts with. */
+const FIRST_ROWS = 200;
+
+/**
+ * The history's rows, by day. An upload in progress renders the view around
+ * them several times a second and a history can have thousands, so: this and
+ * each row render only when something they show changed, and the list starts
+ * with its first rows and adds more (twice as many each time) before the end
+ * of them scrolls into view.
+ */
+const HistoryRows = memo(function HistoryRows({
+  sections,
+  today,
+  minute,
+  tags,
+  snippets,
+  selected,
+  deleting,
+  destinations,
+  transcripts,
+  health,
+  rowToShow,
+  actions,
+}: {
+  sections: DaySection[];
+  /** For the rows' "Today" and "Yesterday". */
+  today: string;
+  /** For the time left on the rows that expire. */
+  minute: number;
+  tags: Group[];
+  snippets: Record<string, Snippet>;
+  selected: Set<string>;
+  deleting: Set<string>;
+  destinations: DestinationConfig[];
+  transcripts: TranscriptsState | null;
+  health: LinkHealthOverview["entries"];
+  /** Scrolled to once it's in the list. */
+  rowToShow: { id: string } | null;
+  actions: RowActions;
+}) {
+  const [count, setCount] = useState(FIRST_ROWS);
+  const total = sections.reduce((sum, section) => sum + section.records.length, 0);
+  const hasMore = total > count;
+
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!hasMore || !end.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setCount((current) => current * 2);
+      },
+      { root: end.current.closest(".list-scroll"), rootMargin: "1500px 0px" },
+    );
+    observer.observe(end.current);
+    return () => observer.disconnect();
+    // Observed again after each addition: the end may still be in view.
+  }, [hasMore, count]);
+
+  const shownRow = useRef(rowToShow);
+  useLayoutEffect(() => {
+    if (!rowToShow || shownRow.current === rowToShow) return;
+    const index = sections.flatMap((section) => section.records).findIndex((record) => record.id === rowToShow.id);
+    if (index >= count) {
+      setCount(index + FIRST_ROWS);
+      return;
+    }
+    shownRow.current = rowToShow;
+    document.getElementById(`record-${rowToShow.id}`)?.scrollIntoView({ block: "nearest" });
+  }, [rowToShow, sections, count]);
+
+  let left = count;
+  return (
+    <>
+      {sections.map((section) => {
+        if (left <= 0) return null;
+        const records = section.records.length > left ? section.records.slice(0, left) : section.records;
+        left -= records.length;
+        return (
+          <div key={section.key} role="group" aria-label={section.title || undefined}>
+            {section.title && (
+              <Text size={200} weight="semibold" className="section-header secondary">
+                {section.title}
+              </Text>
+            )}
+            {records.map((record) => (
+              <RecordRow
+                key={record.id}
+                record={record}
+                clock={record.expiresAt === null ? today : minute}
+                tags={tags}
+                snippet={snippets[record.id]}
+                selected={selected.has(record.id)}
+                deleting={deleting.has(record.id)}
+                transcripts={transcripts && Object.prototype.hasOwnProperty.call(transcripts.jobs, record.id) ? transcripts : null}
+                notHere={!destinationOf(record, destinations)}
+                health={health[record.id]}
+                actions={actions}
+              />
+            ))}
+          </div>
+        );
+      })}
+      {hasMore && <div ref={end} aria-hidden />}
+    </>
+  );
+});
+
+const RecordRow = memo(function RecordRow(props: {
   record: UploadRecord;
+  /** Not read: what the row says about time ("Today", the time left) is
+   * out of date when it changes. */
+  clock: string | number;
   tags: Group[];
   /** The matching line of image text, for a row found only by it. */
   snippet?: Snippet;
   selected: boolean;
   deleting: boolean;
-  /** "Transcribing…" while its captions are being made. */
-  transcribing?: React.ReactNode;
+  /** Only while its captions are being made ("Transcribing…"). */
+  transcripts: TranscriptsState | null;
   /** Its destination isn't on this device (a synced record). */
-  notHere?: boolean;
+  notHere: boolean;
   /** Link health: a red mark when the link stopped working, an orange
    * one when its certificate ends soon. */
   health?: LinkHealthEntry;
-  subtitle: string;
-  onClick: (event: React.MouseEvent) => void;
-  onMouseDown: (event: React.MouseEvent) => void;
-  onContextMenu: (event: React.MouseEvent) => void;
+  actions: RowActions;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { record, actions } = props;
   const brokenLabel = brokenRowLabel(props.health, t);
+  const subtitle = [
+    record.destinationName,
+    props.notHere && t("Not on this device"),
+    record.originName,
+    sourceLabel(record, t),
+    `${shortDay(record.createdAt, locale, t)}, ${formatTime(record.createdAt, locale)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div
-      id={`record-${props.record.id}`}
+      id={`record-${record.id}`}
       role="option"
       aria-selected={props.selected}
       tabIndex={-1}
       className={`row record-row ${props.selected ? "row-selected" : ""} ${props.deleting ? "row-busy" : ""} ${props.notHere ? "not-here" : ""}`}
-      onClick={props.onClick}
-      onMouseDown={props.onMouseDown}
-      onDoubleClick={() => api.openUrl(props.record.publicUrl)}
-      onContextMenu={props.onContextMenu}
+      onClick={(event) => actions.click(record, event)}
+      onMouseDown={(event) => actions.mouseDown(record, event)}
+      onDoubleClick={() => api.openUrl(record.publicUrl)}
+      onContextMenu={(event) => actions.contextMenu(record, event)}
     >
-      <Thumbnail record={props.record} size={44} />
+      <Thumbnail record={record} size={44} />
       <span className="row-text">
         <span className="row-title">
           <Text className="middle-host">
-            <MiddleText text={props.record.localFilename} />
+            <MiddleText text={record.localFilename} />
           </Text>
-          {props.record.starredAt ? <StarGlyph /> : null}
+          {record.starredAt ? <StarGlyph /> : null}
           {props.health?.broken ? (
             <span className="link-health-glyph broken" title={props.health.label}>
               <ErrorCircleFilled fontSize={14} aria-label={props.health.label} />
@@ -1008,24 +1147,24 @@ function RecordRow(props: {
               <WarningFilled fontSize={14} aria-label={props.health.label} />
             </span>
           ) : null}
-          {props.record.note ? <NoteGlyph note={props.record.note} /> : null}
+          {record.note ? <NoteGlyph note={record.note} /> : null}
         </span>
         {props.snippet ? (
           <SnippetLine snippet={props.snippet} />
         ) : (
           <Text size={200} className="secondary ellipsis">
             {brokenLabel && <span className="broken-row-inline">{brokenLabel} · </span>}
-            {props.subtitle}
+            {subtitle}
           </Text>
         )}
-        <TagChips tagIds={props.record.tagIds ?? []} tags={props.tags} />
-        {props.transcribing}
+        <TagChips tagIds={record.tagIds ?? []} tags={props.tags} />
+        {props.transcripts && <TranscribingLine recordId={record.id} state={props.transcripts} />}
       </span>
-      <ExpiryBadge expiresAt={props.record.expiresAt} />
+      <ExpiryBadge expiresAt={record.expiresAt} />
       {props.deleting && <Spinner size="extra-tiny" />}
     </div>
   );
-}
+});
 
 function ActiveUploadRow({ job }: { job: Job }) {
   const { t } = useI18n();

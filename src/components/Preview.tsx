@@ -1,6 +1,6 @@
 import { Button, Spinner, Text } from "@fluentui/react-components";
 import { ImageOffRegular, OpenRegular, PlayCircleFilled } from "@fluentui/react-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { api, type UploadRecord } from "../lib/api";
 import { previewKind } from "../lib/format";
@@ -213,6 +213,55 @@ function MediaPlayer(props: {
   );
 }
 
+/** How long after loading the PDF viewer may still take the focus by itself. */
+const FOCUS_GRAB_MS = 3000;
+
+/** The browser's PDF viewer takes the focus once, shortly after it has loaded,
+ * away from the search box or the list's arrow keys. This gives it back. Later
+ * the focus only goes there with a click or Tab, which stays as it is. */
+function useKeepFocus(frame: RefObject<HTMLIFrameElement | null>, src: string | null) {
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    let loadedAt = Infinity;
+    let tabAt = -Infinity;
+    let before: HTMLElement | null = null;
+    const onLoad = () => (loadedAt = performance.now());
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") tabAt = performance.now();
+    };
+    const onFocusOut = (event: FocusEvent) => (before = event.target as HTMLElement);
+    const onBlur = () => {
+      if (document.activeElement !== element) {
+        before = null;
+        return;
+      }
+      const now = performance.now();
+      if (now - loadedAt > FOCUS_GRAB_MS || now - tabAt < 200) return;
+      const target = before;
+      stop();
+      // Not from inside the blur: the focus is still on its way.
+      window.setTimeout(() => {
+        if (document.activeElement !== element) return;
+        element.blur();
+        window.focus();
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      }, 0);
+    };
+    const stop = () => {
+      element.removeEventListener("load", onLoad);
+      window.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("focusout", onFocusOut);
+      window.removeEventListener("blur", onBlur);
+    };
+    element.addEventListener("load", onLoad);
+    window.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("focusout", onFocusOut);
+    window.addEventListener("blur", onBlur);
+    return stop;
+  }, [frame, src]);
+}
+
 function PdfFrame({ data }: { data: ArrayBuffer }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
@@ -220,7 +269,9 @@ function PdfFrame({ data }: { data: ArrayBuffer }) {
     setSrc(objectURL);
     return () => URL.revokeObjectURL(objectURL);
   }, [data]);
-  return src ? <iframe className="preview-pdf" src={src} title="PDF" /> : null;
+  const frame = useRef<HTMLIFrameElement>(null);
+  useKeepFocus(frame, src);
+  return src ? <iframe ref={frame} className="preview-pdf" src={src} title="PDF" /> : null;
 }
 
 export function Preview({ url, filename, mimeType, browserURL, placeholder, mediaURL, size, onZoom, throughStorage }: PreviewProps) {

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-23
+
+### Fixed
+
+- The Library stays quick with a long history: it opens with the newest
+  uploads and adds the rest as you scroll, and an upload in progress no
+  longer updates every row several times a second.
+- A PDF's preview no longer takes the keyboard: the arrow keys go on past it
+  in the Library, and typing stays in the search box.
+
 ## [0.30.0] - 2026-12-22
 
 ### Added

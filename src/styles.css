@@ -1704,6 +1704,19 @@ body {
   min-height: 56px;
 }
 
+/* The bar's width moves with every step of an upload. Out of the flow, that
+   doesn't lay out the whole list again on each frame. */
+.list .fui-ProgressBar {
+  position: relative;
+}
+
+.list .fui-ProgressBar__bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
 .row:hover {
   background: var(--colorSubtleBackgroundHover);
 }

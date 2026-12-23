@@ -125,15 +125,26 @@ export function formatBytes(bytes: number, locale: string) {
   }).format(value);
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** Intl's formatter for these options, made once: making one takes far
+ * longer than using it, and the Library formats dates for every row. */
+function dateFormat(locale: string, options: Intl.DateTimeFormatOptions) {
+  const key = `${locale} ${JSON.stringify(options)}`;
+  let format = dateFormats.get(key);
+  if (!format) dateFormats.set(key, (format = new Intl.DateTimeFormat(locale, options)));
+  return format;
+}
+
 export function formatDateTime(millis: number, locale: string, style: "medium" | "full" = "medium") {
-  return new Intl.DateTimeFormat(locale, {
+  return dateFormat(locale, {
     dateStyle: style,
     timeStyle: style === "full" ? "medium" : "short",
   }).format(new Date(millis));
 }
 
 export function formatTime(millis: number, locale: string) {
-  return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(new Date(millis));
+  return dateFormat(locale, { timeStyle: "short" }).format(new Date(millis));
 }
 
 function startOfDay(date: Date) {
@@ -155,14 +166,14 @@ export function dayBucket(millis: number, locale: string, t: Translate): DayBuck
   const sameYear = date.getFullYear() === now.getFullYear();
   return {
     key: String(day),
-    title: new Intl.DateTimeFormat(locale, sameYear ? { month: "long", day: "numeric" } : { dateStyle: "long" }).format(date),
+    title: dateFormat(locale, sameYear ? { month: "long", day: "numeric" } : { dateStyle: "long" }).format(date),
   };
 }
 
 export function shortDay(millis: number, locale: string, t: Translate) {
   const bucket = dayBucket(millis, locale, t);
   if (bucket.key === "today" || bucket.key === "yesterday") return bucket.title;
-  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(millis));
+  return dateFormat(locale, { month: "short", day: "numeric" }).format(new Date(millis));
 }
 
 /** "Public" or "15 minutes", for the "Link" choices. */
