@@ -834,7 +834,7 @@ impl Target {
 
         let mut ftp = match self.tls {
             TlsMode::Implicit => {
-                let connected = reply(AsyncRustlsFtpStream::connect_secure_implicit_with_stream(stream, shared(), &self.host)).await.map_err(&certificate_error)?;
+                let connected = reply(AsyncRustlsFtpStream::connect_secure_implicit_with_stream(stream, shared(), &self.host)).await.map_err(certificate_error)?;
                 let mut ftp = connected;
                 // suppaftp sends neither for implicit TLS, and data in
                 // clear isn't an option: a server that refuses them (rclone)
@@ -854,7 +854,7 @@ impl Target {
                     other => Error::Dropped(other.to_string()),
                 })?;
                 // `AUTH TLS`, the handshake, `PBSZ 0`, `PROT P`.
-                reply(plain.into_secure(shared(), &self.host)).await.map_err(&certificate_error)?
+                reply(plain.into_secure(shared(), &self.host)).await.map_err(certificate_error)?
             }
             TlsMode::None => reply(AsyncRustlsFtpStream::connect_with_stream(stream)).await.map_err(|error| match error {
                 FtpError::UnexpectedResponse(response) if reply_parts(&response).0 == 421 => Error::TooManyConnections,
