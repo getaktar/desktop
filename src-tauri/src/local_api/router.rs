@@ -100,6 +100,7 @@ use crate::core::{events, SharedCore};
 use crate::credentials::{self, CredentialError};
 use crate::destinations::DestinationConfig;
 use crate::history::UploadRecord;
+use crate::library::gallery_keeper::LostFile;
 use crate::output::{self, resolve_public_url, OutputMode};
 use crate::storage::{BucketListing, BucketObject};
 use crate::uploads::{self, Expiry, JobState, UploadInput};
@@ -1166,6 +1167,9 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                 };
             }
             let records = core.history.with_object(&destination.id, key);
+            let mut lost = LostFile::at(&core.history, key, &destination);
+            // Only this object goes, not a page it was the last file of.
+            lost.takes_page = false;
             match bucket::delete_object(&storage, key, &thumbnail_prefixes).await {
                 Ok(()) => {
                     crate::thumbnails::remote::forget(core, &destination.id, key);
@@ -1173,6 +1177,7 @@ async fn handle_bucket(core: &SharedCore, request: &Request, destination: Destin
                     core.history.object_deleted(key, &destination.id);
                     crate::edge::links::object_deleted(core, &destination, key, &records);
                     core.notify(events::HISTORY_CHANGED);
+                    core.galleries.lost(core, lost).await;
                     Response::json(200, serde_json::json!({ "deleted": key }))
                 }
                 Err(error) => Response::error(502, error.to_string()),

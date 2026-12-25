@@ -410,11 +410,15 @@ pub struct DeleteFailure {
 /// kept per key and the rest go on.
 pub async fn delete(core: &SharedCore, destination_id: &str, keys: Vec<String>) -> Vec<DeleteFailure> {
     let mut failures = Vec::new();
-    for key in keys {
-        if let Err(error) = crate::commands::delete_bucket_object(core, destination_id, &key).await {
-            failures.push(DeleteFailure { key, error });
-        }
-    }
+    core.galleries
+        .together(core, async {
+            for key in keys {
+                if let Err(error) = crate::commands::delete_bucket_object(core, destination_id, &key).await {
+                    failures.push(DeleteFailure { key, error });
+                }
+            }
+        })
+        .await;
     core.notify(events::HISTORY_CHANGED);
     failures
 }

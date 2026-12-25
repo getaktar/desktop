@@ -436,7 +436,7 @@ async fn create_gallery(core: &SharedCore, request: &Request) -> Response {
         Ok(found) => found,
         Err(response) => return response,
     };
-    let records: Vec<_> = ids.iter().filter_map(|id| core.history.get(id)).collect();
+    let records: Vec<_> = ids.iter().filter_map(|id| core.history.get_listed(id)).collect();
     if records.len() != ids.len() {
         return Response::error(404, "No upload with one of those IDs.");
     }
@@ -451,7 +451,10 @@ async fn create_gallery(core: &SharedCore, request: &Request) -> Response {
     let mut gallery_title = made.gallery.title.clone();
     if let Some(title) = title {
         let library = core.history.library();
-        if library.set_gallery_members(&made.gallery.id, &made.gallery.member_ids, &title, crate::util::now_millis()).is_ok() {
+        // As it has them now: a file deleted since is off the page.
+        let _alone = core.galleries.alone(&made.gallery.destination_id, &made.gallery.page_key).await;
+        let member_ids = library.gallery(&made.gallery.id).map_or_else(|| made.gallery.member_ids.clone(), |gallery| gallery.member_ids);
+        if library.set_gallery_members(&made.gallery.id, &member_ids, &title, crate::util::now_millis()).is_ok() {
             gallery_title = title;
         }
     }

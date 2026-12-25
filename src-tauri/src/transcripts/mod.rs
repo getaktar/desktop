@@ -424,7 +424,7 @@ fn transcribe_one(core: &SharedCore, id: &str, staged: &Path, cancel: Arc<Atomic
         storage.put_bytes(&key, file.into_bytes(), vtt::CONTENT_TYPE).await.map_err(|error| error.to_string())?;
         core.history.set_transcript(id, Some(&key), Some(&tag));
         let caption = crate::share_page::Caption { url: link(&destination, &storage, &key).await, lang: Some(tag.clone()), label: Some(languages::label(&tag)) };
-        if let Err(error) = rewrite_page(&record, &storage, Some(caption)).await {
+        if let Err(error) = rewrite_page(core, &record, &storage, Some(caption)).await {
             log::warn!("Could not add the captions to the share page: {error}");
         }
         Ok::<(), String>(())
@@ -435,9 +435,9 @@ fn transcribe_one(core: &SharedCore, id: &str, staged: &Path, cancel: Arc<Atomic
     Ok(())
 }
 
-/// The .vtt's link as the page uses it: presigned when the destination's
+/// The link to a key as a page uses it: presigned when the destination's
 /// links are temporary.
-async fn link(destination: &crate::destinations::DestinationConfig, storage: &crate::storage::Backend, key: &str) -> String {
+pub(crate) async fn link(destination: &crate::destinations::DestinationConfig, storage: &crate::storage::Backend, key: &str) -> String {
     let public = crate::output::resolve_public_url(&destination.public_base_url, key);
     match destination.temporary_link_seconds() {
         Some(seconds) => crate::uploads::signed_or(storage, key, seconds, public).await,
@@ -448,9 +448,10 @@ async fn link(destination: &crate::destinations::DestinationConfig, storage: &cr
 /// Writes the record's page (or gallery) again with its file's captions
 /// set (`Some`) or taken off (`None`), the rest as it was: the same path
 /// Edit Gallery uses. A closed link's real page is the one changed.
-async fn rewrite_page(record: &UploadRecord, storage: &crate::storage::Backend, caption: Option<crate::share_page::Caption>) -> Result<(), String> {
+async fn rewrite_page(core: &SharedCore, record: &UploadRecord, storage: &crate::storage::Backend, caption: Option<crate::share_page::Caption>) -> Result<(), String> {
     let Some(page_key) = record.share_page_key.as_deref() else { return Ok(()) };
-    let key = if record.share_page_closed { crate::share_page::closed_key(page_key) } else { page_key.to_string() };
+    let _alone = core.galleries.alone(&record.destination_id, page_key).await;
+    let key = core.history.page_write_key(&record.destination_id, page_key);
     let Some((bytes, _)) = storage.get_small(&key, 4 * 1024 * 1024).await.map_err(|error| error.to_string())? else { return Ok(()) };
     let html = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     let Some(html) = with_captions(&html, &record.object_key, caption) else { return Ok(()) };
@@ -598,7 +599,7 @@ pub async fn remove(core: &SharedCore, record_id: &str) -> Result<(), String> {
     let Some(key) = record.transcript_key.clone() else { return Ok(()) };
     let (destination, storage) = crate::library::bulk::storage_for(core, &record.destination_id)?;
     storage.delete(&key).await.map_err(|error| error.to_string())?;
-    if let Err(error) = rewrite_page(&record, &storage, None).await {
+    if let Err(error) = rewrite_page(core, &record, &storage, None).await {
         log::warn!("Could not take the captions off the share page: {error}");
     }
     core.history.set_transcript(record_id, None, None);

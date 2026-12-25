@@ -82,6 +82,8 @@ pub struct Core {
     pub text_indexer: crate::library::text_index::Indexer,
     /// Bulk actions running now, for Cancel (`library::bulk`).
     pub bulk_operations: crate::library::bulk::Operations,
+    /// Gallery pages, kept in step with their files.
+    pub galleries: crate::library::gallery_keeper::GalleryKeeper,
     /// When the app started, to tell a deep link that launched Aktar from
     /// one sent to an already running copy.
     pub launched_at: std::time::Instant,
@@ -139,6 +141,7 @@ impl Core {
             bucket_thumbnails,
             text_indexer: crate::library::text_index::Indexer::new(local_data_dir.join("text-staging")),
             bulk_operations: Default::default(),
+            galleries: Default::default(),
             launched_at: std::time::Instant::now(),
             sync: Default::default(),
             captures: crate::captures::CaptureStore::new(local_data_dir.join("Captures")),

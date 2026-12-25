@@ -16,6 +16,7 @@ use crate::credentials::{self, StorageCredentials};
 use crate::destinations::DestinationConfig;
 use crate::expiry::{self, FormRules, RulesCheck};
 use crate::history::UploadRecord;
+use crate::library::gallery_keeper::LostFile;
 use crate::local_api::{self, LocalApiState};
 use crate::settings::{Settings, SettingsPatch};
 use crate::storage::{Backend, BucketListing, BucketObject, ConnectionResult, StorageError};
@@ -1339,12 +1340,17 @@ fn old_thumbnail_prefix(core: &SharedCore, config: &DestinationConfig) -> Option
 /// error for every record that couldn't be deleted.
 #[tauri::command]
 pub async fn delete_remote(core: Core<'_>, ids: Vec<String>, delete_copies: Option<bool>) -> Result<HashMap<String, String>, String> {
+    let core = core.inner();
     let mut failures = HashMap::new();
-    for id in ids {
-        if let Err(message) = uploads::delete_remote_with_copies(&core, &id, delete_copies.unwrap_or(true)).await {
-            failures.insert(id, message);
-        }
-    }
+    core.galleries
+        .together(core, async {
+            for id in ids {
+                if let Err(message) = uploads::delete_remote_with_copies(core, &id, delete_copies.unwrap_or(true)).await {
+                    failures.insert(id, message);
+                }
+            }
+        })
+        .await;
     Ok(failures)
 }
 
@@ -1553,6 +1559,9 @@ pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: 
         core.notify(events::HISTORY_CHANGED);
         return Ok(());
     }
+    let mut lost = LostFile::at(&core.history, key, &destination);
+    // Only this object goes, not a page it was the last file of.
+    lost.takes_page = false;
     let prefixes = thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     bucket::delete_object(&storage, key, &prefixes).await.map_err(|error| error.to_string())?;
     // Its captions (docs/local-transcripts.md) go with it.
@@ -1569,6 +1578,7 @@ pub async fn delete_bucket_object(core: &SharedCore, destination_id: &str, key: 
     core.history.object_deleted(key, &destination.id);
     crate::edge::links::object_deleted(core, &destination, key, &records);
     core.notify(events::HISTORY_CHANGED);
+    core.galleries.lost(core, lost).await;
     Ok(())
 }
 

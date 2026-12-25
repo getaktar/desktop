@@ -901,7 +901,9 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var files = (data.files || []).filter(function (f) { return safeURL(f.url); });
     var total = files.reduce(function (n, f) { return n + (typeof f.size === 'number' ? f.size : 0); }, 0);
     var steps = data.steps === true;
-    var heading = typeof data.title === 'string' && data.title ? data.title : t('nFiles', { n: String(files.length) });
+    // One left after the others were deleted: its name says more than a count.
+    var count = files.length === 1 ? null : t('nFiles', { n: String(files.length) });
+    var heading = typeof data.title === 'string' && data.title ? data.title : count || files[0].name;
     var grid = el('div', { class: steps ? 'grid steps' : 'grid' }, files.map(function (f, i) {
       var url = safeURL(f.url), thumb = safeURL(f.thumb) || (kindOf(f.type) === 'image' ? url : null);
       var box = el('div', { class: 'thumb' }, [thumb ? el('img', { src: thumb, alt: '', loading: 'lazy' }) : el('span', { text: iconFor(f.type) })]);
@@ -939,9 +941,9 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
       actions.push(all);
     }
     render([el('div', { class: steps ? 'card view-steps' : 'card view-gallery' }, [
-      steps ? el('p', { class: 'kicker', text: t('nFiles', { n: String(files.length) }) }) : null,
+      steps && count ? el('p', { class: 'kicker', text: count }) : null,
       el('h1', { text: heading }),
-      steps ? null : metaLine([t('nFiles', { n: String(files.length) }), formatSize(total), expiryText()]),
+      steps ? null : metaLine([count, formatSize(total), expiryText()]),
       grid
     ]), footer()], actions);
   }

@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "aktar"
-version = "0.30.1"
+version = "0.31.0"
 dependencies = [
  "ab_glyph",
  "aes-gcm",

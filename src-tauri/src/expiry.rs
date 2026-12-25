@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::{events, SharedCore};
 use crate::credentials::StorageCredentials;
 use crate::destinations::DestinationConfig;
+use crate::library::gallery_keeper::LostFile;
 use crate::storage::StorageError;
 
 /// The only durations offered, in days. There are no arbitrary values:
@@ -453,7 +454,7 @@ pub fn schedule_sweep(core: &SharedCore) {
         // Out of the way of everything else starting up.
         tokio::time::sleep(Duration::from_secs(5)).await;
         loop {
-            sweep(&core).await;
+            core.galleries.together(&core, sweep(&core)).await;
             tokio::time::sleep(SWEEP_INTERVAL).await;
         }
     });
@@ -488,8 +489,9 @@ async fn sweep(core: &SharedCore) {
 ///   rules; the entry goes, the file isn't touched.
 /// - The object at that key was written after this upload (the same name
 ///   uploaded again): it's someone else's upload now, so it stays.
-/// - Otherwise the file is deleted like "Delete Remote File", which
-///   succeeds for one the rule already deleted.
+/// - The rule already deleted it: the entry goes, and the galleries that
+///   list the file let go of it.
+/// - Otherwise the file is deleted like "Delete Remote File".
 async fn sweep_one(core: &SharedCore, record: &crate::history::UploadRecord) -> Result<(), String> {
     let destination = core.destinations.all().into_iter().find(|destination| destination.id == record.destination_id);
     let credentials = destination.as_ref().and_then(|destination| crate::credentials::load(&destination.id).ok());
@@ -507,7 +509,12 @@ async fn sweep_one(core: &SharedCore, record: &crate::history::UploadRecord) -> 
         }
     };
     match written {
-        None => drop_entry(core, record),
+        None => {
+            let lost = LostFile::of(&core.history, record, &destination);
+            drop_entry(core, record)?;
+            core.galleries.lost(core, lost).await;
+            Ok(())
+        }
         Some(written) if uploaded_again(record, written) => drop_entry(core, record),
         Some(_) => crate::uploads::delete_expired(core, &record.id).await,
     }

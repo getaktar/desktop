@@ -20,6 +20,7 @@ use tauri::Manager;
 use crate::core::{events, SharedCore};
 use crate::destinations::DestinationConfig;
 use crate::history::{CopyStatus, MirrorCopy, UploadRecord};
+use crate::library::gallery_keeper::LostFile;
 use crate::output::{self, ContentHashes};
 use crate::t;
 
@@ -337,8 +338,10 @@ pub async fn delete_copies(core: &SharedCore, copies: &[MirrorCopy]) {
                 crate::trash::trash_object(core, &copy.object_key, mirror, &storage).await.map_err(|error| error.to_string())?;
                 Ok(false)
             } else {
+                let lost = LostFile::at(&core.history, &copy.object_key, mirror);
                 let prefixes = crate::thumbnails::bucket_prefixes(mirror, &all);
                 crate::bucket::delete_object(&storage, &copy.object_key, &prefixes).await.map_err(|error| error.to_string())?;
+                core.galleries.lost(core, lost).await;
                 Ok::<bool, String>(true)
             }
         }

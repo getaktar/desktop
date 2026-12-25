@@ -19,7 +19,8 @@ use crate::core::{events, SharedCore, UploadSucceeded};
 use crate::credentials;
 use crate::destinations::{DestinationConfig, FolderUploadMode, ImageFormat, ImageProcessing};
 use crate::folder_upload;
-use crate::history::{NewRecord, Replacement, UploadRecord};
+use crate::history::{GalleryId, NewRecord, Replacement, UploadRecord};
+use crate::library::gallery_keeper::{self, LostFile, Making};
 use crate::multipart::{self, Candidate, Session, SourceFile};
 use crate::outbox::EarlyLink;
 use crate::output::{self, ContentHashes};
@@ -436,6 +437,8 @@ pub struct UploadManager {
     pending_passwords: Mutex<Vec<PendingPassword>>,
     /// The uploads the user started, by ID, for Undo and pasting.
     pub(crate) actions: Mutex<HashMap<String, quick_share::UploadAction>>,
+    /// The ones Undo took back, or is taking back now: `actions` forgets them.
+    pub(crate) undone: Mutex<HashSet<String>>,
     /// The action Undo would take back now; none once its time is up.
     pub(crate) undoable: Mutex<Option<String>>,
     pub(crate) undo_timer: Mutex<Option<JoinHandle<()>>>,
@@ -2780,6 +2783,35 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         );
         crate::destination_hooks::run(core, destination, payload);
     }
+    // A file from a folder waits for the rest of it: the links are copied
+    // together, with one notification, once the last is done.
+    // Noted before the job counts as done: another file finishing at the same
+    // moment would else close the group without this one.
+    let is_quiet = input.watched.is_some() || input.request.is_some() || input.imported.is_some();
+    let grouped = input.group.as_ref().filter(|_| !is_quiet).is_some_and(|group| {
+        let text = copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename, copied_link_for(input, destination));
+        let gallery = (destination.share_page() && destination.encryption.is_none() && !was_reused && !record_id.is_empty()).then(|| GalleryFile {
+            destination: destination.clone(),
+            record_id: record_id.clone(),
+            object_key: result.object_key.clone(),
+            public_url: result.public_url.clone(),
+            filename: filename.clone(),
+            size: result.byte_size.max(0) as u64,
+            mime_type: upload_content_type(&input.path, &filename),
+            thumb_key: destination
+                .bucket_thumbnail_prefix()
+                .filter(|_| has_bucket_thumbnail)
+                .and_then(|prefix| crate::thumbnails::key_for(&result.object_key, &prefix)),
+        });
+        let mut groups = core.uploads.open_groups.lock().unwrap();
+        let links = groups.get_mut(&group.id);
+        let open = links.is_some();
+        if let Some(links) = links {
+            links.insert(group.index, GroupEntry { text, url: link.clone(), gallery });
+        }
+        open
+    });
+
     drop(_scratch);
     input.remove_if_temporary();
 
@@ -2837,31 +2869,6 @@ async fn finish(core: &SharedCore, job_id: &str, destination: &DestinationConfig
         return;
     }
 
-    // A file from a folder waits for the rest of it: the links are copied
-    // together, with one notification, once the last is done.
-    let grouped = input.group.as_ref().is_some_and(|group| {
-        let text = copy_text(core, destination, &link, page.as_ref(), short_url.as_deref(), &filename, copied_link_for(input, destination));
-        let gallery = (destination.share_page() && destination.encryption.is_none() && !was_reused && !record_id.is_empty()).then(|| GalleryFile {
-            destination: destination.clone(),
-            record_id: record_id.clone(),
-            object_key: result.object_key.clone(),
-            public_url: result.public_url.clone(),
-            filename: filename.clone(),
-            size: result.byte_size.max(0) as u64,
-            mime_type: upload_content_type(&input.path, &filename),
-            thumb_key: destination
-                .bucket_thumbnail_prefix()
-                .filter(|_| has_bucket_thumbnail)
-                .and_then(|prefix| crate::thumbnails::key_for(&result.object_key, &prefix)),
-        });
-        let mut groups = core.uploads.open_groups.lock().unwrap();
-        let links = groups.get_mut(&group.id);
-        let open = links.is_some();
-        if let Some(links) = links {
-            links.insert(group.index, GroupEntry { text, url: link.clone(), gallery });
-        }
-        open
-    });
     if let (true, Some(group)) = (grouped, &input.group) {
         finish_group_if_done(core, group, action_id.as_deref());
     } else {
@@ -3135,7 +3142,7 @@ fn finish_group_if_done(core: &SharedCore, group: &UploadGroup, action_id: Optio
     }
     let Some(links) = core.uploads.open_groups.lock().unwrap().remove(&group.id) else { return };
     // Undo is taking the files back: nothing to copy or announce.
-    if links.is_empty() || action_id.is_some_and(|action_id| quick_share::is_undoing(core, action_id)) {
+    if links.is_empty() || quick_share::is_undone(core, action_id) {
         return;
     }
     // A guide (step capture): a numbered gallery, else its links.
@@ -3145,18 +3152,26 @@ fn finish_group_if_done(core: &SharedCore, group: &UploadGroup, action_id: Optio
     }
     // Several files to one destination with share pages: one gallery page,
     // and its link (docs/share-pages.md, part 2). Written off this thread.
-    if let Some(files) = gallery_files(&links) {
+    if gallery_files(&links).is_some() {
         let (core, group, action_id) = (core.clone(), group.clone(), action_id.map(str::to_string));
-        let texts: Vec<String> = links.into_values().map(|entry| entry.text).collect();
         tauri::async_runtime::spawn(async move {
-            let text = match write_gallery(&core, &files).await {
-                Ok(text) => text,
-                Err(error) => {
+            let (links, making) = begin_page(&core, links, gallery_files).await;
+            if links.is_empty() {
+                return;
+            }
+            let files = gallery_files(&links);
+            let texts: Vec<String> = links.into_values().map(|entry| entry.text).collect();
+            let text = match files.zip(making) {
+                Some((files, making)) => write_gallery(&core, &files, making).await.unwrap_or_else(|error| {
                     log::warn!("Could not write the gallery page: {error}");
                     texts.join("\n")
-                }
+                }),
+                None => texts.join("\n"),
             };
-            copy_group_links(&core, &group, action_id.as_deref(), text, texts.len());
+            // Undo came meanwhile, and takes the page along.
+            if !quick_share::is_undone(&core, action_id.as_deref()) {
+                copy_group_links(&core, &group, action_id.as_deref(), text, texts.len());
+            }
         });
         return;
     }
@@ -3168,9 +3183,43 @@ fn finish_group_if_done(core: &SharedCore, group: &UploadGroup, action_id: Optio
 /// The gallery's files, when the group makes one: two or more files, all
 /// to one destination with share pages.
 fn gallery_files(links: &GroupLinks) -> Option<Vec<GalleryFile>> {
-    let files: Vec<GalleryFile> = links.values().map(|entry| entry.gallery.clone()).collect::<Option<_>>()?;
+    let files = page_files(links)?;
     let first = files.first()?;
     (files.len() > 1 && files.iter().all(|file| file.destination.id == first.destination.id)).then_some(files)
+}
+
+/// The files for a page, when all of them can be on one.
+fn page_files(links: &GroupLinks) -> Option<Vec<GalleryFile>> {
+    links.values().map(|entry| entry.gallery.clone()).collect()
+}
+
+/// What a group left, without the files deleted since, and the page for
+/// the ones `files_of` picks, begun next to the first of them. One deleted
+/// from then on comes off the page once it's written.
+async fn begin_page(core: &SharedCore, links: GroupLinks, files_of: fn(&GroupLinks) -> Option<Vec<GalleryFile>>) -> (GroupLinks, Option<Making>) {
+    let links = without_deleted(core, links).await;
+    let files = files_of(&links).unwrap_or_default();
+    let Some(first) = files.first() else { return (links, None) };
+    let page = GalleryId { destination_id: first.destination.id.clone(), page_key: crate::share_page::gallery_key(&first.object_key) };
+    let making = core.galleries.making(page, files.iter().map(|file| file.record_id.clone())).await;
+    // Again, for a delete that was over before the page was begun.
+    (without_deleted(core, links).await, Some(making))
+}
+
+/// Without the files deleted while the rest of the group was still going,
+/// as if they hadn't made it.
+async fn without_deleted(core: &SharedCore, links: GroupLinks) -> GroupLinks {
+    let mut left = GroupLinks::new();
+    for (index, entry) in links {
+        let is_deleted = match &entry.gallery {
+            Some(file) => gallery_keeper::is_deleted(core, &file.destination, &file.record_id, &file.object_key).await,
+            None => false,
+        };
+        if !is_deleted {
+            left.insert(index, entry);
+        }
+    }
+    left
 }
 
 /// Step capture's Finish (docs/capture-editor.md, "Step capture"): the
@@ -3179,14 +3228,17 @@ fn gallery_files(links: &GroupLinks) -> Option<Vec<GalleryFile>> {
 /// On a destination without share pages, the links (or the Markdown
 /// without a page link) are copied together, and the notification says so.
 fn finish_steps(core: &SharedCore, group: &UploadGroup, action_id: Option<&str>, links: GroupLinks, guide: std::sync::Arc<crate::captures::steps::StepsGuide>) {
-    let positions: Vec<usize> = links.keys().copied().collect();
-    let urls: Vec<(usize, String)> = links.iter().map(|(index, entry)| (*index, entry.url.clone())).collect();
-    let texts: Vec<String> = links.values().map(|entry| entry.text.clone()).collect();
-    let files: Option<Vec<GalleryFile>> = links.into_values().map(|entry| entry.gallery).collect();
     let (core, group, action_id) = (core.clone(), group.clone(), action_id.map(str::to_string));
     tauri::async_runtime::spawn(async move {
-        let (text, note) = match files {
-            Some(files) => match write_steps_gallery(&core, &files, &positions, &guide).await {
+        let (links, making) = begin_page(&core, links, page_files).await;
+        if links.is_empty() {
+            return;
+        }
+        let positions: Vec<usize> = links.keys().copied().collect();
+        let urls: Vec<(usize, String)> = links.iter().map(|(index, entry)| (*index, entry.url.clone())).collect();
+        let texts: Vec<String> = links.values().map(|entry| entry.text.clone()).collect();
+        let (text, note) = match page_files(&links).zip(making) {
+            Some((files, making)) => match write_steps_gallery(&core, &files, making, &positions, &guide).await {
                 Ok((page_link, file_links)) => {
                     let text = if guide.copy_markdown {
                         guide.markdown(Some(&page_link), &positions.iter().copied().zip(file_links).collect::<Vec<_>>())
@@ -3207,6 +3259,10 @@ fn finish_steps(core: &SharedCore, group: &UploadGroup, action_id: Option<&str>,
                 (text, Some(t!("This destination doesn’t make share pages, so the steps’ links are copied together instead of one page.")))
             }
         };
+        // Undo came meanwhile, and takes the page along.
+        if quick_share::is_undone(&core, action_id.as_deref()) {
+            return;
+        }
         quick_share::copy_link(&core, action_id.as_deref(), &text);
         if core.settings.get().show_notification || note.is_some() {
             let summary = if positions.len() == group.count { guide.title.clone() } else { t!("{0} ({1} of {2} files)", guide.title, positions.len(), group.count) };
@@ -3229,10 +3285,11 @@ fn finish_steps(core: &SharedCore, group: &UploadGroup, action_id: Option<&str>,
 async fn write_steps_gallery(
     core: &SharedCore,
     files: &[GalleryFile],
+    making: Making,
     positions: &[usize],
     guide: &crate::captures::steps::StepsGuide,
 ) -> Result<(String, Vec<String>), String> {
-    let (page, link) = write_gallery_page(core, files, |page| {
+    let (page, link) = write_gallery_page(core, files, making, |page| {
         page.title = Some(guide.title.clone());
         page.steps = true;
         for (file, position) in page.files.iter_mut().flatten().zip(positions) {
@@ -3246,18 +3303,22 @@ async fn write_steps_gallery(
 /// Writes a gallery page next to the first file, points every file's
 /// history entry at it, and returns what to copy: its link, as a plain
 /// link in Markdown and HTML.
-async fn write_gallery(core: &SharedCore, files: &[GalleryFile]) -> Result<String, String> {
+async fn write_gallery(core: &SharedCore, files: &[GalleryFile], making: Making) -> Result<String, String> {
     let first = files.first().ok_or_else(|| "no files".to_string())?;
-    let (_, link) = write_gallery_page(core, files, |_| {}).await?;
+    let (_, link) = write_gallery_page(core, files, making, |_| {}).await?;
     let title = format!("{} +{}", first.filename, files.len() - 1);
     let mode = first.destination.output_mode.unwrap_or(core.settings.get().output_mode);
     Ok(gallery_text(mode, &link, &title))
 }
 
-/// The gallery page itself (`shape` adds to it before it's written):
-/// written next to the first file, every file's history entry pointed at
-/// it. Returns the page and its link.
-async fn write_gallery_page(core: &SharedCore, files: &[GalleryFile], shape: impl FnOnce(&mut crate::share_page::Page)) -> Result<(crate::share_page::Page, String), String> {
+/// The gallery page itself (`shape` adds to it before it's written), and
+/// every file's history entry pointed at it. Returns the page and its link.
+async fn write_gallery_page(
+    core: &SharedCore,
+    files: &[GalleryFile],
+    making: Making,
+    shape: impl FnOnce(&mut crate::share_page::Page),
+) -> Result<(crate::share_page::Page, String), String> {
     use crate::share_page::{Kind, Page, PageFile};
     let first = files.first().ok_or_else(|| "no files".to_string())?;
     let destination = &first.destination;
@@ -3301,15 +3362,15 @@ async fn write_gallery_page(core: &SharedCore, files: &[GalleryFile], shape: imp
     page.files = Some(page_files);
     page.expires = expires.map(crate::share_page::iso8601);
     shape(&mut page);
-    let key = crate::share_page::gallery_key(&first.object_key);
-    provider.put_page(&key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
-    crate::edge::feedback::page_written(destination, &key, false);
+    let key = making.page_key();
+    provider.put_page(key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
+    crate::edge::feedback::page_written(destination, key, false);
     let ids: Vec<String> = files.iter().map(|file| file.record_id.clone()).collect();
-    core.history.set_share_page(&ids, &key);
+    core.history.set_share_page(&ids, key);
     core.notify(events::HISTORY_CHANGED);
-    let link = match crate::edge::feedback::new_page_link(destination, &key, false) {
+    let link = match crate::edge::feedback::new_page_link(destination, key, false) {
         Some(link) => link,
-        None => link_to(&key, output::resolve_public_url(&destination.public_base_url, &key)).await,
+        None => link_to(key, output::resolve_public_url(&destination.public_base_url, key)).await,
     };
     Ok((page, link))
 }
@@ -3501,6 +3562,7 @@ pub(crate) fn goes_to_trash(record: &UploadRecord, destination: &DestinationConf
 
 async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_links: bool, to_trash: bool) -> Result<(), Failure> {
     let Some(record) = core.history.get(record_id) else { return Ok(()) };
+    let mut lost = None;
     let destination = core
         .destinations
         .all()
@@ -3514,6 +3576,8 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
             Ok(credentials) => {
                 let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
                 let storage = crate::storage::backend(&destination, &credentials)?;
+                // The galleries that list it, while its history entry says so.
+                let file = LostFile::of(&core.history, &record, &destination);
                 // A custom uploader's file goes through its deletion link
                 // (docs/custom-uploaders.md, "Deleting"), an Immich asset
                 // through its record; without them it can't be deleted
@@ -3526,6 +3590,7 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
                     core.history.thumbnails.remove(&record.id);
                     core.history.delete(&record.id);
                     core.notify(events::HISTORY_CHANGED);
+                    core.galleries.lost(core, file).await;
                     return Ok(());
                 }
                 if to_trash && goes_to_trash(&record, &destination) {
@@ -3542,6 +3607,7 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
                     log::debug!("Could not remove the link of {}: {error}", record.object_key);
                 }
                 crate::bucket::delete_object(&storage, &record.object_key, &prefixes).await?;
+                lost = Some(file);
                 // A download limit on its key, and its limited copies
                 // (docs/aktar-edge.md, E2).
                 if destination.edge.is_some() {
@@ -3553,9 +3619,11 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
                         log::debug!("Could not delete the captions {key}: {error}");
                     }
                 }
-                // Its page goes with it, unless other files share it (a
-                // gallery). One that's gone already is fine.
-                if let Some(page_key) = record.share_page_key.as_deref().filter(|key| !core.history.others_with_page(&destination.id, key, &record.id)) {
+                // Its page goes with it, unless another entry has it too. One
+                // that's gone already is fine. A gallery isn't its alone: see
+                // `gallery_keeper`.
+                let own_page = |key: &&str| !crate::share_page::is_gallery_key(key) && !core.history.others_with_page(&destination.id, key, &record.id);
+                if let Some(page_key) = record.share_page_key.as_deref().filter(own_page) {
                     if let Err(error) = storage.delete(page_key).await {
                         log::debug!("Could not delete the share page {page_key}: {error}");
                     }
@@ -3578,6 +3646,9 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
     }
     core.history.delete(&record.id);
     core.notify(events::HISTORY_CHANGED);
+    if let Some(file) = lost {
+        core.galleries.lost(core, file).await;
+    }
     Ok(())
 }
 
@@ -3588,7 +3659,12 @@ async fn delete_record_only(core: &SharedCore, record_id: &str, clean_up_short_l
 /// for every record that shares the page (a gallery).
 pub async fn close_page_link(core: &SharedCore, record_id: &str) -> Result<(), String> {
     let (record, destination, storage) = page_context(core, record_id)?;
-    let Some(page_key) = record.share_page_key.as_deref().filter(|_| !record.share_page_closed) else { return Ok(()) };
+    let Some(page_key) = record.share_page_key.as_deref() else { return Ok(()) };
+    let _alone = core.galleries.alone(&destination.id, page_key).await;
+    // Closed twice, the closed page would be the one kept aside.
+    if core.history.page_closed(&destination.id, page_key) {
+        return Ok(());
+    }
     storage.copy(page_key, &crate::share_page::closed_key(page_key)).await.map_err(|error| error.to_string())?;
     let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis()).with_look(destination.page_theme.as_ref());
     storage.put_page(page_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
@@ -3602,7 +3678,11 @@ pub async fn close_page_link(core: &SharedCore, record_id: &str) -> Result<(), S
 /// it's gone, the closed page stays.
 pub async fn reopen_page_link(core: &SharedCore, record_id: &str) -> Result<(), String> {
     let (record, destination, storage) = page_context(core, record_id)?;
-    let Some(page_key) = record.share_page_key.as_deref().filter(|_| record.share_page_closed) else { return Ok(()) };
+    let Some(page_key) = record.share_page_key.as_deref() else { return Ok(()) };
+    let _alone = core.galleries.alone(&destination.id, page_key).await;
+    if !core.history.page_closed(&destination.id, page_key) {
+        return Ok(());
+    }
     let closed = crate::share_page::closed_key(page_key);
     if !storage.object_exists(&closed).await.map_err(|error| error.to_string())? {
         return Err(t!("The original page is gone, so this link can't be reopened."));

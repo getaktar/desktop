@@ -17,6 +17,8 @@ use serde::Serialize;
 use crate::core::{events, SharedCore};
 use crate::destinations::DestinationConfig;
 use crate::history::UploadRecord;
+use crate::library::gallery_keeper::{LostFile, RestoredFile};
+use crate::share_page::is_gallery_key;
 use crate::storage::{Backend, BucketObject, StorageError};
 use crate::t;
 
@@ -170,14 +172,17 @@ pub(crate) async fn move_key(storage: &Backend, from: &str, to: &str) -> Result<
 /// An upload deleted with Trash on: its file (and its page, unless an
 /// upload of another file still opens it) move under `.aktar-trash/<date>/`,
 /// and its history entries stay, hidden, until a restore. Thumbnails in the
-/// bucket are deleted as usual; short links are left alone.
+/// bucket are deleted as usual; short links are left alone. Galleries that
+/// list it let go of it.
 pub async fn move_to_trash(core: &SharedCore, record: &UploadRecord, destination: &DestinationConfig, storage: &Backend, now: i64) -> Result<(), StorageError> {
     let key = record.object_key.as_str();
+    let mut lost = LostFile::of(&core.history, record, destination);
+    lost.trashed_at = Some(now);
     let prefixes = crate::thumbnails::bucket_prefixes(destination, &core.destinations.all());
     crate::thumbnails::bucket::delete(storage, key, &prefixes).await?;
     let trash_key = key_for(key, now);
     move_key(storage, key, &trash_key).await?;
-    if let Some(page_key) = record.share_page_key.as_deref().filter(|page| !core.history.page_used_by_others(&destination.id, page, key)) {
+    if let Some(page_key) = record.share_page_key.as_deref().filter(|page| !is_gallery_key(page) && !core.history.page_used_by_others(&destination.id, page, key)) {
         let mut pages = vec![page_key.to_string()];
         if record.share_page_closed {
             pages.push(crate::share_page::closed_key(page_key));
@@ -202,6 +207,7 @@ pub async fn move_to_trash(core: &SharedCore, record: &UploadRecord, destination
     // Their limited copies close (docs/aktar-edge.md, E2).
     crate::edge::links::records_trashed(core, &trashed, destination);
     core.notify(events::HISTORY_CHANGED);
+    core.galleries.lost(core, lost).await;
     Ok(())
 }
 
@@ -221,10 +227,12 @@ pub async fn trash_object(core: &SharedCore, key: &str, destination: &Destinatio
     if let Some(newest) = core.history.with_object(&destination.id, key).into_iter().max_by_key(|record| record.created_at) {
         return move_to_trash(core, &newest, destination, storage, now).await;
     }
+    let lost = LostFile::at(&core.history, key, destination);
     let prefixes = crate::thumbnails::bucket_prefixes(destination, &core.destinations.all());
     crate::thumbnails::bucket::delete(storage, key, &prefixes).await?;
     move_key(storage, key, &key_for(key, now)).await?;
     crate::thumbnails::remote::forget(core, &destination.id, key);
+    core.galleries.lost(core, lost).await;
     Ok(())
 }
 
@@ -297,6 +305,7 @@ async fn list_trash(core: &SharedCore, destination: &DestinationConfig, storage:
     }
     let keys: HashSet<&str> = objects.iter().map(|object| object.key.as_str()).collect();
     let gone: Vec<UploadRecord> = core.history.trashed(&destination.id).into_iter().filter(|record| !record.trash_key.as_deref().is_some_and(|key| keys.contains(key))).collect();
+    core.history.close_gallery_gaps(&gone);
     for record in &gone {
         crate::short_links::forget(core, &record.id);
         core.history.delete(&record.id);
@@ -379,7 +388,7 @@ pub async fn restore_target(core: &SharedCore, destination_id: &str, trash_key: 
 
 /// Restore: the object goes back to `key` (its original one, or a free
 /// name next to it), with its share page from the same trash folder and
-/// its history entries.
+/// its history entries, and back into its galleries.
 pub async fn restore(core: &SharedCore, destination_id: &str, trash_key: &str, key: &str) -> Result<(), String> {
     let entry = entry(trash_key).ok_or_else(|| t!("The file to copy isn’t there any more."))?;
     crate::bucket::check_key(key)?;
@@ -392,7 +401,7 @@ pub async fn restore(core: &SharedCore, destination_id: &str, trash_key: &str, k
         core.history.trashed(&destination.id).into_iter().filter(|record| record.trash_key.as_deref() == Some(trash_key)).collect();
     // The page that went with it, at its own key (a renamed restore keeps
     // the page where the link points).
-    let mut pages: Vec<String> = records.iter().filter_map(|record| record.share_page_key.clone()).collect();
+    let mut pages: Vec<String> = records.iter().filter_map(|record| record.share_page_key.clone()).filter(|page| !is_gallery_key(page)).collect();
     pages.push(crate::share_page::page_key(&entry.original_key));
     pages.sort();
     pages.dedup();
@@ -423,6 +432,8 @@ pub async fn restore(core: &SharedCore, destination_id: &str, trash_key: &str, k
         core.history.restored(&record.id, moved_to);
     }
     core.notify(events::HISTORY_CHANGED);
+    let files = records.into_iter().map(|record| RestoredFile { record_id: record.id, trash_key: trash_key.to_string() }).collect();
+    core.galleries.restored(core, files).await;
     Ok(())
 }
 
@@ -437,6 +448,7 @@ pub async fn delete_for_good(core: &SharedCore, destination_id: &str, keys: Vec<
     storage.delete_many(&keys).await.map_err(|error| error.to_string())?;
     let gone: HashSet<&str> = keys.iter().map(String::as_str).collect();
     let records: Vec<UploadRecord> = core.history.trashed(&destination.id).into_iter().filter(|record| record.trash_key.as_deref().is_some_and(|key| gone.contains(key))).collect();
+    core.history.close_gallery_gaps(&records);
     for record in &records {
         crate::short_links::clean_up_after_file_deleted(core, &record.id, Some(&destination), &record.local_filename);
         core.history.delete(&record.id);

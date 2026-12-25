@@ -163,8 +163,9 @@ pub fn note_reused(core: &SharedCore, action_id: &str, filename: &str) {
     }
 }
 
-pub fn is_undoing(core: &SharedCore, action_id: &str) -> bool {
-    core.uploads.actions.lock().unwrap().get(action_id).is_some_and(|action| action.undoing)
+/// Whether Undo is taking the action's files back, or has.
+pub fn is_undone(core: &SharedCore, action_id: Option<&str>) -> bool {
+    action_id.is_some_and(|id| core.uploads.undone.lock().unwrap().contains(id))
 }
 
 // MARK: - Copying
@@ -788,6 +789,7 @@ pub async fn undo(core: &SharedCore, action_id: &str, upload_id: Option<String>)
             Some(action) if action.undoing => return,
             Some(action) => {
                 action.undoing = true;
+                core.uploads.undone.lock().unwrap().insert(action.id.clone());
                 true
             }
             None => false,
@@ -836,13 +838,17 @@ pub async fn undo(core: &SharedCore, action_id: &str, upload_id: Option<String>)
         uploads::cancel(core, &job_id);
     }
     let mut failures: Vec<(String, String)> = Vec::new();
-    for record_id in record_ids {
-        let Some(record) = core.history.get(&record_id) else { continue };
-        names.push(record.local_filename.clone());
-        if let Err(reason) = uploads::withdraw_upload(core, &record_id).await {
-            failures.push((record.local_filename, reason));
-        }
-    }
+    core.galleries
+        .together(core, async {
+            for record_id in record_ids {
+                let Some(record) = core.history.get(&record_id) else { continue };
+                names.push(record.local_filename.clone());
+                if let Err(reason) = uploads::withdraw_upload(core, &record_id).await {
+                    failures.push((record.local_filename, reason));
+                }
+            }
+        })
+        .await;
     names.extend(reused_names);
     restore_clipboard(core, action_id);
     let tags = core.uploads.actions.lock().unwrap().get(action_id).map(|action| action.notification_tags.clone()).unwrap_or_default();

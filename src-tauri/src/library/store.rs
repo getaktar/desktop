@@ -788,6 +788,17 @@ impl LibraryStore {
         Ok(())
     }
 
+    /// Aktar Edge's Move and Keep Links: the pages went to the other
+    /// destination with the files.
+    pub fn repoint_galleries(&self, from_id: &str, to_id: &str, now: i64) {
+        if let Err(error) = self.lock().execute(
+            "UPDATE galleries SET destination_id = ?2, updated_at = ?3 WHERE destination_id = ?1 AND deleted_at IS NULL",
+            params![from_id, to_id, now],
+        ) {
+            log::error!("Could not update the library: {error}");
+        }
+    }
+
     /// The gallery's destination was removed: its galleries are forgotten.
     pub fn forget_galleries_of(&self, destination_id: &str, now: i64) {
         if let Err(error) = self.lock().execute(

@@ -1378,7 +1378,7 @@ impl http_body::Body for CountingBody {
     }
 }
 
-fn normalized_endpoint(raw: &str) -> String {
+pub(crate) fn normalized_endpoint(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.contains("://") {
         trimmed.to_string()

@@ -1,7 +1,9 @@
 //! Edit Gallery... (docs/share-pages.md, part 7, "Edit a gallery"): a
 //! gallery's files in a new order, some taken off, other uploads of its
 //! destination added, written again at the same key (same link) with the
-//! same `created` and `expires`. A gallery left with no files is closed.
+//! same `created` and `expires` and whatever else only the page knows. When
+//! it can't be read, nothing changes. A gallery left with no files is
+//! closed.
 //!
 //! Two kinds of gallery: one made with Share as Gallery (kept in the
 //! library, `store::Gallery`, whose records don't know it) and one made at
@@ -10,10 +12,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::bulk::{self, Action, Facts};
-use super::events;
+use super::{events, gallery_keeper};
 use crate::core::SharedCore;
-use crate::history::UploadRecord;
-use crate::share_page::{Kind, Page};
+use crate::history::{GalleryId, UploadRecord};
+use crate::share_page::gallery::{Found, GalleryPage};
+use crate::share_page::{closed_key, Kind, Page};
+use crate::storage::{Backend, StorageError};
 use crate::t;
 
 /// Which gallery.
@@ -54,7 +58,7 @@ fn current(core: &SharedCore, target: &GalleryTarget) -> Result<Current, String>
         }
         GalleryTarget::Upload { destination_id, page_key } => {
             let records = core.history.with_page(destination_id, page_key);
-            if records.is_empty() || !page_key.ends_with(".gallery.html") {
+            if records.is_empty() || !crate::share_page::is_gallery_key(page_key) {
                 return Err(t!("It doesn’t exist any more."));
             }
             Ok(Current {
@@ -69,10 +73,7 @@ fn current(core: &SharedCore, target: &GalleryTarget) -> Result<Current, String>
 
 /// The page's data (`{{DATA}}`) from its HTML.
 pub fn page_data(html: &str) -> Option<serde_json::Value> {
-    let start = html.find("<script id=\"aktar-data\"")?;
-    let open = start + html[start..].find('>')? + 1;
-    let end = open + html[open..].find("</script>")?;
-    serde_json::from_str(&html[open..end]).ok()
+    serde_json::from_str(crate::share_page::data_text(html)?).ok()
 }
 
 /// The order of a gallery made at upload, as its page lists the files:
@@ -111,18 +112,17 @@ fn can_join(core: &SharedCore, target: &GalleryTarget, destination_id: &str, rec
 /// The gallery's files and what can be added.
 pub async fn load(core: &SharedCore, target: &GalleryTarget) -> Result<GalleryEdit, String> {
     let gallery = current(core, target)?;
-    let mut member_ids = gallery.member_ids.clone();
+    // Only what Save keeps: not an object of the bucket browser that has no
+    // history entry.
+    let mut member_ids: Vec<String> = gallery.member_ids.iter().filter(|id| core.history.get_listed(id).is_some()).cloned().collect();
     if let GalleryTarget::Upload { destination_id, page_key } = target {
         // In the page's order, read from the page itself.
         let records = core.history.with_page(destination_id, page_key);
-        let urls = match bulk::storage_for(core, destination_id) {
-            Ok((_, storage)) => {
-                let key = if gallery.closed { crate::share_page::closed_key(page_key) } else { page_key.clone() };
-                page_urls(&storage, &key).await
-            }
-            Err(_) => Vec::new(),
+        let page = match bulk::storage_for(core, destination_id) {
+            Ok((_, storage)) => current_page(&storage, page_key, gallery.closed).await.ok().and_then(|(page, _)| page),
+            Err(_) => None,
         };
-        member_ids = page_order(&urls, &records);
+        member_ids = page_order(&page.map(|page| page.texts("url")).unwrap_or_default(), &records);
     }
     let candidate_ids = core
         .history
@@ -134,26 +134,66 @@ pub async fn load(core: &SharedCore, target: &GalleryTarget) -> Result<GalleryEd
     Ok(GalleryEdit { destination_id: gallery.destination_id, member_ids, candidate_ids })
 }
 
-async fn read_page(storage: &crate::storage::Backend, key: &str) -> Option<serde_json::Value> {
-    let (bytes, _) = storage.get_small(key, 4 * 1024 * 1024).await.ok()??;
-    page_data(&String::from_utf8(bytes).ok()?)
+/// A gallery's page, None when there's none, and whether its link is
+/// closed, which keeps the page aside. `closed` is what this device knows:
+/// another one may have closed or reopened the link since.
+async fn current_page(storage: &Backend, page_key: &str, closed: bool) -> Result<(Option<GalleryPage>, bool), String> {
+    let aside = closed_key(page_key);
+    if closed {
+        if let Found::Gallery(page) = find(storage, &aside).await? {
+            return Ok((Some(page), true));
+        }
+    }
+    match find(storage, page_key).await? {
+        Found::Gallery(page) => Ok((Some(page), false)),
+        Found::Nothing => Ok((None, closed)),
+        Found::Closed if closed => Ok((None, true)),
+        Found::Closed => match find(storage, &aside).await? {
+            Found::Gallery(page) => Ok((Some(page), true)),
+            _ => Ok((None, true)),
+        },
+    }
 }
 
-async fn page_urls(storage: &crate::storage::Backend, key: &str) -> Vec<String> {
-    read_page(storage, key)
-        .await
-        .and_then(|data| data["files"].as_array().map(|files| files.iter().filter_map(|file| file["url"].as_str().map(str::to_string)).collect()))
-        .unwrap_or_default()
+/// Written over, a page loses what only it knows, so an answer that doesn't
+/// tell whether there is one is an error. A key that may only upload can't
+/// read it: its link shows it then, as to a visitor.
+async fn find(storage: &Backend, key: &str) -> Result<Found, String> {
+    match storage.get_small(key, 4 * 1024 * 1024).await {
+        Ok(Some((html, _))) => {
+            return Found::read(&String::from_utf8_lossy(&html)).ok_or_else(|| t!("This was shared from a newer version of Aktar. Update Aktar and try again."));
+        }
+        // FTP answers for a file it may not read as for one that isn't there.
+        Ok(None) if !storage.object_exists(key).await.unwrap_or(false) => return Ok(Found::Nothing),
+        Ok(None) | Err(StorageError::AccessDenied | StorageError::Refused) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let name = key.rsplit('/').next().unwrap_or(key);
+    visit(&storage.public_url(key)).await.ok_or_else(|| t!("Couldn’t check: the key can’t read {0}.", name))
+}
+
+/// What a link opens now. None when that's no answer: a sign-in page, say.
+async fn visit(link: &str) -> Option<Found> {
+    let client = crate::http::client_builder().timeout(std::time::Duration::from_secs(30)).build().ok()?;
+    let response = client.get(link).header(reqwest::header::CACHE_CONTROL, "no-cache").send().await.ok()?;
+    if matches!(response.status().as_u16(), 404 | 410) {
+        return Some(Found::Nothing);
+    }
+    Found::read(&response.text().await.ok()?)
 }
 
 /// Save: the page written again at its key from `ids` (in order). Files
 /// taken off a gallery made at upload lose its page; added ones get it.
 pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -> Result<(), String> {
-    let gallery = current(core, target)?;
+    let page = current(core, target)?;
+    let page = GalleryId { destination_id: page.destination_id, page_key: page.page_key };
+    let _making = core.galleries.making(page, ids.iter().cloned()).await;
+    let mut gallery = current(core, target)?;
     let (host, storage) = bulk::storage_for(core, &gallery.destination_id)?;
-    // A limited file never goes on the page, a member from before included.
+    // A limited file never goes on the page, a member from before included,
+    // nor one deleted while the dialog was open.
     let records: Vec<UploadRecord> = cleaned_ids(&ids, |id| {
-        core.history.get(id).is_some_and(|record| {
+        core.history.get_listed(id).is_some_and(|record| {
             !crate::edge::links::is_limited_key(&record.object_key) && (gallery.member_ids.iter().any(|member| member == id) || can_join(core, target, &gallery.destination_id, &record))
         })
     })
@@ -162,8 +202,20 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
     .collect();
     let now = crate::util::now_millis();
     let lang = crate::i18n::current();
-    let aside = crate::share_page::closed_key(&gallery.page_key);
-    let write_key = if gallery.closed { aside.clone() } else { gallery.page_key.clone() };
+    // Nothing to keep when no file is left, or when none was before.
+    let mut old = None;
+    if !records.is_empty() && !gallery.member_ids.is_empty() {
+        let (page, closed) = current_page(&storage, &gallery.page_key, gallery.closed).await?;
+        if closed != gallery.closed {
+            match target {
+                GalleryTarget::Library { id } => core.history.library().set_gallery_closed(id, closed, now).map_err(|error| error.to_string())?,
+                GalleryTarget::Upload { destination_id, page_key } => core.history.set_page_closed(destination_id, page_key, closed),
+            }
+        }
+        (old, gallery.closed) = (page, closed);
+    }
+    let aside = closed_key(&gallery.page_key);
+    let old_names = old.as_ref().map(|page| page.texts("name")).unwrap_or_default();
     if records.is_empty() {
         // Nothing left to show: the link says it's closed.
         let page = Page::new(Kind::Closed, &lang, now).with_look(host.page_theme.as_ref());
@@ -172,27 +224,32 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
             let _ = storage.delete(&aside).await;
         }
     } else {
-        // The same `created` and `expires` as the page had.
-        let old = read_page(&storage, &write_key).await;
         let mut files = Vec::new();
         for record in &records {
             files.push(bulk::gallery_file(core, record, now).await?);
         }
-        let created = old.as_ref().and_then(|data| data["created"].as_str()).and_then(crate::util::parse_iso8601).unwrap_or(now);
+        // The same `created` and `expires` as the page had.
+        let created = old.as_ref().and_then(GalleryPage::created).unwrap_or(now);
         let mut page = bulk::gallery_page(&files, created, None).with_look(host.page_theme.as_ref());
-        if let Some(old) = &old {
-            page.expires = old["expires"].as_str().map(str::to_string);
-            // A guide's title, numbers and captions, and a video's captions.
-            page.carry_over(old);
-        }
-        storage.put_page(&write_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
+        page.expires = old.as_ref().and_then(GalleryPage::expires).map(str::to_string);
+        let html = match (old, GalleryPage::new(page.clone())) {
+            (Some(old), Some(mut again)) => {
+                let addresses: Vec<_> = records.iter().map(|record| gallery_keeper::addresses_of(core, record)).collect();
+                again.keep_rest(old, &addresses);
+                again.html()
+            }
+            _ => crate::share_page::build_page(&page),
+        };
+        let key = if gallery.closed { &aside } else { &gallery.page_key };
+        storage.put_page(key, html).await.map_err(|error| error.to_string())?;
     }
     let new_ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
     match target {
         GalleryTarget::Library { id } => {
             let library = core.history.library();
             let names: Vec<String> = records.iter().map(|record| record.local_filename.clone()).collect();
-            library.set_gallery_members(id, &new_ids, &bulk::gallery_title(&names), now).map_err(|error| error.to_string())?;
+            let title = library.gallery(id).map(|gallery| gallery_keeper::title_after(&gallery.title, &old_names, &names)).unwrap_or_default();
+            library.set_gallery_members(id, &new_ids, &title, now).map_err(|error| error.to_string())?;
             if new_ids.is_empty() && !gallery.closed {
                 library.set_gallery_closed(id, true, now).map_err(|error| error.to_string())?;
             }
@@ -204,6 +261,13 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
             core.history.set_share_page(&added, page_key);
             if gallery.closed && !added.is_empty() {
                 core.history.set_page_closed(destination_id, page_key, true);
+            }
+            let page = GalleryId { destination_id: destination_id.clone(), page_key: page_key.clone() };
+            for id in &removed {
+                core.history.set_gallery_place(id, &page, None);
+            }
+            for record in new_ids.iter().filter_map(|id| core.history.get(id)) {
+                core.history.mark_shown(&record, &page, false);
             }
         }
     }
@@ -217,16 +281,85 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
 mod tests {
     use super::*;
 
-    fn record(id: &str, key: &str, created_at: i64) -> UploadRecord {
-        let destination: crate::destinations::DestinationConfig = serde_json::from_value(serde_json::json!({
-            "id": "D", "name": "Files", "preset": "amazonS3", "endpoint": "https://s3.example.com", "region": "us-east-1", "bucket": "b",
-            "publicBaseURL": "https://cdn.example.com", "objectPathTemplate": "{filename}.{ext}", "forcePathStyle": false
+    fn destination(endpoint: &str, public_base_url: &str) -> crate::destinations::DestinationConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": "D", "name": "Files", "preset": "amazonS3", "endpoint": endpoint, "region": "us-east-1", "bucket": "b",
+            "publicBaseURL": public_base_url, "objectPathTemplate": "{filename}.{ext}", "forcePathStyle": true
         }))
-        .unwrap();
-        let mut record = UploadRecord::from_object(&destination, key, 1);
+        .unwrap()
+    }
+
+    fn record(id: &str, key: &str, created_at: i64) -> UploadRecord {
+        let mut record = UploadRecord::from_object(&destination("https://s3.example.com", "https://cdn.example.com"), key, 1);
         record.id = id.into();
         record.created_at = created_at;
         record
+    }
+
+    const PAGE: &str = "/b/sub/a.png.gallery.html";
+    const ASIDE: &str = "/b/sub/a.png.gallery.html.closed";
+    const LINK: &str = "/cdn/sub/a.png.gallery.html";
+
+    fn gallery(name: &str) -> (u16, String) {
+        let mut page = Page::new(Kind::Gallery, "en", 0);
+        page.files = Some(vec![crate::share_page::PageFile { name: name.into(), ..Default::default() }]);
+        (200, crate::share_page::build_page(&page))
+    }
+
+    /// What Save finds when the bucket (`/b/<key>`) and the links
+    /// (`/cdn/<key>`) have these answers, and none for anything else.
+    async fn found(closed: bool, answers: &[(&str, (u16, String))]) -> Result<(Vec<String>, bool), String> {
+        use crate::storage::test_server::{serve, Reply};
+        let answers: Vec<(String, (u16, String))> = answers.iter().map(|(path, answer)| (path.to_string(), answer.clone())).collect();
+        let (server, _) = serve(move |request| {
+            let answer = answers.iter().find(|(path, _)| path == request.path().trim_end_matches('/')).map(|(_, answer)| answer.clone());
+            let missing = || (404, "<Error><Code>NoSuchKey</Code></Error>".to_string());
+            let (status, body) = answer.unwrap_or_else(missing);
+            Reply::text(status, body)
+        })
+        .await;
+        let destination = destination(&server, &format!("{server}/cdn"));
+        let keys = crate::credentials::StorageCredentials { access_key_id: "AKID".into(), secret_access_key: "secret".into(), ..Default::default() };
+        let storage = crate::storage::backend(&destination, &keys).unwrap();
+        let (page, closed) = current_page(&storage, "sub/a.png.gallery.html", closed).await?;
+        Ok((page.map(|page| page.texts("name")).unwrap_or_default(), closed))
+    }
+
+    #[tokio::test]
+    async fn finds_a_page_wherever_it_is_now() {
+        let closed = || (200, crate::share_page::build_page(&Page::new(Kind::Closed, "en", 0)));
+        let a = || (vec!["a.png".to_string()], true);
+        let none = Vec::new();
+        for noted in [false, true] {
+            assert_eq!(found(noted, &[]).await, Ok((none.clone(), noted)));
+            assert_eq!(found(noted, &[(PAGE, gallery("a.png"))]).await, Ok((a().0, false)), "open again, or still");
+            assert_eq!(found(noted, &[(PAGE, closed()), (ASIDE, gallery("a.png"))]).await, Ok(a()), "closed on another device, or here");
+            assert_eq!(found(noted, &[(PAGE, closed())]).await, Ok((none.clone(), true)));
+            for other in [r#"<script id="aktar-data" type="application/json">{"v":2,"kind":"gallery","files":[]}</script>"#, "<html></html>"] {
+                let error = found(noted, &[(PAGE, (200, other.into()))]).await.unwrap_err();
+                assert_eq!(error, "This was shared from a newer version of Aktar. Update Aktar and try again.");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_its_key_cannot_read_is_read_by_its_link() {
+        let refused = (403, "<Error><Code>AccessDenied</Code></Error>".to_string());
+        // As FTP answers: no such file, but the listing has it.
+        let listing = "<ListBucketResult><Contents><Key>sub/a.png.gallery.html</Key><Size>1</Size></Contents></ListBucketResult>";
+        for bucket in [(PAGE, refused.clone()), ("/b", (200, listing.to_string()))] {
+            assert_eq!(found(false, &[bucket.clone(), (LINK, gallery("a.png"))]).await, Ok((vec!["a.png".into()], false)));
+            for gone in [404, 410] {
+                assert_eq!(found(false, &[bucket.clone(), (LINK, (gone, "Not found".into()))]).await, Ok((Vec::new(), false)));
+            }
+            for (status, body) in [(200, "Sign in"), (403, "Forbidden")] {
+                let error = found(false, &[bucket.clone(), (LINK, (status, body.into()))]).await.unwrap_err();
+                assert_eq!(error, "Couldn’t check: the key can’t read a.png.gallery.html.");
+            }
+        }
+        // An error of another kind says nothing about the page.
+        let failed = (400, "<Error><Code>InvalidRequest</Code><Message>No</Message></Error>".to_string());
+        assert!(found(false, &[(PAGE, failed), (LINK, gallery("a.png"))]).await.is_err());
     }
 
     #[test]

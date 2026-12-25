@@ -1,6 +1,7 @@
 //! Upload history in SQLite. History is metadata-first: the uploaded file
 //! itself is never kept, only a small thumbnail (see `thumbnails`).
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -194,7 +195,54 @@ impl RemoteIds {
     }
 }
 
+/// A gallery by its page: two destinations can have the same key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryId {
+    /// The destination the page is on.
+    pub destination_id: String,
+    pub page_key: String,
+}
+
+/// What an upload keeps of a gallery (the Mac repo's docs/share-pages.md,
+/// "When a file of a gallery is deleted"): one that lists it without being
+/// where its link goes, and while it's in the trash, its place in each
+/// gallery it left. A JSON array in the `gallery_places` column, which is
+/// read on its own (`History::gallery_places`): on this PC only, never
+/// synced or sent to the windows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryPlace {
+    pub gallery: GalleryId,
+    /// Its place among the gallery's files, the ones in the trash included;
+    /// none while the page shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    /// Its `files[]` entry, as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// It was the gallery's last file, and the link was closed for that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+}
+
+impl GalleryPlace {
+    fn stored(places: &[GalleryPlace]) -> Option<String> {
+        (!places.is_empty()).then(|| serde_json::to_string(places).ok()).flatten()
+    }
+
+    fn read(text: Option<&str>) -> Vec<GalleryPlace> {
+        text.and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default()
+    }
+}
+
 impl UploadRecord {
+    /// The gallery its link opens.
+    pub fn own_gallery(&self) -> Option<GalleryId> {
+        let page_key = self.share_page_key.clone().filter(|key| crate::share_page::is_gallery_key(key))?;
+        Some(GalleryId { destination_id: self.destination_id.clone(), page_key })
+    }
+
     /// A bucket object that isn't in the history, as a record that's only
     /// in memory (never stored): what a gallery made from the bucket
     /// browser needs of it.
@@ -651,6 +699,123 @@ impl History {
             .unwrap_or_default()
     }
 
+    /// Whether there's a record with this ID, in the trash or not.
+    pub fn has(&self, id: &str) -> bool {
+        self.connection.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM uploads WHERE id = ?1)", [id], |row| row.get::<_, bool>(0)).unwrap_or(false)
+    }
+
+    /// The uploads in the trash, of any destination, whose link opens the
+    /// gallery or that kept a place in it.
+    pub fn trashed_of_gallery(&self, gallery: &GalleryId) -> Vec<UploadRecord> {
+        let connection = self.connection.lock().unwrap();
+        let Ok(mut statement) = connection.prepare(&format!(
+            "SELECT {SELECT_COLUMNS}, gallery_places FROM uploads
+             WHERE trashed_at IS NOT NULL AND (gallery_places IS NOT NULL OR (destination_id = ?1 AND share_page_key = ?2)) ORDER BY created_at DESC"
+        )) else {
+            return Vec::new();
+        };
+        statement
+            .query_map(params![gallery.destination_id, gallery.page_key], |row| {
+                let places: Option<String> = row.get("gallery_places")?;
+                Ok((self.record_from_row(row)?, GalleryPlace::read(places.as_deref())))
+            })
+            .map(|rows| {
+                rows.filter_map(Result::ok)
+                    .filter(|(record, places)| record.own_gallery().as_ref() == Some(gallery) || places.iter().any(|place| place.gallery == *gallery))
+                    .map(|(record, _)| record)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// What an upload keeps of galleries (`GalleryPlace`).
+    pub fn gallery_places(&self, id: &str) -> Vec<GalleryPlace> {
+        Self::read_gallery_places(&self.connection.lock().unwrap(), id)
+    }
+
+    fn read_gallery_places(connection: &Connection, id: &str) -> Vec<GalleryPlace> {
+        let stored: Option<String> = connection.query_row("SELECT gallery_places FROM uploads WHERE id = ?1", [id], |row| row.get(0)).optional().ok().flatten().flatten();
+        GalleryPlace::read(stored.as_deref())
+    }
+
+    pub fn gallery_place(&self, id: &str, gallery: &GalleryId) -> Option<GalleryPlace> {
+        self.gallery_places(id).into_iter().find(|place| place.gallery == *gallery)
+    }
+
+    /// An upload's place in one gallery; none forgets it.
+    pub fn set_gallery_place(&self, id: &str, gallery: &GalleryId, place: Option<GalleryPlace>) {
+        let connection = self.connection.lock().unwrap();
+        let old = Self::read_gallery_places(&connection, id);
+        let mut places: Vec<GalleryPlace> = old.iter().filter(|place| place.gallery != *gallery).cloned().collect();
+        places.extend(place);
+        if places != old {
+            Self::save_gallery_places(&connection, id, &places);
+        }
+    }
+
+    /// Uploads out of the trash that keep their place in the gallery all the
+    /// same: its page couldn't take them back yet.
+    pub fn waiting_for_gallery(&self, gallery: &GalleryId) -> Vec<UploadRecord> {
+        let keeping = Self::with_gallery_places(&self.connection.lock().unwrap());
+        let waiting = keeping.into_iter().filter(|(_, places)| places.iter().any(|place| place.gallery == *gallery && place.index.is_some()));
+        waiting.filter_map(|(id, _)| self.get_listed(&id)).collect()
+    }
+
+    /// The uploads that keep something of galleries, the ones in the trash
+    /// too.
+    fn with_gallery_places(connection: &Connection) -> Vec<(String, Vec<GalleryPlace>)> {
+        let Ok(mut statement) = connection.prepare("SELECT id, gallery_places FROM uploads WHERE gallery_places IS NOT NULL") else { return Vec::new() };
+        statement
+            .query_map([], |row| Ok((row.get(0)?, GalleryPlace::read(row.get::<_, Option<String>>(1)?.as_deref()))))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    }
+
+    fn save_gallery_places(connection: &Connection, id: &str, places: &[GalleryPlace]) {
+        if let Err(error) = connection.execute("UPDATE uploads SET gallery_places = ?2 WHERE id = ?1", params![id, GalleryPlace::stored(places)]) {
+            log::warn!("Could not save an upload's place in a gallery: {error}");
+        }
+    }
+
+    /// Uploads in the trash are about to leave history: in their galleries
+    /// the ones after them move up, so those still come back where they
+    /// were.
+    pub fn close_gallery_gaps(&self, leaving: &[UploadRecord]) {
+        if leaving.is_empty() {
+            return;
+        }
+        let connection = self.connection.lock().unwrap();
+        let leaving: HashSet<&str> = leaving.iter().map(|record| record.id.as_str()).collect();
+        let (gone, left): (Vec<_>, Vec<_>) = Self::with_gallery_places(&connection).into_iter().partition(|(id, _)| leaving.contains(id.as_str()));
+        let mut gaps: HashMap<GalleryId, Vec<usize>> = HashMap::new();
+        for place in gone.into_iter().flat_map(|(_, places)| places) {
+            if let Some(index) = place.index {
+                gaps.entry(place.gallery).or_default().push(index);
+            }
+        }
+        for (id, mut places) in left {
+            let mut has_moved = false;
+            for place in &mut places {
+                let (Some(index), Some(gaps)) = (place.index, gaps.get(&place.gallery)) else { continue };
+                let before = gaps.iter().filter(|gap| **gap < index).count();
+                place.index = Some(index - before);
+                has_moved |= before > 0;
+            }
+            if has_moved {
+                Self::save_gallery_places(&connection, &id, &places);
+            }
+        }
+    }
+
+    /// The gallery's page shows the upload (again): there's nothing to
+    /// keep, unless only this tells that the gallery lists it. `is_member`:
+    /// the gallery's own list has it (Share as Gallery).
+    pub fn mark_shown(&self, record: &UploadRecord, gallery: &GalleryId, is_member: bool) {
+        let listed_elsewhere = is_member || record.own_gallery().as_ref() == Some(gallery);
+        let note = (!listed_elsewhere).then(|| GalleryPlace { gallery: gallery.clone(), index: None, entry: None, closed: false });
+        self.set_gallery_place(&record.id, gallery, note);
+    }
+
     /// A custom uploader's links from the server's answer
     /// (`UploadRecord::deletion_url`, `remote_thumbnail_url`).
     /// The upload's copies on its mirrors, as they stand now.
@@ -892,12 +1057,24 @@ impl History {
 
     /// Aktar Edge's Move and Keep Links (docs/aktar-edge.md, O4): every
     /// upload of `from_id` now belongs to `to` with the same key and link
-    /// (the files were copied there and the links' host moved with them).
+    /// (the files were copied there and the links' host moved with them),
+    /// and so do its galleries.
     pub fn repoint_destination(&self, from_id: &str, to: &DestinationConfig) {
-        let connection = self.connection.lock().unwrap();
-        if let Err(error) = connection.execute("UPDATE uploads SET destination_id = ?1, destination_name = ?2 WHERE destination_id = ?3", params![to.id, to.name, from_id]) {
-            log::error!("Could not update upload history: {error}");
+        {
+            let connection = self.connection.lock().unwrap();
+            if let Err(error) = connection.execute("UPDATE uploads SET destination_id = ?1, destination_name = ?2 WHERE destination_id = ?3", params![to.id, to.name, from_id]) {
+                log::error!("Could not update upload history: {error}");
+            }
+            for (id, mut places) in Self::with_gallery_places(&connection) {
+                if places.iter().any(|place| place.gallery.destination_id == from_id) {
+                    for place in places.iter_mut().filter(|place| place.gallery.destination_id == from_id) {
+                        place.gallery.destination_id = to.id.clone();
+                    }
+                    Self::save_gallery_places(&connection, &id, &places);
+                }
+            }
         }
+        self.library().repoint_galleries(from_id, &to.id, crate::util::now_millis());
     }
 
     /// Uploads to `destination_id` stop expiring: its bucket no longer has
@@ -1106,6 +1283,11 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     if !has_column(connection, "uploads", "edge_limit")? {
         connection.execute_batch("ALTER TABLE uploads ADD COLUMN edge_limit INTEGER;")?;
     }
+    // docs/share-pages.md in the Mac repo, "When a file of a gallery is
+    // deleted".
+    if !has_column(connection, "uploads", "gallery_places")? {
+        connection.execute_batch("ALTER TABLE uploads ADD COLUMN gallery_places TEXT;")?;
+    }
     crate::short_links::store::prepare(connection)?;
     crate::sync::store::prepare(connection)?;
     crate::library::store::prepare(connection)
@@ -1260,6 +1442,7 @@ mod tests {
         assert!(has_column(&connection, "uploads", "share_page_closed").unwrap());
         assert!(has_column(&connection, "uploads", "trash_key").unwrap());
         assert!(has_column(&connection, "uploads", "remote").unwrap());
+        assert!(has_column(&connection, "uploads", "gallery_places").unwrap());
         // The Library's columns and tables (docs/library.md).
         for column in ["starred_at", "star_updated_at", "note", "note_updated_at", "expiry_by_app"] {
             assert!(has_column(&connection, "uploads", column).unwrap(), "{column}");

@@ -24,6 +24,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::core::{events, SharedCore};
 use crate::destinations::DestinationConfig;
+use crate::library::gallery_keeper::LostFile;
 use crate::uploads::{self, Expiry, UploadInput, WatchedSource};
 use crate::windows::AppWindow;
 use crate::t;
@@ -236,10 +237,16 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
         .filter(|record| record.source.as_deref() == Some(source.as_str()))
         .collect();
     if let Some((first, rest)) = records.split_first() {
-        uploads::delete_upload(core, &first.id).await.map_err(|failure| (failure.message, failure.transient))?;
-        for record in rest {
-            core.history.delete(&record.id);
-        }
+        core.galleries
+            .together(core, async {
+                uploads::delete_upload(core, &first.id).await?;
+                for record in rest {
+                    core.history.delete(&record.id);
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|failure: uploads::Failure| (failure.message, failure.transient))?;
         core.notify(events::HISTORY_CHANGED);
         return Ok(());
     }
@@ -258,6 +265,7 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
         core.notify(events::HISTORY_CHANGED);
         return Ok(());
     }
+    let lost = LostFile::at(&core.history, object_key, &destination);
     crate::bucket::delete_object(&storage, object_key, &prefixes)
         .await
         .map_err(|error| (error.to_string(), error.is_transient()))?;
@@ -266,6 +274,7 @@ async fn delete_upload_of(core: &SharedCore, folder_id: &str, destination_id: &s
     core.history.object_deleted(object_key, &destination.id);
     crate::edge::links::object_deleted(core, &destination, object_key, &gone);
     core.notify(events::HISTORY_CHANGED);
+    core.galleries.lost(core, lost).await;
     Ok(())
 }
 

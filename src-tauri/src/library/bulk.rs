@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::events;
 use crate::core::SharedCore;
 use crate::destinations::DestinationConfig;
-use crate::history::UploadRecord;
+use crate::history::{GalleryId, UploadRecord};
 use crate::storage::Backend;
 use crate::t;
 
@@ -684,11 +684,11 @@ async fn move_back(core: &SharedCore, record_id: &str, now_at: &str, back_to: &s
 pub async fn delete_remote(core: &SharedCore, operation_id: &str, ids: Vec<String>, delete_copies: bool) -> Report {
     let items = record_items(core, &ids);
     let names: HashMap<String, String> = ids.iter().filter_map(|id| core.history.get(id)).map(|record| (record.id, record.local_filename)).collect();
-    let (results, not_started) = run_each(core, operation_id, items, |id| {
+    let deletes = run_each(core, operation_id, items, |id| {
         let core = core.clone();
         Box::pin(async move { crate::uploads::delete_remote_with_copies(&core, &id, delete_copies).await })
-    })
-    .await;
+    });
+    let (results, not_started) = core.galleries.together(core, deletes).await;
     let mut report = report_from(core, operation_id, results, not_started).0;
     // The deleted ones' records are gone: their names from before.
     for failure in report.failed.iter_mut().chain(report.not_started.iter_mut()) {
@@ -993,15 +993,6 @@ pub fn gallery_page_key(days: Option<u32>) -> String {
     }
 }
 
-/// "<first> +N"
-pub fn gallery_title(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first, rest @ ..] => format!("{first} +{}", rest.len()),
-    }
-}
-
 /// What Share as Gallery made.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1034,6 +1025,9 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
     }
     let now = crate::util::now_millis();
     let destinations = core.destinations.all();
+    let key = gallery_page_key(days);
+    // One deleted from here on comes off the page once it's written.
+    let making = core.galleries.making(GalleryId { destination_id: host.id.clone(), page_key: key.clone() }, ids.iter().cloned()).await;
     let mut files = Vec::new();
     let mut left_out = Vec::new();
     let mut leave_out = |id: String, name: String, reason: String| left_out.push(Failure { id, name, reason });
@@ -1066,7 +1060,8 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
         record.local_filename = name;
         match gallery_file(core, &record, now).await {
             Ok(mut file) => {
-                file.record_id = String::new();
+                // No history entry has it: it only counts as a member.
+                file.record_id = crate::util::new_id();
                 files.push(file);
             }
             Err(message) => leave_out(key.clone(), record.local_filename.clone(), shortened(&message)),
@@ -1077,7 +1072,6 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
     }
     let page_expires_at = days.map(|days| crate::expiry::expires_at(now, days));
     let page = gallery_page(&files, now, page_expires_at).with_look(host.page_theme.as_ref());
-    let key = gallery_page_key(days);
     storage.put_page(&key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     crate::edge::feedback::page_written(&host, &key, false);
     let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
@@ -1085,14 +1079,15 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
         id: crate::util::new_id(),
         destination_id: host.id.clone(),
         page_key: key.clone(),
-        member_ids: files.iter().map(|file| file.record_id.clone()).filter(|id| !id.is_empty()).collect(),
-        title: gallery_title(&names),
+        member_ids: files.iter().map(|file| file.record_id.clone()).collect(),
+        title: crate::share_page::gallery_title(&names),
         created_at: now,
         updated_at: now,
         expires_at: page.expires.as_deref().and_then(crate::util::parse_iso8601),
         closed: false,
     };
     core.history.library().add_gallery(&gallery).map_err(|error| error.to_string())?;
+    drop(making);
     let link = match crate::edge::feedback::new_page_link(&host, &key, false) {
         Some(link) => link,
         None => gallery_link(core, &host, &storage, &key).await,
@@ -1124,12 +1119,21 @@ pub async fn gallery_link(core: &SharedCore, host: &DestinationConfig, storage: 
     }
 }
 
+/// A gallery whose page is this caller's alone (`GalleryKeeper::alone`),
+/// as it is once it has the page.
+async fn gallery_alone(core: &SharedCore, gallery_id: &str) -> Result<(tokio::sync::OwnedMutexGuard<()>, super::store::Gallery), String> {
+    let gallery = || core.history.library().gallery(gallery_id).ok_or_else(|| t!("It doesn’t exist any more."));
+    let page = gallery()?;
+    let alone = core.galleries.alone(&page.destination_id, &page.page_key).await;
+    Ok((alone, gallery()?))
+}
+
 /// Close Link / Reopen Link of a gallery (share-pages.md, "Closing a
 /// page's link"): the page moves aside to `.closed` and a closed page takes
 /// its place, and back.
 pub async fn set_gallery_closed(core: &SharedCore, gallery_id: &str, closed: bool) -> Result<(), String> {
     let library = core.history.library();
-    let gallery = library.gallery(gallery_id).ok_or_else(|| t!("It doesn’t exist any more."))?;
+    let (_alone, gallery) = gallery_alone(core, gallery_id).await?;
     if gallery.closed == closed {
         return Ok(());
     }
@@ -1140,6 +1144,10 @@ pub async fn set_gallery_closed(core: &SharedCore, gallery_id: &str, closed: boo
         let page = crate::share_page::Page::new(crate::share_page::Kind::Closed, &crate::i18n::current(), crate::util::now_millis()).with_look(host.page_theme.as_ref());
         storage.put_page(&gallery.page_key, crate::share_page::build_page(&page)).await.map_err(|error| error.to_string())?;
     } else {
+        // Not there when it was closed for having no files left.
+        if !storage.object_exists(&aside).await.map_err(|error| error.to_string())? {
+            return Err(t!("The original page is gone, so this link can't be reopened."));
+        }
         storage.copy(&aside, &gallery.page_key).await.map_err(|error| error.to_string())?;
         if let Err(error) = storage.delete(&aside).await {
             log::debug!("Could not delete {aside}: {error}");
@@ -1154,7 +1162,7 @@ pub async fn set_gallery_closed(core: &SharedCore, gallery_id: &str, closed: boo
 /// the files stay.
 pub async fn delete_gallery(core: &SharedCore, gallery_id: &str) -> Result<(), String> {
     let library = core.history.library();
-    let gallery = library.gallery(gallery_id).ok_or_else(|| t!("It doesn’t exist any more."))?;
+    let (_alone, gallery) = gallery_alone(core, gallery_id).await?;
     if let Ok((_, storage)) = storage_for(core, &gallery.destination_id) {
         storage.delete(&gallery.page_key).await.map_err(|error| error.to_string())?;
         if gallery.closed {
@@ -1306,7 +1314,6 @@ mod tests {
         assert_eq!(data["files"][1]["thumb"], "https://i.example.net/b_thumb.jpg");
         // The earliest of the files' expiry and the page's own.
         assert_eq!(data["expires"], crate::share_page::iso8601(5_000_000));
-        assert_eq!(gallery_title(&["a.png".into(), "b.jpg".into(), "c.gif".into()]), "a.png +2");
         let key = gallery_page_key(None);
         assert!(key.starts_with("galleries/") && key.ends_with(".gallery.html") && key.len() == "galleries/".len() + 22 + ".gallery.html".len());
         assert!(gallery_page_key(Some(7)).starts_with("tmp/7d/galleries/"));

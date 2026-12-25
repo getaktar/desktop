@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-25
+
+### Changed
+
+- Deleting an upload takes it off the gallery pages that show it. The page is
+  written again at the same link, so no tile is left that fails to load, and
+  restoring the file from the trash puts it back in its place. This covers
+  galleries of files uploaded together and ones made with Share as Gallery,
+  also while their link is closed, and files deleted by Undo, Delete After,
+  a watched folder, the bucket browser and the local API. A shared gallery
+  whose last file is deleted says that its link is closed, and opens again
+  when a file is restored.
+- A gallery page with one file left shows that file's name instead of
+  "1 files".
+
+### Fixed
+
+- A file deleted while the rest of its group was still uploading, or while a
+  gallery page with it was being written, no longer ends up on that page. Undo
+  at that moment takes the page back too, and no longer copies its dead link.
+- When files uploaded together finished at the same moment, one of them could
+  be missing from the gallery page and its link copied on its own.
+- Edit Gallery keeps a step guide's captions when the destination's links have
+  changed since the guide was made. If the page can't be read, saving now stops
+  with an error and the page stays as it was, instead of losing the guide's
+  title, step numbers and captions.
+- Edit Gallery no longer opens a link again that was closed on another device.
+- A shared gallery named through the local API, or emptied in Edit Gallery,
+  keeps its name in the Library.
+- Galleries made with Share as Gallery go along with Move and Keep Links:
+  Edit Gallery and Close Link change the page on the new destination.
+- Closing a page's link twice in quick succession no longer loses the page,
+  so Reopen Link brings it back.
+
 ## [0.30.1] - 2026-12-23
 
 ### Fixed

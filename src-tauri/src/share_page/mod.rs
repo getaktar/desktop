@@ -5,6 +5,7 @@
 //! way. The encrypted file format is in `crypto`.
 
 pub mod crypto;
+pub mod gallery;
 pub mod theme;
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ pub const TEMPLATE: &str = include_str!("../../resources/share-page.html");
 /// SHA-256 of `TEMPLATE`, as `shasum -a 256 docs/share-page/template.html`
 /// prints it in the Mac repo.
 #[cfg(test)]
-const TEMPLATE_SHA256: &str = "c90f5431edb0d2600fb103fc6f3e64f4a62c242b5f2c5d74d75bb718f75541bd";
+const TEMPLATE_SHA256: &str = "542b761fa69a9c90d924fa8b43df8f862df1a73c30af237def11cbbb7f61b5b3";
 
 /// How a page is uploaded: it opens in the browser (no
 /// Content-Disposition), and isn't cached for long, since Replace File
@@ -320,11 +321,12 @@ pub fn head_for(page: &Page) -> (String, String) {
             (title, description)
         }
         Kind::Gallery => {
-            let first = files.first().map(|file| file.name.as_str()).unwrap_or_default();
+            let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
             let total: u64 = files.iter().map(|file| file.size).sum();
             image = files.iter().find_map(|file| file.og_image.clone());
-            let title = page.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| format!("{first} +{}", files.len().saturating_sub(1)));
-            (title, format!("{} files \u{b7} {}", files.len(), format_size(total)))
+            let title = page.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| gallery_title(&names));
+            let noun = if files.len() == 1 { "file" } else { "files" };
+            (title, format!("{} {noun} \u{b7} {}", files.len(), format_size(total)))
         }
         Kind::File | Kind::Text => {
             let file = files.first().cloned().unwrap_or_default();
@@ -364,41 +366,51 @@ pub fn head_for(page: &Page) -> (String, String) {
     (title, meta)
 }
 
-/// The page's data as JSON, with the fields in `buildPage`'s order.
+/// What a gallery without a title of its own is called: "<first> +N", or
+/// the only file's name.
+pub fn gallery_title(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
+    }
+}
+
 /// The MIME type without parameters (`text/plain; charset=utf-8` ->
 /// `text/plain`), as the page data and the encrypted metadata carry it.
 pub fn bare_mime(content_type: &str) -> String {
     content_type.split(';').next().unwrap_or("").trim().to_string()
 }
 
+/// A file's `files[]` entry.
+fn file_json(file: &PageFile) -> String {
+    let mut entry = format!(
+        "{{\"name\":{},\"url\":{},\"size\":{},\"type\":{},\"thumb\":{}",
+        json(&file.name),
+        json(&file.url),
+        file.size,
+        json(&bare_mime(&file.mime_type)),
+        json(&file.thumb)
+    );
+    if !file.captions.is_empty() {
+        entry.push_str(&format!(",\"captions\":{}", json(&file.captions)));
+    }
+    if let Some(chapters) = &file.chapters {
+        entry.push_str(&format!(",\"chapters\":{}", json(chapters)));
+    }
+    if let Some(note) = file.note.as_deref().filter(|note| !note.is_empty()) {
+        entry.push_str(&format!(",\"note\":{}", json(&cut_note(note))));
+    }
+    entry.push('}');
+    entry
+}
+
+/// The page's data as JSON, with the fields in `buildPage`'s order.
 pub fn data_json(page: &Page) -> String {
     let lang = if page.lang.is_empty() { "en" } else { page.lang.as_str() };
     let mut out = format!("{{\"v\":1,\"kind\":{},\"lang\":{},\"created\":{},\"expires\":{}", json(&page.kind), json(lang), json(&page.created), json(&page.expires));
     if let Some(files) = &page.files {
-        let files: Vec<String> = files
-            .iter()
-            .map(|file| {
-                let mut entry = format!(
-                    "{{\"name\":{},\"url\":{},\"size\":{},\"type\":{},\"thumb\":{}",
-                    json(&file.name),
-                    json(&file.url),
-                    file.size,
-                    json(&bare_mime(&file.mime_type)),
-                    json(&file.thumb)
-                );
-                if !file.captions.is_empty() {
-                    entry.push_str(&format!(",\"captions\":{}", json(&file.captions)));
-                }
-                if let Some(chapters) = &file.chapters {
-                    entry.push_str(&format!(",\"chapters\":{}", json(chapters)));
-                }
-                if let Some(note) = file.note.as_deref().filter(|note| !note.is_empty()) {
-                    entry.push_str(&format!(",\"note\":{}", json(&cut_note(note))));
-                }
-                entry.push('}');
-                entry
-            })
-            .collect();
+        let files: Vec<String> = files.iter().map(file_json).collect();
         out.push_str(&format!(",\"files\":[{}]", files.join(",")));
     }
     if page.kind == Kind::Text {
@@ -490,33 +502,11 @@ impl Page {
         })
     }
 
-    /// The file at `url` (compared without query), if the page shows it.
-    pub fn file_mut(&mut self, url: &str) -> Option<&mut PageFile> {
-        let path = url_path(url).to_string();
-        self.files.as_mut()?.iter_mut().find(|file| url_path(&file.url) == path)
-    }
-
     /// The file uploaded at `key` (its link, public or presigned, ends
     /// with the key), if the page shows it.
     pub fn file_for_key_mut(&mut self, key: &str) -> Option<&mut PageFile> {
         let suffix = format!("/{}", crate::output::encode_key_path(key));
         self.files.as_mut()?.iter_mut().find(|file| url_path(&file.url).ends_with(&suffix))
-    }
-
-    /// Edit Gallery writes the page again from its records: what only the
-    /// page knew (part 8's title, steps and notes; part 6's captions and
-    /// chapters) is taken over from the old page's data, file by file.
-    pub fn carry_over(&mut self, old: &serde_json::Value) {
-        let Some(previous) = Page::from_data(old) else { return };
-        self.title = previous.title;
-        self.steps = previous.steps;
-        for file in previous.files.unwrap_or_default() {
-            if let Some(now) = self.file_mut(&file.url) {
-                now.captions = file.captions;
-                now.chapters = file.chapters;
-                now.note = file.note;
-            }
-        }
     }
 }
 
@@ -526,13 +516,26 @@ impl Page {
 /// first three, and the data comes last). Replaced literally (unlike JS's
 /// `String.replace` with a string, which would expand `$&` in a title).
 pub fn build_page(page: &Page) -> String {
+    build_with_data(page, &data_json(page))
+}
+
+/// The same with data that's already JSON (`gallery::GalleryPage`).
+fn build_with_data(page: &Page, data: &str) -> String {
     let (title, meta) = head_for(page);
     let lang = if page.lang.is_empty() { "en" } else { page.lang.as_str() };
     TEMPLATE
         .replacen("{{LANG}}", &escape_html(lang), 1)
         .replacen("{{TITLE}}", &escape_html(&title), 1)
         .replacen("{{META}}", &meta, 1)
-        .replacen("{{DATA}}", &escape_json(&data_json(page)), 1)
+        .replacen("{{DATA}}", &escape_json(data), 1)
+}
+
+/// The data (`{{DATA}}`, still JSON) in a page's HTML.
+pub fn data_text(html: &str) -> Option<&str> {
+    let start = html.find("<script id=\"aktar-data\"")?;
+    let open = start + html[start..].find('>')? + 1;
+    let end = open + html[open..].find("</script>")?;
+    Some(&html[open..end])
 }
 
 // MARK: - What gets a page, and where
@@ -546,6 +549,10 @@ pub fn page_key(file_key: &str) -> String {
 /// A gallery's page, next to the first file that made it.
 pub fn gallery_key(first_file_key: &str) -> String {
     format!("{first_file_key}.gallery.html")
+}
+
+pub fn is_gallery_key(page_key: &str) -> bool {
+    page_key.ends_with(".gallery.html")
 }
 
 /// Where Close Link keeps the real page while the link is closed.
@@ -896,20 +903,10 @@ mod tests {
         let mut plain = Page::new(Kind::Gallery, "en", 0);
         plain.files = Some(vec![file("a.png", 1, "image/png", None)]);
         assert!(!data_json(&plain).contains("note") && !data_json(&plain).contains("steps") && !data_json(&plain).contains("title"));
-        assert_eq!(head_for(&plain).0, "a.png +0");
-
-        // Edit Gallery: the new order keeps what only the page knew.
-        let mut edited = Page::new(Kind::Gallery, "en", 0);
-        edited.files = Some(vec![
-            file("Screenshot 3.png", 7, "image/png", None),
-            PageFile { url: "https://cdn.example.com/1.png?X-Amz-Signature=2".into(), ..file("Screenshot 1.png", 123, "image/png", None) },
-        ]);
-        edited.carry_over(&data);
-        assert_eq!(edited.title.as_deref(), Some("Steps 8 Dec 2026"));
-        assert!(edited.steps);
-        let files = edited.files.as_ref().unwrap();
-        assert_eq!(files[1].note.as_deref(), Some("Open Settings\nthen <General>"));
-        assert_eq!(files[0].note, None);
+        // One file (the others were deleted): its name alone.
+        assert_eq!(head_for(&plain).0, "a.png");
+        assert_eq!(gallery_title(&["a.png".into(), "b.jpg".into(), "c.gif".into()]), "a.png +2");
+        assert!(head_for(&plain).1.contains("content=\"1 file \u{b7} 1 B\""));
         assert_eq!(Page::from_data(&serde_json::json!({ "kind": "text", "files": [] })), None);
     }
 
