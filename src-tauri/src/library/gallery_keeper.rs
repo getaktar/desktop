@@ -257,6 +257,50 @@ impl GalleryKeeper {
         making
     }
 
+    /// Uploads in the trash are about to be deleted for good: the keys of
+    /// the gallery pages there that go with them. A page goes with the last
+    /// upload whose link opens it. Until then it stays, next to the one of
+    /// those that was deleted last, where a restore looks for it, and
+    /// without these.
+    pub async fn pages_leaving(&self, around: &impl Surroundings, records: &[UploadRecord], storage: &Backend) -> Result<Vec<String>, StorageError> {
+        let history = around.history();
+        let is_leaving = |record: &UploadRecord| records.iter().any(|other| other.id == record.id);
+        let galleries: HashSet<GalleryId> = records.iter().filter_map(UploadRecord::own_gallery).collect();
+        let mut gone = Vec::new();
+        for id in galleries {
+            let _alone = self.alone(&id.destination_id, &id.page_key).await;
+            let in_trash: Vec<UploadRecord> = history.trashed_of_gallery(&id).into_iter().filter(|record| record.own_gallery().as_ref() == Some(&id)).collect();
+            let folder = |record: &UploadRecord| crate::trash::entry(record.trash_key.as_deref()?).map(|entry| entry.deleted_on);
+            let staying: HashSet<_> = in_trash.iter().filter(|record| !is_leaving(record)).filter_map(folder).collect();
+            let is_opened = !staying.is_empty() || !history.with_page(&id.destination_id, &id.page_key).is_empty();
+            let days: HashSet<_> = in_trash.iter().filter_map(folder).collect();
+            for day in days {
+                for key in [id.page_key.clone(), share_page::closed_key(&id.page_key)] {
+                    let trashed = crate::trash::key_on(&key, day);
+                    if !storage.object_exists(&trashed).await? {
+                        continue;
+                    }
+                    if !is_opened {
+                        gone.push(trashed);
+                        continue;
+                    }
+                    let Some(next) = staying.get(&day).or_else(|| staying.iter().max()) else { continue };
+                    let target = crate::trash::key_on(&key, *next);
+                    let is_written = write_without(around, &id, records, (&trashed, &target), storage).await?;
+                    if target == trashed {
+                        continue;
+                    }
+                    if is_written {
+                        storage.delete(&trashed).await?;
+                    } else {
+                        crate::trash::move_key(storage, &trashed, &target).await?;
+                    }
+                }
+            }
+        }
+        Ok(gone)
+    }
+
     async fn update(&self, around: &impl Surroundings, changes: Vec<Change>) {
         let changes = {
             let mut waiting = self.waiting.lock().unwrap();
@@ -408,15 +452,7 @@ async fn write(around: &impl Surroundings, id: &GalleryId, work: &Work) -> Resul
     let Some(mut page) = page.filter(|page| !page.is_expired(crate::util::now_millis())) else { return Ok(()) };
 
     let old = page.entries.clone();
-    let places = away
-        .iter()
-        .chain(&back)
-        .filter_map(|record| {
-            let place = history.gallery_place(&record.id, id)?;
-            Some(Away { entry: Fields::read(place.entry.as_deref()?)?, record: record.id.clone(), place: place.index? })
-        })
-        .collect();
-    let mut files = GalleryFiles::new(&old, places);
+    let mut files = GalleryFiles::new(&old, places_of(history, away.iter().chain(&back), id));
     for file in &work.lost {
         let record = file.trashed_at.and_then(|_| holder(history, file, id, shared.as_ref()));
         files.take(&file.addresses, record);
@@ -509,6 +545,44 @@ async fn read(key: &str, storage: &Backend) -> Result<Option<GalleryPage>, Stora
         Some(page) => Ok(Some(page)),
         None => Err(StorageError::Unknown(format!("{key} isn't a gallery page this version can read."))),
     }
+}
+
+/// The places uploads keep in a gallery.
+fn places_of<'a>(history: &History, records: impl Iterator<Item = &'a UploadRecord>, id: &GalleryId) -> Vec<Away> {
+    records
+        .filter_map(|record| {
+            let place = history.gallery_place(&record.id, id)?;
+            Some(Away { entry: Fields::read(place.entry.as_deref()?)?, record: record.id.clone(), place: place.index? })
+        })
+        .collect()
+}
+
+/// A gallery's page in the trash, written from one key to another without
+/// the files that are there with it: they keep their places instead, as ones
+/// deleted before the page went. False, with nothing written, when it lists
+/// none of `leaving` or isn't a gallery (the one Close Link leaves at the
+/// link).
+async fn write_without(around: &impl Surroundings, id: &GalleryId, leaving: &[UploadRecord], (from, to): (&str, &str), storage: &Backend) -> Result<bool, StorageError> {
+    let history = around.history();
+    let Some((html, _)) = storage.get_small(from, MAX_PAGE_BYTES).await? else { return Ok(false) };
+    let Some(mut page) = GalleryPage::read(&String::from_utf8_lossy(&html)) else { return Ok(false) };
+    // The ones that stay first: a file can have several history entries.
+    let (going, staying): (Vec<_>, Vec<_>) = history.trashed_of_gallery(id).into_iter().partition(|record| leaving.iter().any(|other| other.id == record.id));
+    let mut files = GalleryFiles::new(&page.entries, places_of(history, staying.iter().chain(&going), id));
+    if !going.iter().any(|record| files.shows(&addresses_of(around, record))) {
+        return Ok(false);
+    }
+    for record in staying.iter().chain(&going) {
+        files.take(&addresses_of(around, record), Some(&record.id));
+    }
+    page.entries = files.shown();
+    storage.put_page(to, page.html()).await?;
+    for (index, item) in files.items().iter().enumerate().filter(|(_, item)| item.is_away) {
+        if let Some(record) = &item.record {
+            history.set_gallery_place(record, id, Some(GalleryPlace { gallery: id.clone(), index: Some(index), entry: Some(item.entry.json()), closed: false }));
+        }
+    }
+    Ok(true)
 }
 
 /// The gallery of an upload group goes with the last upload whose link
@@ -644,7 +718,14 @@ fn addresses_of_key(key: &str, destination: &DestinationConfig) -> HashSet<Strin
 
 /// What a page may link an upload's file by.
 pub(super) fn addresses_of(around: &impl Surroundings, record: &UploadRecord) -> HashSet<String> {
-    let mut addresses = around.destination(&record.destination_id).map(|destination| addresses_of_key(&record.object_key, &destination)).unwrap_or_default();
+    match around.destination(&record.destination_id) {
+        Some(destination) => addresses_on(&destination, record),
+        None => address(&record.public_url).into_iter().collect(),
+    }
+}
+
+pub(super) fn addresses_on(destination: &DestinationConfig, record: &UploadRecord) -> HashSet<String> {
+    let mut addresses = addresses_of_key(&record.object_key, destination);
     addresses.extend(address(&record.public_url));
     addresses
 }
@@ -932,6 +1013,19 @@ mod tests {
             self.restore_to(record, &record.object_key).await;
         }
 
+        /// The way `trash::delete_for_good` does it.
+        async fn delete_for_good(&self, records: &[&UploadRecord]) {
+            let records: Vec<UploadRecord> = records.iter().map(|record| self.history.get(&record.id).unwrap()).collect();
+            let pages = self.keeper.pages_leaving(self, &records, &self.bucket()).await.unwrap();
+            for key in records.iter().filter_map(|record| record.trash_key.clone()).chain(pages) {
+                self.bucket().delete(&key).await.unwrap();
+            }
+            self.history.close_gallery_gaps(&records);
+            for record in &records {
+                self.history.delete(&record.id);
+            }
+        }
+
         /// A restore while the group's page can't be written.
         async fn restore_without_page(&self, record: &UploadRecord) {
             let part = self.folder.join(format!(".{PAGE}.aktar-part"));
@@ -1191,6 +1285,34 @@ mod tests {
         around.restore(&records[2]).await;
         around.restore(&records[1]).await;
         assert_eq!(around.names(PAGE).unwrap(), "a.png b.png c.png");
+    }
+
+    #[tokio::test]
+    async fn a_page_in_the_trash_stays_until_its_last_file_is_deleted_for_good() {
+        let (monday, thursday) = (CREATED, CREATED + 3 * DAY);
+        // The page is named after the first file, and goes to the trash with
+        // the last one deleted: here both are the one that leaves first.
+        for days in [[monday, monday, monday], [thursday, monday, monday]] {
+            let around = Around::new();
+            let records = around.gallery(&["a.png", "b.png", "c.png"]);
+            for index in [1, 2, 0] {
+                around.trash_at(&records[index], days[index]).await;
+            }
+            around.delete_for_good(&[&records[0]]).await;
+            assert_eq!(around.names(&crate::trash::key_for(PAGE, monday)).unwrap(), "", "it went there with a.png alone");
+            around.restore(&records[2]).await;
+            assert_eq!(around.names(PAGE).unwrap(), "c.png");
+            around.restore(&records[1]).await;
+            assert_eq!(around.names(PAGE).unwrap(), "b.png c.png");
+
+            for record in &records[1..] {
+                around.trash_at(record, monday).await;
+            }
+            around.delete_for_good(&[&records[1], &records[2]]).await;
+            for day in [monday, thursday] {
+                assert_eq!(around.text(&crate::trash::key_for(PAGE, day)), None, "gone with the last of them");
+            }
+        }
     }
 
     #[tokio::test]

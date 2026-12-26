@@ -87,9 +87,14 @@ pub fn key_for(original_key: &str, deleted_at: i64) -> String {
     format!("{PREFIX}{}/{original_key}", day_name(deleted_at))
 }
 
+/// In the folder of a day.
+pub fn key_on(original_key: &str, day: NaiveDate) -> String {
+    format!("{PREFIX}{}/{original_key}", day.format("%Y-%m-%d"))
+}
+
 /// The same delete's folder for another key (a file's share page).
 pub fn key_besides(original_key: &str, trash_key: &str) -> Option<String> {
-    entry(trash_key).map(|entry| format!("{PREFIX}{}/{original_key}", entry.deleted_on.format("%Y-%m-%d")))
+    entry(trash_key).map(|entry| key_on(original_key, entry.deleted_on))
 }
 
 pub fn entry(trash_key: &str) -> Option<Entry> {
@@ -133,16 +138,18 @@ pub fn candidate(key: &str, number: u32) -> String {
     }
 }
 
-/// Whether `key` is one of the share pages that go with the file at
-/// `file_key` in the trash: `<file>.html`, `<file>.gallery.html` and their
-/// `.closed` copies.
+/// Whether `key` leaves the trash for good with the file at `file_key`: its
+/// share page (`<file>.html`), that one's `.closed` copy and its captions.
+/// Not a gallery's page: that's its whole group's, whichever file it's named
+/// after (`GalleryKeeper::pages_leaving`).
 pub fn is_companion(key: &str, file_key: &str) -> bool {
-    key.strip_prefix(file_key).is_some_and(|suffix| PAGE_SUFFIXES.contains(&suffix))
+    key.strip_prefix(file_key).is_some_and(|suffix| PAGE_SUFFIXES.contains(&suffix) && !suffix.starts_with(".gallery."))
 }
 
 /// What the Trash view lists: everything but the pages of files that are
-/// listed too, newest delete first, with each one's size.
-pub fn listed(objects: &[BucketObject]) -> Vec<(Entry, i64)> {
+/// listed too, newest delete first, with each one's size. `galleries`: the
+/// page keys of the galleries that files in the trash open.
+pub fn listed(objects: &[BucketObject], galleries: &HashSet<String>) -> Vec<(Entry, i64)> {
     let keys: HashSet<&str> = objects.iter().map(|object| object.key.as_str()).collect();
     let mut items: Vec<(Entry, i64)> = objects
         .iter()
@@ -152,6 +159,7 @@ pub fn listed(objects: &[BucketObject]) -> Vec<(Entry, i64)> {
                 .any(|suffix| object.key.strip_suffix(suffix).is_some_and(|file| keys.contains(file)))
         })
         .filter_map(|object| entry(&object.key).map(|entry| (entry, object.size)))
+        .filter(|(entry, _)| !galleries.iter().any(|page| entry.original_key == *page || entry.original_key == crate::share_page::closed_key(page)))
         .collect();
     items.sort_by(|(a, _), (b, _)| b.deleted_on.cmp(&a.deleted_on).then_with(|| a.trash_key.cmp(&b.trash_key)));
     items
@@ -350,7 +358,8 @@ pub async fn groups(core: &SharedCore) -> Vec<TrashGroup> {
                 let trashed = core.history.trashed(&destination.id);
                 let deleted_at = deleted_times(&trashed);
                 group.all_keys = objects.iter().map(|object| object.key.clone()).collect();
-                group.items = listed(&objects)
+                let galleries = trashed.iter().filter_map(UploadRecord::own_gallery).map(|gallery| gallery.page_key).collect();
+                group.items = listed(&objects, &galleries)
                     .into_iter()
                     .map(|(entry, size)| TrashItem {
                         companions: group.all_keys.iter().filter(|key| is_companion(key, &entry.trash_key)).cloned().collect(),
@@ -438,16 +447,20 @@ pub async fn restore(core: &SharedCore, destination_id: &str, trash_key: &str, k
 }
 
 /// Delete for Good and Empty Trash: the objects (pages included, as the
-/// view sends them) and their history entries. Only keys in the trash.
+/// view sends them) and their history entries. A gallery's page goes with
+/// the last of its uploads. Only keys in the trash.
 pub async fn delete_for_good(core: &SharedCore, destination_id: &str, keys: Vec<String>) -> Result<(), String> {
     let keys: Vec<String> = keys.into_iter().filter(|key| is_trash_key(key)).collect();
     if keys.is_empty() {
         return Ok(());
     }
     let (destination, storage) = storage_for(core, destination_id)?;
-    storage.delete_many(&keys).await.map_err(|error| error.to_string())?;
     let gone: HashSet<&str> = keys.iter().map(String::as_str).collect();
     let records: Vec<UploadRecord> = core.history.trashed(&destination.id).into_iter().filter(|record| record.trash_key.as_deref().is_some_and(|key| gone.contains(key))).collect();
+    let mut pages = core.galleries.pages_leaving(core, &records, &storage).await.map_err(|error| error.to_string())?;
+    pages.retain(|page| !gone.contains(page.as_str()));
+    let all: Vec<String> = keys.iter().cloned().chain(pages).collect();
+    storage.delete_many(&all).await.map_err(|error| error.to_string())?;
     core.history.close_gallery_gaps(&records);
     for record in &records {
         crate::short_links::clean_up_after_file_deleted(core, &record.id, Some(&destination), &record.local_filename);
@@ -666,9 +679,15 @@ mod tests {
             object(".aktar-trash/2026-12-03/page.html", 2),
             object(".aktar-trash/odd/c.txt", 2),
         ];
-        let originals: Vec<String> = listed(&objects).into_iter().map(|(entry, _)| entry.original_key).collect();
+        let originals: Vec<String> = listed(&objects, &HashSet::new()).into_iter().map(|(entry, _)| entry.original_key).collect();
         assert_eq!(originals, ["b.txt", "page.html", "a.png"]);
-        assert!(is_companion(".aktar-trash/x/a.png.gallery.html", ".aktar-trash/x/a.png"));
+        assert!(is_companion(".aktar-trash/x/a.png.html", ".aktar-trash/x/a.png"));
+        assert!(!is_companion(".aktar-trash/x/a.png.gallery.html", ".aktar-trash/x/a.png"), "its whole group's");
+        // The first file of a group is gone for good: the page the others
+        // open isn't a file of its own.
+        let group = ["b.png", "a.png.gallery.html", "a.png.gallery.html.closed", "c.png.gallery.html"].map(|name| object(&format!(".aktar-trash/2026-12-01/{name}"), 1));
+        let originals: Vec<String> = listed(&group, &HashSet::from(["a.png.gallery.html".to_string()])).into_iter().map(|(entry, _)| entry.original_key).collect();
+        assert_eq!(originals, ["b.png", "c.png.gallery.html"]);
         assert!(!is_companion(".aktar-trash/x/a.png.txt", ".aktar-trash/x/a.png"));
         // A video's captions (docs/local-transcripts.md) go with it.
         assert!(is_companion(".aktar-trash/x/a.mp4.vtt", ".aktar-trash/x/a.mp4"));

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting one file of a group for good from the Trash no longer deletes the
+  gallery page the group's other files share. It goes with the last of them.
+- Edit Gallery lists every upload on the page, also earlier uploads that a group
+  sent from a Mac reused. They were missing, and saving took them off the page.
+  When the page can't be read, the editor says so instead of opening without
+  them.
+
 ## [0.31.0] - 2026-12-25
 
 ### Changed

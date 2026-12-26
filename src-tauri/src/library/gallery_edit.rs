@@ -9,11 +9,14 @@
 //! library, `store::Gallery`, whose records don't know it) and one made at
 //! upload (the records that share one `.gallery.html` page key).
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::bulk::{self, Action, Facts};
 use super::{events, gallery_keeper};
 use crate::core::SharedCore;
+use crate::destinations::DestinationConfig;
 use crate::history::{GalleryId, UploadRecord};
 use crate::share_page::gallery::{Found, GalleryPage};
 use crate::share_page::{closed_key, Kind, Page};
@@ -76,20 +79,32 @@ pub fn page_data(html: &str) -> Option<serde_json::Value> {
     serde_json::from_str(crate::share_page::data_text(html)?).ok()
 }
 
-/// The order of a gallery made at upload, as its page lists the files:
-/// each `files[].url` (public or presigned, query left out) ends with its
-/// record's key. Records the page doesn't list follow, oldest first.
-pub fn page_order(urls: &[String], records: &[UploadRecord]) -> Vec<String> {
-    let mut left: Vec<&UploadRecord> = records.iter().collect();
-    let mut order = Vec::new();
-    for url in urls {
-        let path = url.split(['?', '#']).next().unwrap_or_default();
-        if let Some(index) = left.iter().position(|record| path.ends_with(&format!("/{}", crate::output::encode_key_path(&record.object_key)))) {
-            order.push(left.remove(index).id.clone());
+/// The uploads a page lists, in its order, each file found by its address.
+/// A group's page can also list uploads it reused, whose link opens a page
+/// of their own or the file, so every upload of the destination counts; of
+/// several with the same file, the first given.
+fn listed_on(page: &GalleryPage, records: &[UploadRecord], destination: &DestinationConfig) -> Vec<String> {
+    let mut at: HashMap<String, Vec<&str>> = HashMap::new();
+    for record in records {
+        for address in gallery_keeper::addresses_on(destination, record) {
+            at.entry(address).or_default().push(&record.id);
         }
     }
-    order.extend(left.into_iter().map(|record| record.id.clone()));
-    order
+    let mut listed: Vec<String> = Vec::new();
+    for entry in &page.entries {
+        let found = entry.address().and_then(|address| at.get(&address)?.iter().find(|id| !listed.iter().any(|other| other == *id)).copied());
+        listed.extend(found.map(str::to_string));
+    }
+    listed
+}
+
+/// The uploads whose link opens the page at `page_key`, then the
+/// destination's others, newest first.
+fn uploads_for(core: &SharedCore, destination_id: &str, page_key: &str) -> Vec<UploadRecord> {
+    let mut records = core.history.with_page(destination_id, page_key);
+    let others = core.history.all().into_iter().filter(|record| record.destination_id == destination_id && record.share_page_key.as_deref() != Some(page_key));
+    records.extend(others);
+    records
 }
 
 /// The ids kept for the new page, in order: known, not repeated, at most
@@ -116,13 +131,15 @@ pub async fn load(core: &SharedCore, target: &GalleryTarget) -> Result<GalleryEd
     // history entry.
     let mut member_ids: Vec<String> = gallery.member_ids.iter().filter(|id| core.history.get_listed(id).is_some()).cloned().collect();
     if let GalleryTarget::Upload { destination_id, page_key } = target {
-        // In the page's order, read from the page itself.
-        let records = core.history.with_page(destination_id, page_key);
-        let page = match bulk::storage_for(core, destination_id) {
-            Ok((_, storage)) => current_page(&storage, page_key, gallery.closed).await.ok().and_then(|(page, _)| page),
-            Err(_) => None,
-        };
-        member_ids = page_order(&page.map(|page| page.texts("url")).unwrap_or_default(), &records);
+        // As the page itself has them; the ones it doesn't list follow. When
+        // it can't be read, nor could Save: without it, the files only the
+        // page knows of would be missing here, and gone after Save.
+        let (host, storage) = bulk::storage_for(core, destination_id)?;
+        let (page, _) = current_page(&storage, page_key, gallery.closed).await?;
+        let mut listed = page.map(|page| listed_on(&page, &uploads_for(core, destination_id, page_key), &host)).unwrap_or_default();
+        member_ids.retain(|id| !listed.contains(id));
+        listed.append(&mut member_ids);
+        member_ids = listed;
     }
     let candidate_ids = core
         .history
@@ -190,21 +207,11 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
     let _making = core.galleries.making(page, ids.iter().cloned()).await;
     let mut gallery = current(core, target)?;
     let (host, storage) = bulk::storage_for(core, &gallery.destination_id)?;
-    // A limited file never goes on the page, a member from before included,
-    // nor one deleted while the dialog was open.
-    let records: Vec<UploadRecord> = cleaned_ids(&ids, |id| {
-        core.history.get_listed(id).is_some_and(|record| {
-            !crate::edge::links::is_limited_key(&record.object_key) && (gallery.member_ids.iter().any(|member| member == id) || can_join(core, target, &gallery.destination_id, &record))
-        })
-    })
-    .iter()
-    .filter_map(|id| core.history.get(id))
-    .collect();
     let now = crate::util::now_millis();
     let lang = crate::i18n::current();
     // Nothing to keep when no file is left, or when none was before.
     let mut old = None;
-    if !records.is_empty() && !gallery.member_ids.is_empty() {
+    if ids.iter().any(|id| core.history.get_listed(id).is_some()) && !gallery.member_ids.is_empty() {
         let (page, closed) = current_page(&storage, &gallery.page_key, gallery.closed).await?;
         if closed != gallery.closed {
             match target {
@@ -214,6 +221,24 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
         }
         (old, gallery.closed) = (page, closed);
     }
+    // Uploads the page lists without being where their link goes: a group's
+    // reused ones.
+    let mut listed = match (target, &old) {
+        (GalleryTarget::Upload { destination_id, page_key }, Some(page)) => listed_on(page, &uploads_for(core, destination_id, page_key), &host),
+        _ => Vec::new(),
+    };
+    listed.retain(|id| !gallery.member_ids.contains(id));
+    // A limited file never goes on the page, a member from before included,
+    // nor one deleted while the dialog was open.
+    let records: Vec<UploadRecord> = cleaned_ids(&ids, |id| {
+        core.history.get_listed(id).is_some_and(|record| {
+            let was_there = gallery.member_ids.iter().chain(&listed).any(|member| member == id);
+            !crate::edge::links::is_limited_key(&record.object_key) && (was_there || can_join(core, target, &gallery.destination_id, &record))
+        })
+    })
+    .iter()
+    .filter_map(|id| core.history.get(id))
+    .collect();
     let aside = closed_key(&gallery.page_key);
     let old_names = old.as_ref().map(|page| page.texts("name")).unwrap_or_default();
     if records.is_empty() {
@@ -256,14 +281,15 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
         }
         GalleryTarget::Upload { destination_id, page_key } => {
             let removed: Vec<String> = gallery.member_ids.iter().filter(|id| !new_ids.contains(id)).cloned().collect();
-            let added: Vec<String> = new_ids.iter().filter(|id| !gallery.member_ids.contains(id)).cloned().collect();
+            // A reused one keeps its own link.
+            let added: Vec<String> = new_ids.iter().filter(|id| !gallery.member_ids.contains(id) && !listed.contains(id)).cloned().collect();
             core.history.clear_share_page(&removed);
             core.history.set_share_page(&added, page_key);
             if gallery.closed && !added.is_empty() {
                 core.history.set_page_closed(destination_id, page_key, true);
             }
             let page = GalleryId { destination_id: destination_id.clone(), page_key: page_key.clone() };
-            for id in &removed {
+            for id in removed.iter().chain(listed.iter().filter(|id| !new_ids.contains(id))) {
                 core.history.set_gallery_place(id, &page, None);
             }
             for record in new_ids.iter().filter_map(|id| core.history.get(id)) {
@@ -281,7 +307,7 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
 mod tests {
     use super::*;
 
-    fn destination(endpoint: &str, public_base_url: &str) -> crate::destinations::DestinationConfig {
+    fn destination(endpoint: &str, public_base_url: &str) -> DestinationConfig {
         serde_json::from_value(serde_json::json!({
             "id": "D", "name": "Files", "preset": "amazonS3", "endpoint": endpoint, "region": "us-east-1", "bucket": "b",
             "publicBaseURL": public_base_url, "objectPathTemplate": "{filename}.{ext}", "forcePathStyle": true
@@ -373,16 +399,26 @@ mod tests {
     }
 
     #[test]
-    fn orders_members_as_the_page_lists_them() {
-        let records = vec![record("A", "2026/12/a b.png", 1), record("B", "2026/12/b.png", 2), record("C", "2026/12/c.png", 3)];
-        let urls = vec![
+    fn finds_the_uploads_a_page_lists() {
+        let destination = destination("https://s3.example.com", "https://cdn.example.com");
+        let mut reused = record("R", "old/b.png", 0);
+        reused.share_page_key = Some("old/b.png.html".into());
+        let records = vec![record("A", "2026/12/a b.png", 1), record("B", "b.png", 2), record("C", "2026/12/c.png", 3), reused, record("C2", "2026/12/c.png", 4)];
+        let page = |urls: &[&str]| {
+            let mut page = Page::new(Kind::Gallery, "en", 0);
+            page.files = Some(urls.iter().map(|url| crate::share_page::PageFile { url: url.to_string(), ..Default::default() }).collect());
+            GalleryPage::new(page).unwrap()
+        };
+        let urls = [
             // Presigned path-style, then public with a space encoded.
-            "https://s3.example.com/b/2026/12/c.png?X-Amz-Signature=1".to_string(),
-            "https://cdn.example.com/2026/12/a%20b.png".to_string(),
-            "https://cdn.example.com/2026/12/gone.png".to_string(),
+            "https://s3.example.com/b/2026/12/c.png?X-Amz-Signature=1",
+            "https://cdn.example.com/2026/12/a%20b.png",
+            "https://cdn.example.com/2026/12/gone.png",
+            // One the group reused, and not `b.png`.
+            "https://cdn.example.com/old/b.png",
         ];
-        assert_eq!(page_order(&urls, &records), ["C", "A", "B"]);
-        assert_eq!(page_order(&[], &records), ["A", "B", "C"]);
+        assert_eq!(listed_on(&page(&urls), &records, &destination), ["C", "A", "R"]);
+        assert!(listed_on(&page(&[]), &records, &destination).is_empty());
     }
 
     #[test]
