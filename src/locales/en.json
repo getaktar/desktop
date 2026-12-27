@@ -3428,5 +3428,12 @@
   "“{0}” stopped the upload: {1}": "“{0}” stopped the upload: {1}",
   "“{0}” was added.": "“{0}” was added.",
   "“{0}” was updated.": "“{0}” was updated.",
-  "← → to move · Space for full screen": "← → to move · Space for full screen"
+  "← → to move · Space for full screen": "← → to move · Space for full screen",
+  "New Note": "New Note",
+  "Start a new note?": "Start a new note?",
+  "What you wrote since the note was last shared will be lost.": "What you wrote since the note was last shared will be lost.",
+  "Discard Changes": "Discard Changes",
+  "A shared note keeps its name, so its link stays the same.": "A shared note keeps its name, so its link stays the same.",
+  "The note couldn’t be saved for its upload.": "The note couldn’t be saved for its upload.",
+  "New Note…": "New Note…"
 }

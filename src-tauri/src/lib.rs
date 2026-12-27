@@ -58,6 +58,7 @@ mod screen_read;
 mod upload_providers;
 mod sensitive;
 mod settings;
+mod note;
 mod share_once;
 mod share_page;
 mod sharex;
@@ -238,6 +239,8 @@ pub fn run() {
             commands::list_requests,
             commands::create_request,
             commands::share_once,
+            commands::share_note,
+            commands::shared_note,
             commands::take_share_once_request,
             commands::clipboard_text,
             commands::has_virus_total_key,

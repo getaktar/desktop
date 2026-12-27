@@ -687,6 +687,35 @@ fn holds_a_large_deletion_for_confirmation() {
 }
 
 #[test]
+fn a_large_deletion_that_arrives_bit_by_bit_is_held() {
+    let mut setup = Setup::new(deleting);
+    let paths: Vec<PathBuf> = (0..14).map(|index| setup.uploaded(&format!("{index:02}.png"), b"png")).collect();
+    // One file a second: the first ones' grace period is over before the
+    // last ones are gone.
+    for path in &paths {
+        std::fs::remove_file(path).unwrap();
+        setup.hint(path);
+        setup.run(1);
+    }
+    setup.run(15);
+    // Held from the tenth on, the ones still waiting included.
+    let deleted = setup.deleted().len();
+    assert!(deleted < 10, "{deleted}");
+    assert_eq!(setup.status().awaiting_delete_confirmation, 14 - deleted);
+
+    // Far apart, they're separate deletions.
+    let mut slow = Setup::new(deleting);
+    let paths: Vec<PathBuf> = (0..12).map(|index| slow.uploaded(&format!("{index:02}.png"), b"png")).collect();
+    for path in &paths {
+        std::fs::remove_file(path).unwrap();
+        slow.hint(path);
+        slow.run(12);
+    }
+    assert_eq!(slow.status().awaiting_delete_confirmation, 0);
+    assert_eq!(slow.deleted().len(), 12);
+}
+
+#[test]
 fn never_deletes_shared_or_reused_objects() {
     let mut setup = Setup::new(deleting);
     let id = setup.folder().id;

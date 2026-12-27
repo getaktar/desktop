@@ -557,9 +557,10 @@ function AppRow({
   const { t } = useI18n();
   const items: MenuEntry[] = [
     ...(canRequestFiles ? [{ label: t("Request Files…"), onClick: () => onRequestFiles?.() }] : []),
+    ...(showsMore ? [{ label: t("New Note…"), onClick: () => void api.openWindow("note") }] : []),
     ...(canShareTextOnce ? [{ label: t("Share Text Once…"), onClick: () => onShareTextOnce?.() }] : []),
     ...(canUploadLimited ? [{ label: t("Upload with a Download Limit…"), onClick: () => onUploadLimited?.() }] : []),
-    ...(canRequestFiles || canShareTextOnce || canUploadLimited ? (["divider"] as MenuEntry[]) : []),
+    ...(showsMore || canRequestFiles || canShareTextOnce || canUploadLimited ? (["divider"] as MenuEntry[]) : []),
     { label: t("Copy Text from Screen…"), onClick: () => void api.copyTextFromScreen() },
     { label: t("Read QR Code…"), onClick: () => void api.readQrCode() },
   ];

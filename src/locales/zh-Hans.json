@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "“{0}”停止了上传：{1}",
   "“{0}” was added.": "已添加“{0}”。",
   "“{0}” was updated.": "已更新“{0}”。",
-  "← → to move · Space for full screen": "← → 切换 · 空格键全屏"
+  "← → to move · Space for full screen": "← → 切换 · 空格键全屏",
+  "New Note": "新建笔记",
+  "Start a new note?": "要新建笔记吗？",
+  "What you wrote since the note was last shared will be lost.": "上次分享笔记之后写的内容将会丢失。",
+  "Discard Changes": "放弃更改",
+  "A shared note keeps its name, so its link stays the same.": "已分享的笔记会保留名称，这样链接就不会变。",
+  "The note couldn’t be saved for its upload.": "无法保存要上传的笔记。",
+  "New Note…": "新建笔记…"
 }

@@ -19,7 +19,7 @@ name = "aktar_sftp_core"
 # russh's default crypto is aws-lc-rs, which needs CMake and NASM on
 # Windows, so it's ring here; "rsa" keeps RSA keys (pure Rust). No zlib
 # compression.
-russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4"
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt", "net", "io-util", "fs", "sync", "time", "macros"] }

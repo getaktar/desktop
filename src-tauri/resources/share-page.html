@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: http: data: blob:; media-src https: http: blob:; frame-src https: http: blob:; connect-src https: http:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: http: data: blob:; media-src https: http: blob:; frame-src https: http: blob:; font-src data:; connect-src https: http:; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <title>{{TITLE}}</title>
 {{META}}
@@ -57,6 +57,8 @@ pre.wrap{white-space:pre-wrap;word-break:break-word}
 .view-text h1+.meta::before{content:" · "}
 .view-text>div:not(.row){margin-top:20px}
 .view-text .md{font:19px/31px var(--read)}
+.view-html{max-width:none}
+.view-html iframe.report{display:block;width:100%;height:calc(100vh - 190px);min-height:420px;border:1px solid var(--line);border-radius:12px;background:#fff}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:28px 16px}
 .view-gallery h1{font-size:34px}
 .view-gallery .meta{font-size:16px;margin-bottom:28px}
@@ -148,6 +150,8 @@ html.embed,html.embed body{background:transparent;min-height:0}
 .embed .preview{margin:0;border-radius:0;box-shadow:none}
 .embed .preview img,.embed .preview video{max-height:100vh}
 .embed pre{max-height:none}
+.embed .view-html>div:not(.row){margin:0}
+.embed .view-html iframe.report{height:100vh;min-height:0;border:0;border-radius:0}
 .embed footer{position:fixed;right:8px;bottom:6px;margin:0;padding:0}
 .embed footer a{background:rgba(0,0,0,.55);color:#fff;padding:3px 8px;border-radius:6px}
 @media (max-width:600px){h1{font-size:26px}.view-gallery h1,.view-request h1,.view-steps h1{font-size:28px}.top{padding:14px 12px}.acts{width:100%}.grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.grid.steps .tile .note{margin-left:0}}
@@ -527,7 +531,7 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     else if (kind === 'video') box.appendChild(videoPlayer(url, file || {}, fail, extras));
     else if (kind === 'audio') box.appendChild(audioPlayer(url, file || {}, fail));
     else if (kind === 'pdf') box.appendChild(el('iframe', { src: url, title: name }));
-    else if (textKind(type, name) && file && (typeof file.size !== 'number' || file.size <= 2e6) && window.fetch) {
+    else if (textKind(type, name) && file && (typeof file.size !== 'number' || file.size <= (textKind(type, name) === 'html' ? 1e7 : 2e6)) && window.fetch) {
       box.className = '';
       box.appendChild(el('p', { class: 'meta', text: '…' }));
       fetch(url).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); }).then(function (text) {
@@ -651,10 +655,24 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     if (type === 'text/csv' || ext === 'csv') return 'csv';
     if (type === 'text/tab-separated-values' || ext === 'tsv') return 'tsv';
     if (type === 'application/json' || ext === 'json') return 'json';
+    if (type === 'text/html' || ext === 'html' || ext === 'htm') return 'html';
     if (type.indexOf('text/') === 0) return 'text';
     return null;
   }
+  // An HTML file (a report, say) as the page it is, in a frame that can't reach this one:
+  // sandboxed without allow-same-origin, so it has no origin, cookies or storage, can't read this page or its
+  // address (a key after "#" included), send forms or leave the frame. It also inherits this page's CSP: inline
+  // scripts and styles run, scripts and styles from other sites don't load. A blob: address rather than srcdoc
+  // keeps links to its own headings working; the script at the end opens the others in a new tab.
+  var REPORT_LINKS = '<scr' + 'ipt>document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");' +
+    'if(a&&/^https?:/i.test(a.href)&&!a.target){a.target="_blank";a.rel="noopener noreferrer"}},true)</scr' + 'ipt>';
+  function report(text) {
+    var frame = el('iframe', { class: 'report', title: t('formatted'), sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer' });
+    frame.src = URL.createObjectURL(new Blob([text, REPORT_LINKS], { type: 'text/html;charset=utf-8' }));
+    return frame;
+  }
   function richText(text, syntax) {
+    if (syntax === 'html') return report(text);
     if (syntax === 'markdown') return el('div', { class: 'md' }, markdown(text));
     if (syntax === 'csv' || syntax === 'tsv') return table(delimited(text, syntax === 'tsv' ? '\t' : ','));
     if (syntax === 'json') {
@@ -796,7 +814,7 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var pre = highlighted(text, syntax);
     var wrap = el('button', { class: 'btn', type: 'button', text: t('wrap') });
     wrap.addEventListener('click', function () { pre.classList.toggle('wrap'); });
-    var rich = syntax === 'markdown' || syntax === 'csv' || syntax === 'tsv' || syntax === 'json' ? textKind(null, 'x.' + (syntax === 'markdown' ? 'md' : syntax)) : null;
+    var rich = syntax === 'markdown' || syntax === 'csv' || syntax === 'tsv' || syntax === 'json' || syntax === 'html' ? textKind(null, 'x.' + (syntax === 'markdown' ? 'md' : syntax)) : null;
     var body = el('div', null, [rich && text.length <= 2e6 ? richText(text, rich) : pre]);
     var toggle = null;
     if (rich && text.length <= 2e6) {
@@ -811,7 +829,7 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
       });
       wrap.hidden = true;
     }
-    var card = el('div', { class: 'card view-text' }, [el('h1', { text: name })].concat(extra || [], [body]));
+    var card = el('div', { class: rich === 'html' ? 'card view-text view-html' : 'card view-text' }, [el('h1', { text: name })].concat(extra || [], [body]));
     card.actions = [toggle, wrap].concat(more || [], [rawURL ? downloadLink(rawURL, name, false) : null, copyButton(t('copyText'), function () { return text; })]);
     card.actions[card.actions.length - 1].className = 'btn primary';
     return card;
@@ -880,7 +898,7 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var kind = kindOf(f.type);
     var height = kind === 'audio' ? 180 : kind === 'pdf' || textKind(f.type, f.name) ? 600 : 360;
     var row = extras.row.length ? el('div', { class: 'row' }, extras.row) : null;
-    render([el('div', { class: 'card view-file' }, [
+    render([el('div', { class: textKind(f.type, f.name) === 'html' ? 'card view-file view-html' : 'card view-file' }, [
       box,
       el('h1', { text: f.name }),
       metaLine([formatSize(f.size), formatDate(data.created), expiryText()])

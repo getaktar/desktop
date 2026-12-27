@@ -221,7 +221,7 @@ fn write_temporary_image(image: ImageData, filename: String) -> Option<UploadInp
 }
 
 /// A folder of its own in the temp folder, deleted with its upload.
-fn new_temporary_folder() -> Option<PathBuf> {
+pub fn new_temporary_folder() -> Option<PathBuf> {
     let folder = temporary_directory().join(crate::util::new_id());
     std::fs::create_dir_all(&folder).ok()?;
     Some(folder)

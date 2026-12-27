@@ -11,6 +11,7 @@ import { kindOfPreset, presetCapabilities } from "../lib/api";
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 import type {
+  SharedNote,
   BucketListing,
   CaptureToolStatus,
   DestinationConfig,
@@ -556,6 +557,8 @@ function mockTransferPayload() {
   };
 }
 
+let mockNote: SharedNote | null = null;
+
 export function installMockBackend(route: string) {
   const language =
     new URLSearchParams(window.location.search).get("lang") ?? import.meta.env.VITE_MOCK_LANG ?? "en";
@@ -782,6 +785,13 @@ export function installMockBackend(route: string) {
           const gallery = mockGalleries[0];
           return { destinationId: gallery?.destinationId ?? "", memberIds: gallery?.memberIds ?? [], candidateIds: [] };
         }
+        case "share_note": {
+          const note = args.note as { filename: string; recordId: string | null };
+          mockNote = { recordId: note.recordId ?? "note-1", filename: note.filename, link: `https://img.example.com/2026/12/${encodeURIComponent(note.filename)}.html` };
+          return mockNote;
+        }
+        case "shared_note":
+          return mockNote;
         case "share_once":
           return { link: "https://img.example.com/e/AbCdEfGhIjKlMnOpQrStUv.html#k=mock", expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
         case "clipboard_text":

@@ -3421,5 +3421,12 @@
   "“{0}” stopped the upload: {1}": "«{0}» зупинив вивантаження: {1}",
   "“{0}” was added.": "Ціль «{0}» додано.",
   "“{0}” was updated.": "Ціль «{0}» оновлено.",
-  "← → to move · Space for full screen": "← → для переходу · Пробіл для повноекранного режиму"
+  "← → to move · Space for full screen": "← → для переходу · Пробіл для повноекранного режиму",
+  "New Note": "Нова нотатка",
+  "Start a new note?": "Почати нову нотатку?",
+  "What you wrote since the note was last shared will be lost.": "Усе, що написано після останнього поширення нотатки, буде втрачено.",
+  "Discard Changes": "Відхилити зміни",
+  "A shared note keeps its name, so its link stays the same.": "Назва поширеної нотатки не змінюється, тому й посилання лишається тим самим.",
+  "The note couldn’t be saved for its upload.": "Не вдалося зберегти нотатку для вивантаження.",
+  "New Note…": "Нова нотатка…"
 }

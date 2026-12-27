@@ -1130,6 +1130,18 @@ pub async fn share_once(core: Core<'_>, request: crate::share_once::NewShareOnce
     crate::share_once::create(&core, request).await
 }
 
+/// New Note: Create Link, or Update once it's shared (`note::share`).
+#[tauri::command]
+pub async fn share_note(core: Core<'_>, note: crate::note::NewNote) -> Result<Option<crate::note::SharedNote>, String> {
+    crate::note::share(&core, note).await
+}
+
+/// The upload a kept draft was shared as, if its link can still be updated.
+#[tauri::command]
+pub fn shared_note(core: Core, record_id: String) -> Option<crate::note::SharedNote> {
+    crate::note::shared(&core, &record_id)
+}
+
 /// Whether the tray asked the panel to open Share Text Once.
 #[tauri::command]
 pub fn take_share_once_request() -> bool {

@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "„{0}“ hat den Upload gestoppt: {1}",
   "“{0}” was added.": "„{0}“ wurde hinzugefügt.",
   "“{0}” was updated.": "„{0}“ wurde aktualisiert.",
-  "← → to move · Space for full screen": "← → zum Wechseln · Leertaste für Vollbild"
+  "← → to move · Space for full screen": "← → zum Wechseln · Leertaste für Vollbild",
+  "New Note": "Neue Notiz",
+  "Start a new note?": "Neue Notiz beginnen?",
+  "What you wrote since the note was last shared will be lost.": "Was du seit dem letzten Teilen der Notiz geschrieben hast, geht verloren.",
+  "Discard Changes": "Änderungen verwerfen",
+  "A shared note keeps its name, so its link stays the same.": "Eine geteilte Notiz behält ihren Namen, damit ihr Link gleich bleibt.",
+  "The note couldn’t be saved for its upload.": "Die Notiz konnte nicht für den Upload gesichert werden.",
+  "New Note…": "Neue Notiz…"
 }

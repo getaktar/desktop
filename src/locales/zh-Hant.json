@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "「{0}」停止了上傳：{1}",
   "“{0}” was added.": "已加入「{0}」。",
   "“{0}” was updated.": "已更新「{0}」。",
-  "← → to move · Space for full screen": "← → 切換 · 空白鍵全螢幕"
+  "← → to move · Space for full screen": "← → 切換 · 空白鍵全螢幕",
+  "New Note": "新增筆記",
+  "Start a new note?": "要新增筆記嗎？",
+  "What you wrote since the note was last shared will be lost.": "上次分享筆記之後寫的內容將會遺失。",
+  "Discard Changes": "捨棄變更",
+  "A shared note keeps its name, so its link stays the same.": "已分享的筆記會保留名稱，這樣連結就不會變。",
+  "The note couldn’t be saved for its upload.": "無法儲存要上傳的筆記。",
+  "New Note…": "新增筆記…"
 }

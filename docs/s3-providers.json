@@ -407,9 +407,10 @@
     "cloudflareR2": {
       "currency": "USD",
       "unit": "GB",
-      "perGBMonth": 0.015,
+      "perGBMonth": 0.0185,
       "freeGB": 10,
       "egress": "Egress free.",
+      "note": "R2's price from January 1, 2027. Subscriptions from before that pay $0.015 until March 15, 2027.",
       "source": "https://developers.cloudflare.com/r2/pricing/"
     },
     "amazonS3": {

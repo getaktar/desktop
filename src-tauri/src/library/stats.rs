@@ -645,7 +645,7 @@ mod tests {
     fn finds_prices() {
         let prices = PriceData::load();
         assert_eq!(prices.prices_as_of.as_deref(), Some("2026-12-06"));
-        assert_eq!(prices.price_for(&destination("A", "cloudflareR2", "", None)).unwrap().per_gb_month, 0.015);
+        assert_eq!(prices.price_for(&destination("A", "cloudflareR2", "", None)).unwrap().per_gb_month, 0.0185);
         assert_eq!(prices.price_for(&destination("A", "customS3", "", Some("wasabi"))).unwrap().minimum_billed_gb, Some(1000.0));
         assert_eq!(prices.price_for(&destination("A", "customS3", "", Some("synology-c2"))), None);
         assert_eq!(prices.price_for(&destination("A", "customS3", "", None)), None);
@@ -709,9 +709,9 @@ mod tests {
         assert_eq!(statistics.stored_bytes, 23 * GB);
         let row = |id: &str| statistics.destinations.iter().find(|row| row.destination_id == id).unwrap();
         assert_eq!((row("A").uploads, row("A").stored_count, row("A").stored_bytes), (3, 1, 15 * GB));
-        // One R2 account: 20 GB stored, 10 GB free once = 0.15, split 15:5.
+        // One R2 account: 20 GB stored, 10 GB free once = 0.185, split 15:5.
         let (cost_a, cost_b) = (row("A").cost.clone().unwrap(), row("B").cost.clone().unwrap());
-        assert!((cost_a.monthly - 0.1125).abs() < 1e-9 && (cost_b.monthly - 0.0375).abs() < 1e-9);
+        assert!((cost_a.monthly - 0.13875).abs() < 1e-9 && (cost_b.monthly - 0.04625).abs() < 1e-9);
         assert_eq!(cost_a.account_size, 2);
         // Your price: 2 + 1 GB * 1.
         let cost_w = row("W").cost.clone().unwrap();
@@ -743,8 +743,8 @@ mod tests {
         let counted = compute(&Inputs { records: &records, destinations: &inputs, now, range: Range::AllTime, prices: &prices, overrides: &overrides, counts: &counts, month_of: &month_of });
         let row_b = counted.destinations.iter().find(|row| row.destination_id == "B").unwrap();
         assert!(row_b.counted.is_some());
-        // 40 GB on the account: 30 GB paid = 0.45, B's share 25/40.
-        assert!((row_b.cost.as_ref().unwrap().monthly - 0.45 * 25.0 / 40.0).abs() < 1e-9);
+        // 40 GB on the account: 30 GB paid = 0.555, B's share 25/40.
+        assert!((row_b.cost.as_ref().unwrap().monthly - 0.555 * 25.0 / 40.0).abs() < 1e-9);
     }
 
     #[test]

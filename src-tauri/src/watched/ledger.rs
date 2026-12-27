@@ -388,6 +388,15 @@ impl Ledger {
         )
     }
 
+    /// A folder's deletions still in their grace period at `now`, not asked
+    /// about yet.
+    pub fn waiting_deletes(&self, folder_id: &str, now: i64) -> Vec<Entry> {
+        self.select(
+            "WHERE folder_id = ?1 AND state = 'gone' AND remote_delete = 'pending' AND gone_at > ?2",
+            params![folder_id, now - GRACE_MILLIS],
+        )
+    }
+
     /// A folder's deletions waiting for the user's go-ahead.
     pub fn held_deletes(&self, folder_id: &str) -> Vec<Entry> {
         self.select("WHERE folder_id = ?1 AND state = 'gone' AND remote_delete = 'held'", params![folder_id])

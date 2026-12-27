@@ -17,7 +17,7 @@ pub const TEMPLATE: &str = include_str!("../../resources/share-page.html");
 /// SHA-256 of `TEMPLATE`, as `shasum -a 256 docs/share-page/template.html`
 /// prints it in the Mac repo.
 #[cfg(test)]
-const TEMPLATE_SHA256: &str = "542b761fa69a9c90d924fa8b43df8f862df1a73c30af237def11cbbb7f61b5b3";
+const TEMPLATE_SHA256: &str = "435a05bad56bbccfdc4656344677b218bdc2903aecbace8d032208071a185f1f";
 
 /// How a page is uploaded: it opens in the browser (no
 /// Content-Disposition), and isn't cached for long, since Replace File
@@ -331,7 +331,7 @@ pub fn head_for(page: &Page) -> (String, String) {
         Kind::File | Kind::Text => {
             let file = files.first().cloned().unwrap_or_default();
             let description = match (&page.kind, page.text.as_deref().filter(|text| !text.is_empty())) {
-                (Kind::Text, Some(text)) => excerpt(text),
+                (Kind::Text, Some(text)) if page.syntax.as_deref() != Some("html") => excerpt(text),
                 _ => [format_size(file.size), extension_label(&file.name)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" \u{b7} "),
             };
             image = file.og_image.clone();

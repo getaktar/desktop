@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "“{0}” yüklemeyi durdurdu: {1}",
   "“{0}” was added.": "“{0}” eklendi.",
   "“{0}” was updated.": "“{0}” güncellendi.",
-  "← → to move · Space for full screen": "← → ile geç · Boşluk ile tam ekran"
+  "← → to move · Space for full screen": "← → ile geç · Boşluk ile tam ekran",
+  "New Note": "Yeni Not",
+  "Start a new note?": "Yeni bir nota başlansın mı?",
+  "What you wrote since the note was last shared will be lost.": "Not son paylaşıldığından beri yazdıkların kaybolacak.",
+  "Discard Changes": "Değişiklikleri At",
+  "A shared note keeps its name, so its link stays the same.": "Paylaşılan bir notun adı değişmez, böylece bağlantısı da aynı kalır.",
+  "The note couldn’t be saved for its upload.": "Not, yükleme için kaydedilemedi.",
+  "New Note…": "Yeni Not…"
 }

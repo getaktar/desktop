@@ -29,6 +29,10 @@ use crate::t;
 
 /// More new files than this at once wait for the user's go-ahead.
 pub const LARGE_BATCH: usize = 50;
+/// Deletions this close together count as one for the large-deletion guard:
+/// a slow disk, a network share or an app deleting one file after another
+/// reports them bit by bit.
+const DELETION_SPAN_MILLIS: i64 = 60_000;
 /// Ready files are collected this long after the last one, then go up
 /// together.
 const BATCH_WINDOW: Duration = Duration::from_millis(500);
@@ -417,6 +421,9 @@ struct Runtime {
     directories: rules::DirectoryCache,
     /// Its safety scan was put off for the energy saver.
     scan_deferred: bool,
+    /// When uploads were deleted without asking (Unix milliseconds), for as
+    /// long as `DELETION_SPAN_MILLIS`.
+    unasked_deletes: Vec<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -1731,11 +1738,25 @@ impl<H: Host> Engine<H> {
                 }
             }
             // Never asked about: what isn't this file's alone to delete.
-            let unconfirmed = self.not_shared(folder, unconfirmed);
+            let mut unconfirmed = self.not_shared(folder, unconfirmed);
             if !unconfirmed.is_empty() {
+                // Deletions rarely arrive all together, so the ones still
+                // waiting out the grace period and the ones just deleted
+                // count too.
+                let waiting = self.not_shared(folder, self.ledger.waiting_deletes(&folder.id, now.millis));
+                let recent = {
+                    let mut inner = self.inner.lock().unwrap();
+                    let recent = &mut inner.runtimes.entry(folder.id.clone()).or_default().unasked_deletes;
+                    recent.retain(|at| now.millis - at < DELETION_SPAN_MILLIS);
+                    recent.len()
+                };
                 let summary = self.ledger.summary(&folder.id);
-                let count = unconfirmed.len();
+                let count = unconfirmed.len() + waiting.len() + recent;
                 let large = count > LARGE_BATCH || (count >= 10 && count * 2 > summary.uploaded + count) || summary.held > 0;
+                if large {
+                    unconfirmed.extend(waiting);
+                }
+                let count = unconfirmed.len();
                 // "Ask before deleting" asks about any number of files.
                 if large || folder.confirm_delete {
                     let held = summary.held + count;
@@ -1752,6 +1773,9 @@ impl<H: Host> Engine<H> {
                     // without an answer.
                     self.host.notify(&question, &t!("Open Aktar to delete or keep them."));
                 } else {
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.runtimes.entry(folder.id.clone()).or_default().unasked_deletes.extend(unconfirmed.iter().map(|_| now.millis));
+                    drop(inner);
                     send.extend(unconfirmed);
                 }
             }

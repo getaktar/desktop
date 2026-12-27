@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "‘{0}’이(가) 업로드를 중단했습니다: {1}",
   "“{0}” was added.": "‘{0}’이(가) 추가되었습니다.",
   "“{0}” was updated.": "‘{0}’이(가) 업데이트되었습니다.",
-  "← → to move · Space for full screen": "← →로 이동 · Space로 전체 화면"
+  "← → to move · Space for full screen": "← →로 이동 · Space로 전체 화면",
+  "New Note": "새 메모",
+  "Start a new note?": "새 메모를 시작할까요?",
+  "What you wrote since the note was last shared will be lost.": "마지막으로 메모를 공유한 뒤에 쓴 내용이 사라집니다.",
+  "Discard Changes": "변경 사항 버리기",
+  "A shared note keeps its name, so its link stays the same.": "링크가 바뀌지 않도록 공유한 메모의 이름은 그대로 유지됩니다.",
+  "The note couldn’t be saved for its upload.": "업로드할 메모를 저장하지 못했습니다.",
+  "New Note…": "새 메모…"
 }

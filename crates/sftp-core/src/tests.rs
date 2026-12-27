@@ -162,6 +162,94 @@ fn reads_encrypted_and_rsa_keys() {
     }
 }
 
+/// OpenSSH writes a key's number without its leading zero bytes, so about
+/// one ECDSA key in 256 is a byte short (ssh-key refused those before 0.7).
+#[test]
+fn reads_ecdsa_keys_whose_number_starts_with_zeros() {
+    fn string(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend((bytes.len() as u32).to_be_bytes());
+        out.extend(bytes);
+    }
+    // P-256's base point: any point will do, nothing is signed.
+    let point: Vec<u8> = std::iter::once(4)
+        .chain((0..64).map(|index| {
+            let hex = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+            u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap()
+        }))
+        .collect();
+    for length in [31, 30] {
+        let mut public = Vec::new();
+        string(&mut public, b"ecdsa-sha2-nistp256");
+        string(&mut public, b"nistp256");
+        string(&mut public, &point);
+        let mut private = vec![1, 2, 3, 4, 1, 2, 3, 4];
+        private.extend(&public);
+        string(&mut private, &vec![0x11; length]);
+        string(&mut private, b"");
+        for padding in 1.. {
+            if private.len().is_multiple_of(8) {
+                break;
+            }
+            private.push(padding);
+        }
+        let mut key = b"openssh-key-v1\0".to_vec();
+        string(&mut key, b"none");
+        string(&mut key, b"none");
+        string(&mut key, b"");
+        key.extend(1u32.to_be_bytes());
+        string(&mut key, &public);
+        string(&mut key, &private);
+        let text = format!("-----BEGIN {0}-----\n{1}\n-----END {0}-----\n", "OPENSSH PRIVATE KEY", base64(&key));
+        let decoded = decode_private_key(&text, None).unwrap();
+        assert!(matches!(decoded.algorithm(), keys::Algorithm::Ecdsa { .. }));
+        assert_eq!(key_info(&text).unwrap().algorithm, "ecdsa-sha2-nistp256");
+    }
+}
+
+/// Lines of 70 characters, as OpenSSH writes them.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let group = chunk.iter().fold(0u32, |group, byte| group << 8 | u32::from(*byte)) << (8 * (3 - chunk.len()));
+        for index in 0..4 {
+            text.push(if index > chunk.len() { '=' } else { ALPHABET[(group >> (18 - 6 * index) & 63) as usize] as char });
+        }
+    }
+    text.as_bytes().chunks(70).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>().join("\n")
+}
+
+/// russh's algorithms are Cargo features: dropping one would shut out
+/// servers and keys that worked before.
+#[test]
+fn offers_the_same_algorithms_as_ever() {
+    let preferred = russh::Preferred::DEFAULT;
+    let names: Vec<&str> = preferred.kex.iter().map(|name| name.as_ref()).filter(|name| !name.starts_with("ext-info") && !name.starts_with("kex-strict")).collect();
+    assert_eq!(
+        names,
+        [
+            "mlkem768x25519-sha256",
+            "curve25519-sha256",
+            "curve25519-sha256@libssh.org",
+            "diffie-hellman-group-exchange-sha256",
+            "diffie-hellman-group18-sha512",
+            "diffie-hellman-group17-sha512",
+            "diffie-hellman-group16-sha512",
+            "diffie-hellman-group15-sha512",
+            "diffie-hellman-group14-sha256",
+        ]
+    );
+    let ciphers: Vec<&str> = preferred.cipher.iter().map(|name| name.as_ref()).collect();
+    assert_eq!(ciphers, ["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes256-ctr", "aes192-ctr", "aes128-ctr"]);
+    let macs: Vec<&str> = preferred.mac.iter().map(|name| name.as_ref()).collect();
+    assert_eq!(macs, ["hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512", "hmac-sha2-256"]);
+    let host_keys: Vec<String> = preferred.key.iter().map(|key| key.as_str().to_string()).collect();
+    assert_eq!(
+        host_keys,
+        ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]
+    );
+}
+
 #[test]
 fn compares_and_prints_host_keys() {
     let a = seeded_key(1).public_key().clone();

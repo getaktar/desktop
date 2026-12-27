@@ -3421,5 +3421,12 @@
   "“{0}” stopped the upload: {1}": "„{0}” zatrzymał przesyłanie: {1}",
   "“{0}” was added.": "Dodano „{0}”.",
   "“{0}” was updated.": "Zaktualizowano „{0}”.",
-  "← → to move · Space for full screen": "← → aby przechodzić · Spacja, aby otworzyć pełny ekran"
+  "← → to move · Space for full screen": "← → aby przechodzić · Spacja, aby otworzyć pełny ekran",
+  "New Note": "Nowa notatka",
+  "Start a new note?": "Zacząć nową notatkę?",
+  "What you wrote since the note was last shared will be lost.": "To, co napisano od ostatniego udostępnienia notatki, zostanie utracone.",
+  "Discard Changes": "Odrzuć zmiany",
+  "A shared note keeps its name, so its link stays the same.": "Udostępniona notatka zachowuje nazwę, dzięki czemu jej link się nie zmienia.",
+  "The note couldn’t be saved for its upload.": "Nie udało się zapisać notatki do przesłania.",
+  "New Note…": "Nowa notatka…"
 }

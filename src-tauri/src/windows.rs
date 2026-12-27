@@ -15,6 +15,7 @@ pub enum AppWindow {
     Settings,
     Onboarding,
     Update,
+    Note,
 }
 
 impl AppWindow {
@@ -24,6 +25,7 @@ impl AppWindow {
             "settings" => Some(AppWindow::Settings),
             "onboarding" => Some(AppWindow::Onboarding),
             "update" => Some(AppWindow::Update),
+            "note" => Some(AppWindow::Note),
             _ => None,
         }
     }
@@ -34,6 +36,7 @@ impl AppWindow {
             AppWindow::Settings => "settings",
             AppWindow::Onboarding => "onboarding",
             AppWindow::Update => "update",
+            AppWindow::Note => "note",
         }
     }
 
@@ -43,6 +46,7 @@ impl AppWindow {
             AppWindow::Settings => format!("{} - Aktar", t!("Settings")),
             AppWindow::Onboarding => t!("Welcome to Aktar"),
             AppWindow::Update => format!("{} - Aktar", t!("Software Update")),
+            AppWindow::Note => format!("{} - Aktar", t!("New Note")),
         }
     }
 }
@@ -87,6 +91,7 @@ fn open_now(app: &AppHandle, which: AppWindow) {
             .maximizable(false)
             .minimizable(false)
             .always_on_top(true),
+        AppWindow::Note => builder.inner_size(860.0, 560.0).min_inner_size(560.0, 380.0),
     };
     match builder.build() {
         Ok(window) => {

@@ -92,6 +92,9 @@ pub struct UploadInput {
     /// destination: no link is copied, no paste, no notification, no share
     /// page, and history says where it came from.
     pub request: Option<RequestSource>,
+    /// Written in New Note (`note`): gets a share page whatever the
+    /// destination's Share Page says, when it can hold one.
+    pub note: bool,
     /// The password typed for an upload to an "Ask for a Password"
     /// destination; none uses a key in the link.
     pub password: Option<Password>,
@@ -232,6 +235,7 @@ impl UploadInput {
             temporary_folder: None,
             waited: false,
             request: None,
+            note: false,
             password: None,
             capture_id: None,
             live_session: None,
@@ -1577,7 +1581,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         None => None,
     };
     let wants_page = destination.capabilities().share_pages
-        && (page_key.is_some() || encryption.is_some() || (input.replacing.is_none() && destination.share_page() && gets_own_page(input)));
+        && (page_key.is_some() || encryption.is_some() || (input.replacing.is_none() && (destination.share_page() || input.note) && gets_own_page(input)));
     // A link already handed out names its key: that's where this upload
     // goes, whatever else is in the bucket. An encrypted file's key is
     // random, never from the template (names and extensions would leak).

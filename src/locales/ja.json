@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "「{0}」がアップロードを中止しました: {1}",
   "“{0}” was added.": "「{0}」を追加しました。",
   "“{0}” was updated.": "「{0}」を更新しました。",
-  "← → to move · Space for full screen": "← → で移動 · Space でフルスクリーン"
+  "← → to move · Space for full screen": "← → で移動 · Space でフルスクリーン",
+  "New Note": "新規メモ",
+  "Start a new note?": "新しいメモを始めますか？",
+  "What you wrote since the note was last shared will be lost.": "最後に共有してから書いた内容は失われます。",
+  "Discard Changes": "変更を破棄",
+  "A shared note keeps its name, so its link stays the same.": "リンクが変わらないように、共有したメモの名前は変えられません。",
+  "The note couldn’t be saved for its upload.": "アップロードするメモを保存できませんでした。",
+  "New Note…": "新規メモ…"
 }

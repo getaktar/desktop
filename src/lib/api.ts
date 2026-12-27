@@ -1586,6 +1586,21 @@ export interface NewShareOnce {
   destinationId: string | null;
 }
 
+export interface NewNote {
+  text: string;
+  filename: string;
+  destinationId: string;
+  /** The upload it was shared as before. */
+  recordId: string | null;
+}
+
+/** A note's upload and its page's link, copied by `shareNote`. */
+export interface SharedNote {
+  recordId: string;
+  filename: string;
+  link: string;
+}
+
 export interface ShareOnceMade {
   /** The page's link with the key in its fragment; copied already. */
   link: string;
@@ -1686,7 +1701,7 @@ export interface CloudflareAccount {
  * `openTransfer` reject with one of these. */
 export type TransferError = "notTransfer" | "newerVersion" | "wrongCode" | "expired";
 
-export type AppWindowName = "library" | "settings" | "onboarding" | "update";
+export type AppWindowName = "library" | "settings" | "onboarding" | "update" | "note";
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
@@ -1915,6 +1930,9 @@ export const api = {
   /** Share Text Once; rejects with a `RequestError` (a CORS rule to add). */
   shareOnce: (request: NewShareOnce) => invoke<ShareOnceMade>("share_once", { request }),
   /** Whether the tray asked for Share Text Once since the panel last looked. */
+  /** null: cancelled (a password prompt, or the sensitive info check). */
+  shareNote: (note: NewNote) => invoke<SharedNote | null>("share_note", { note }),
+  sharedNote: (recordId: string) => invoke<SharedNote | null>("shared_note", { recordId }),
   takeShareOnceRequest: () => invoke<boolean>("take_share_once_request"),
   /** The clipboard's text, or null when it has none. */
   clipboardText: () => invoke<string | null>("clipboard_text"),

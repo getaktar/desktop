@@ -6691,3 +6691,69 @@ html.overlay .app {
   font-size: var(--fontSizeBase100);
   letter-spacing: -0.1px;
 }
+
+/* New Note */
+
+.note-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.note-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+.note-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-block: 1px solid var(--colorNeutralStroke2);
+}
+
+.note-body > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.note-text,
+.note-text > textarea {
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+}
+
+.note-plain > textarea {
+  font-family: var(--fontFamilyMonospace);
+}
+
+.note-preview {
+  overflow: auto;
+  padding: 4px 20px 20px;
+  border-inline-start: 1px solid var(--colorNeutralStroke2);
+}
+
+.note-bar > .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-window .note-status {
+  flex: 1;
+  max-width: none;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.note-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-error {
+  color: var(--colorPaletteRedForeground1);
+}

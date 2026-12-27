@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "‘{0}’ heeft de upload gestopt: {1}",
   "“{0}” was added.": "‘{0}’ is toegevoegd.",
   "“{0}” was updated.": "‘{0}’ is bijgewerkt.",
-  "← → to move · Space for full screen": "← → om te bladeren · Spatie voor volledig scherm"
+  "← → to move · Space for full screen": "← → om te bladeren · Spatie voor volledig scherm",
+  "New Note": "Nieuwe notitie",
+  "Start a new note?": "Een nieuwe notitie beginnen?",
+  "What you wrote since the note was last shared will be lost.": "Wat je hebt geschreven sinds je de notitie voor het laatst deelde, gaat verloren.",
+  "Discard Changes": "Wijzigingen weggooien",
+  "A shared note keeps its name, so its link stays the same.": "Een gedeelde notitie houdt haar naam, zodat de link gelijk blijft.",
+  "The note couldn’t be saved for its upload.": "De notitie kon niet worden bewaard voor het uploaden.",
+  "New Note…": "Nieuwe notitie…"
 }

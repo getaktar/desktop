@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "“{0}” menghentikan unggahan: {1}",
   "“{0}” was added.": "“{0}” telah ditambahkan.",
   "“{0}” was updated.": "“{0}” telah diperbarui.",
-  "← → to move · Space for full screen": "← → untuk berpindah · Spasi untuk layar penuh"
+  "← → to move · Space for full screen": "← → untuk berpindah · Spasi untuk layar penuh",
+  "New Note": "Catatan Baru",
+  "Start a new note?": "Mulai catatan baru?",
+  "What you wrote since the note was last shared will be lost.": "Yang kamu tulis sejak catatan terakhir dibagikan akan hilang.",
+  "Discard Changes": "Buang Perubahan",
+  "A shared note keeps its name, so its link stays the same.": "Catatan yang sudah dibagikan tetap memakai namanya, jadi tautannya tetap sama.",
+  "The note couldn’t be saved for its upload.": "Catatan tidak bisa disimpan untuk diunggah.",
+  "New Note…": "Catatan Baru…"
 }

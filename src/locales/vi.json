@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "“{0}” đã dừng tải lên: {1}",
   "“{0}” was added.": "Đã thêm “{0}”.",
   "“{0}” was updated.": "Đã cập nhật “{0}”.",
-  "← → to move · Space for full screen": "← → để chuyển · Phím cách để xem toàn màn hình"
+  "← → to move · Space for full screen": "← → để chuyển · Phím cách để xem toàn màn hình",
+  "New Note": "Ghi chú mới",
+  "Start a new note?": "Bắt đầu ghi chú mới?",
+  "What you wrote since the note was last shared will be lost.": "Những gì bạn viết từ lần chia sẻ ghi chú gần nhất sẽ bị mất.",
+  "Discard Changes": "Bỏ các thay đổi",
+  "A shared note keeps its name, so its link stays the same.": "Ghi chú đã chia sẻ giữ nguyên tên để liên kết không thay đổi.",
+  "The note couldn’t be saved for its upload.": "Không thể lưu ghi chú để tải lên.",
+  "New Note…": "Ghi chú mới…"
 }

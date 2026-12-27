@@ -32,6 +32,7 @@ const screens: Record<string, () => Promise<ComponentType>> = {
   settings: () => import("./windows/Settings").then((module) => module.default),
   onboarding: () => import("./windows/Onboarding").then((module) => module.default),
   update: () => import("./windows/Update").then((module) => module.default),
+  note: () => import("./windows/Note").then((module) => module.default),
   overlay: () => import("./windows/capture/Overlay").then((module) => module.default),
   editor: () => import("./windows/capture/Editor").then((module) => module.default),
   "video-editor": () => import("./windows/capture/VideoEditor").then((module) => module.default),

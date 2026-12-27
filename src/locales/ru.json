@@ -3421,5 +3421,12 @@
   "“{0}” stopped the upload: {1}": "«{0}» остановил загрузку: {1}",
   "“{0}” was added.": "«{0}» добавлено.",
   "“{0}” was updated.": "«{0}» обновлено.",
-  "← → to move · Space for full screen": "← → для перехода · Пробел для полноэкранного режима"
+  "← → to move · Space for full screen": "← → для перехода · Пробел для полноэкранного режима",
+  "New Note": "Новая заметка",
+  "Start a new note?": "Начать новую заметку?",
+  "What you wrote since the note was last shared will be lost.": "Всё, что написано после последней отправки заметки, будет потеряно.",
+  "Discard Changes": "Отменить изменения",
+  "A shared note keeps its name, so its link stays the same.": "Имя отправленной заметки не меняется, поэтому и ссылка остаётся прежней.",
+  "The note couldn’t be saved for its upload.": "Не удалось сохранить заметку для загрузки.",
+  "New Note…": "Новая заметка…"
 }

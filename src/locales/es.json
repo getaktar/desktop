@@ -3423,5 +3423,12 @@
   "“{0}” stopped the upload: {1}": "“{0}” detuvo la subida: {1}",
   "“{0}” was added.": "Se añadió “{0}”.",
   "“{0}” was updated.": "Se actualizó “{0}”.",
-  "← → to move · Space for full screen": "← → para moverte · Espacio para pantalla completa"
+  "← → to move · Space for full screen": "← → para moverte · Espacio para pantalla completa",
+  "New Note": "Nota nueva",
+  "Start a new note?": "¿Empezar una nota nueva?",
+  "What you wrote since the note was last shared will be lost.": "Se perderá lo que escribiste desde la última vez que compartiste la nota.",
+  "Discard Changes": "Descartar cambios",
+  "A shared note keeps its name, so its link stays the same.": "Una nota compartida conserva su nombre para que su enlace siga siendo el mismo.",
+  "The note couldn’t be saved for its upload.": "No se pudo guardar la nota para subirla.",
+  "New Note…": "Nota nueva…"
 }
