@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The message shown when the capture tool isn't installed points to where the
+  setting is now: Settings > Screenshots.
+
 ## [0.32.0] - 2026-12-27
 
 ### Added

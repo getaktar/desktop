@@ -7426,7 +7426,7 @@
     "id": "Kunci ini tidak bisa mengubah pengaturan bucket, jadi Aktar tidak bisa menambahkan aturan itu sendiri. Di dasbor Cloudflare, buka R2 > {0} > Settings > CORS Policy, tambahkan aturan di bawah, lalu pilih Buat Tautan.",
     "vi": "Khóa này không thể thay đổi cài đặt của bucket, nên Aktar không tự thêm quy tắc được. Trong bảng điều khiển Cloudflare, mở R2 > {0} > Settings > CORS Policy, thêm quy tắc bên dưới rồi chọn Tạo liên kết."
   },
-  "// Capture tools": "Settings > General > Capture (\"Capture with\", the Mac app's docs/capture-tools.md), the tray's Stop Waiting, and capture notifications. Menu and option names of ShareX, Greenshot and Snagit stay in English, as those apps show them.",
+  "// Capture tools": "Settings > Screenshots (\"Capture with\", the Mac app's docs/capture-tools.md), the tray's Stop Waiting, and capture notifications. Menu and option names of ShareX, Greenshot and Snagit stay in English, as those apps show them.",
   "{0} isn’t installed": {
     "tr": "{0} yüklü değil",
     "de": "{0} ist nicht installiert",
@@ -7445,23 +7445,23 @@
     "id": "{0} belum terpasang",
     "vi": "{0} chưa được cài đặt"
   },
-  "Capture used the system’s screenshot tool instead. Install {0}, or pick another tool in Settings > General.": {
-    "tr": "Yakalama bunun yerine sistemin ekran görüntüsü aracını kullandı. {0} uygulamasını yükle ya da Ayarlar > Genel’den başka bir araç seç.",
-    "de": "Aufnehmen hat stattdessen das Screenshot-Werkzeug des Systems verwendet. Installiere {0} oder wähle unter Einstellungen > Allgemein ein anderes Werkzeug.",
-    "fr": "La capture a utilisé l’outil de capture du système à la place. Installez {0} ou choisissez un autre outil dans Réglages > Général.",
-    "es": "La captura usó la herramienta de capturas del sistema. Instala {0} o elige otra herramienta en Ajustes > General.",
-    "pt-BR": "A captura usou a ferramenta de captura do sistema. Instale o {0} ou escolha outra ferramenta em Ajustes > Geral.",
-    "ja": "代わりにシステムのスクリーンショットツールで取り込みました。{0} をインストールするか、設定 > 一般 で別のツールを選んでください。",
-    "zh-Hans": "已改用系统的截图工具。请安装 {0}，或在“设置 > 通用”中选择其他工具。",
-    "zh-Hant": "已改用系統的截圖工具。請安裝 {0}，或在「設定 > 一般」中選擇其他工具。",
-    "ko": "대신 시스템 스크린샷 도구로 캡처했습니다. {0}을(를) 설치하거나 설정 > 일반에서 다른 도구를 선택하세요.",
-    "it": "L’acquisizione ha usato lo strumento di sistema. Installa {0} oppure scegli un altro strumento in Impostazioni > Generali.",
-    "nl": "Vastleggen gebruikte in plaats daarvan het schermafbeeldingsprogramma van het systeem. Installeer {0} of kies een ander programma in Instellingen > Algemeen.",
-    "pl": "Przechwytywanie użyło zamiast tego systemowego narzędzia do zrzutów ekranu. Zainstaluj {0} lub wybierz inne narzędzie w Ustawienia > Ogólne.",
-    "ru": "Вместо него использован системный инструмент для снимков экрана. Установите {0} или выберите другой инструмент в разделе «Настройки > Основные».",
-    "uk": "Натомість використано системний інструмент для знімків екрана. Встановіть {0} або виберіть інший інструмент у розділі «Налаштування > Загальні».",
-    "id": "Tangkap menggunakan alat tangkapan layar sistem sebagai gantinya. Pasang {0}, atau pilih alat lain di Pengaturan > Umum.",
-    "vi": "Chụp đã dùng công cụ chụp màn hình của hệ thống thay thế. Hãy cài {0}, hoặc chọn công cụ khác trong Cài đặt > Chung."
+  "Capture used the system’s screenshot tool instead. Install {0}, or pick another tool in Settings > Screenshots.": {
+    "tr": "Yakalama bunun yerine sistemin ekran görüntüsü aracını kullandı. {0} uygulamasını yükle ya da Ayarlar > Ekran Görüntüleri’den başka bir araç seç.",
+    "de": "Aufnehmen hat stattdessen das Screenshot-Werkzeug des Systems verwendet. Installiere {0} oder wähle unter Einstellungen > Bildschirmfotos ein anderes Werkzeug.",
+    "fr": "La capture a utilisé l’outil de capture du système à la place. Installez {0} ou choisissez un autre outil dans Réglages > Captures d’écran.",
+    "es": "La captura usó la herramienta de capturas del sistema. Instala {0} o elige otra herramienta en Ajustes > Capturas de pantalla.",
+    "pt-BR": "A captura usou a ferramenta de captura do sistema. Instale o {0} ou escolha outra ferramenta em Ajustes > Capturas de tela.",
+    "ja": "代わりにシステムのスクリーンショットツールで取り込みました。{0} をインストールするか、設定 > スクリーンショット で別のツールを選んでください。",
+    "zh-Hans": "已改用系统的截图工具。请安装 {0}，或在“设置 > 截屏”中选择其他工具。",
+    "zh-Hant": "已改用系統的截圖工具。請安裝 {0}，或在「設定 > 截圖」中選擇其他工具。",
+    "ko": "대신 시스템 스크린샷 도구로 캡처했습니다. {0}을(를) 설치하거나 설정 > 스크린샷에서 다른 도구를 선택하세요.",
+    "it": "L’acquisizione ha usato lo strumento di sistema. Installa {0} oppure scegli un altro strumento in Impostazioni > Istantanee schermo.",
+    "nl": "Vastleggen gebruikte in plaats daarvan het schermafbeeldingsprogramma van het systeem. Installeer {0} of kies een ander programma in Instellingen > Schermafbeeldingen.",
+    "pl": "Przechwytywanie użyło zamiast tego systemowego narzędzia do zrzutów ekranu. Zainstaluj {0} lub wybierz inne narzędzie w Ustawienia > Zrzuty ekranu.",
+    "ru": "Вместо него использован системный инструмент для снимков экрана. Установите {0} или выберите другой инструмент в разделе «Настройки > Снимки экрана».",
+    "uk": "Натомість використано системний інструмент для знімків екрана. Встановіть {0} або виберіть інший інструмент у розділі «Налаштування > Знімки екрана».",
+    "id": "Tangkap menggunakan alat tangkapan layar sistem sebagai gantinya. Pasang {0}, atau pilih alat lain di Pengaturan > Jepretan Layar.",
+    "vi": "Chụp đã dùng công cụ chụp màn hình của hệ thống thay thế. Hãy cài {0}, hoặc chọn công cụ khác trong Cài đặt > Ảnh chụp màn hình."
   },
   "{0} didn’t start": {
     "tr": "{0} başlamadı",

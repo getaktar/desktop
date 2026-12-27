@@ -2473,7 +2473,7 @@ button.preview-image:not(:disabled) {
   max-width: 420px;
 }
 
-/* Settings > General > Capture: a tool's setup steps and the command to
+/* Settings > Screenshots: a tool's setup steps and the command to
    paste into it. */
 .row-buttons {
   display: flex;

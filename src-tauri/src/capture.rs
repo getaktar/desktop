@@ -176,7 +176,7 @@ fn tool_to_use(core: &SharedCore) -> Option<(CaptureTool, PathBuf)> {
             crate::uploads::show_notification(
                 core,
                 &crate::t!("{0} isn’t installed", tool.name()),
-                &crate::t!("Capture used the system’s screenshot tool instead. Install {0}, or pick another tool in Settings > General.", tool.name()),
+                &crate::t!("Capture used the system’s screenshot tool instead. Install {0}, or pick another tool in Settings > Screenshots.", tool.name()),
             );
             None
         }
