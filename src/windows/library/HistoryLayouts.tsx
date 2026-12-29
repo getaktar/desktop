@@ -22,10 +22,10 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 
 import { FileIcon, useThumbnailURL } from "../../components/FileVisuals";
 import { RecordPreview } from "../../components/Preview";
-import { api, type DestinationConfig, type EdgeRecordViews, type Job, type UploadRecord } from "../../lib/api";
+import { api, type DestinationConfig, type EdgeRecordViews, type UploadRecord } from "../../lib/api";
 import { anyEdge, useEdgeViews } from "../../lib/edgeViews";
 import { formatBytes, formatTime, recordLink } from "../../lib/format";
-import type { useSelection } from "../../lib/hooks";
+import { useFailedJobs, type useSelection } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { Group } from "../../lib/library";
 import type { LinkHealthOverview } from "../../lib/linkHealth";
@@ -58,7 +58,6 @@ export interface HistoryLayoutProps {
   onLayout: (layout: LibraryLayout) => void;
   title: string;
   records: UploadRecord[];
-  jobs: Job[];
   selection: ReturnType<typeof useSelection>;
   selectedRecords: UploadRecord[];
   tags: Group[];
@@ -337,6 +336,8 @@ function TableLayout(props: HistoryLayoutProps) {
     return [...seen.entries()];
   }, [props.records]);
 
+  // Only the broken links' rows change with a link check.
+  const statusHealth = status === "broken" ? props.linkHealth.entries : null;
   const rows = useMemo(() => {
     const today = startOfDay(Date.now());
     const since = range === "today" ? today : range === "week" ? today - 6 * 86_400_000 : range === "month" ? today - 29 * 86_400_000 : 0;
@@ -346,7 +347,7 @@ function TableLayout(props: HistoryLayoutProps) {
         (!destination || record.destinationId === destination) &&
         record.createdAt >= since &&
         (!tag || record.tagIds?.includes(tag)) &&
-        (status === "all" || (status === "starred" ? !!record.starredAt : !!props.linkHealth.entries[record.id]?.broken)),
+        (status === "all" || (status === "starred" ? !!record.starredAt : !!statusHealth?.[record.id]?.broken)),
     );
     const direction = sort.descending ? -1 : 1;
     return [...result].sort((a, b) => {
@@ -358,13 +359,13 @@ function TableLayout(props: HistoryLayoutProps) {
             : a.createdAt - b.createdAt;
       return value * direction;
     });
-  }, [props.records, type, destination, range, tag, status, sort, locale, props.linkHealth]);
+  }, [props.records, type, destination, range, tag, status, sort, locale, statusHealth]);
 
   const [shown, more, hasMore] = useIncremental(rows, 300);
   // Aktar Edge's Views (docs/aktar-edge.md, E1), for the rows shown.
   const edgeShown = anyEdge(props.destinations);
   const { views: edgeViews } = useEdgeViews(edgeShown ? shown : [], props.destinations);
-  const failed = props.jobs.filter((job) => job.state.kind === "failed");
+  const failed = useFailedJobs();
   const filtered = type !== "all" || destination || range !== "any" || tag || status !== "all";
   const clearFilters = () => {
     setType("all");
@@ -757,7 +758,7 @@ function TimelineLayout(props: HistoryLayoutProps) {
   const destinationCount = new Set(thisWeek.map((record) => record.destinationId)).size;
   const [shown, more, hasMore] = useIncremental(props.records, 150);
   const sections = useMemo(() => byDay(shown), [shown]);
-  const failed = props.jobs.filter((job) => job.state.kind === "failed");
+  const failed = useFailedJobs();
   const today = startOfDay(Date.now());
   const dayHeading = (day: number) => {
     const full = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date(day));

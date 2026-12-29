@@ -29,7 +29,7 @@ import {
   DeleteRegular,
 } from "@fluentui/react-icons";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   AlertDialog,
@@ -67,9 +67,10 @@ import {
   storageLocation,
   temporaryLinkTitle,
 } from "../../lib/format";
-import { hasTextSelection, useFlag, useHistory, useSelection } from "../../lib/hooks";
+import { hasTextSelection, useFlag, useGrowingCount, useHistory, useSelection } from "../../lib/hooks";
 import { libraryApi, type SearchResult } from "../../lib/library";
 import { useI18n, type Translate } from "../../lib/i18n";
+import { sameValue } from "../../lib/sharedValue";
 import type { BucketUpload } from "../Library";
 import { useBulkActions, type BulkActions } from "./BulkActions";
 import { SnippetLine } from "./LibraryBits";
@@ -126,7 +127,7 @@ async function replaceObject(model: BucketBrowser, object: BucketObject) {
   api.replaceObject(model.destination.id, object.key, path).catch((error) => model.setActionError(errorMessage(error)));
 }
 
-export function BucketView({
+export const BucketView = memo(function BucketView({
   destination,
   active,
   registerUpload,
@@ -135,11 +136,18 @@ export function BucketView({
   active: boolean;
   registerUpload: (id: string, upload: BucketUpload | null) => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const model = useBucketBrowser(destination);
   const bulk = useBulkActions();
   const keys = useMemo(() => model.visibleObjects.map((object) => object.key), [model.visibleObjects]);
   const selection = useSelection(keys);
+  // A folder can have thousands of files.
+  const { count, hasMore, end, include } = useGrowingCount(
+    keys.length,
+    200,
+    ".list-scroll",
+    model.isSearchActive ? `?${model.searchScope} ${model.searchText}` : model.prefix,
+  );
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [moving, setMoving] = useState<BucketObject | null>(null);
@@ -184,7 +192,8 @@ export function BucketView({
       } else if (typing || document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) {
         return;
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        selection.move(event.key === "ArrowDown" ? 1 : -1);
+        const key = selection.move(event.key === "ArrowDown" ? 1 : -1);
+        if (key) include(keys.indexOf(key));
       } else if (event.key === "Delete" && selection.selected.size > 0) {
         setPendingDeletion([...selection.selected]);
       } else if (event.key === "Backspace" && model.parentPrefix !== null) {
@@ -217,6 +226,49 @@ export function BucketView({
 
   const location = (parent: string) => (parent ? parent.slice(0, -1) : storageLocation(destination));
 
+  // What the rows call: always this render's, behind functions that stay the
+  // same, so selecting a file isn't a render of every row.
+  const latest = useRef<ObjectRowActions | null>(null);
+  latest.current = {
+    click: (object, event) => selection.click(object.key, event),
+    open: (object) => void model.linkFor(object.key).then(api.openUrl, (error) => model.setActionError(String(error))),
+    contextMenu: (object, event) => {
+      event.preventDefault();
+      const targets = selection.selected.has(object.key) && selection.selected.size > 1 ? [...selection.selected] : [object.key];
+      if (!selection.selected.has(object.key)) selection.click(object.key, { ctrlKey: false, metaKey: false, shiftKey: false });
+      const targeted = new Set(targets);
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        items:
+          targets.length > 1
+            ? [
+                {
+                  label: t("Copy {0} URLs", targets.length),
+                  onClick: () => void model.copyLinks(targets),
+                },
+                "divider",
+                ...bucketBulkMenu(model, bulk, model.visibleObjects.filter((item) => targeted.has(item.key)), t),
+                "divider",
+                {
+                  label: t("Delete {0} Remote Files…", targets.length),
+                  destructive: true,
+                  onClick: () => setPendingDeletion(targets),
+                },
+              ]
+            : objectMenu(model, object, t, () => setMoving(object), () => setPendingDeletion([object.key])),
+      });
+    },
+  };
+  const rowActions = useMemo<ObjectRowActions>(
+    () => ({
+      click: (object, event) => latest.current?.click(object, event),
+      open: (object) => latest.current?.open(object),
+      contextMenu: (object, event) => latest.current?.contextMenu(object, event),
+    }),
+    [],
+  );
+
   const list = (
     <div className="list" role="listbox" aria-multiselectable>
       {model.visibleFolders.map((folder) => (
@@ -245,61 +297,18 @@ export function BucketView({
           <ChevronRightRegular className="tertiary" />
         </button>
       ))}
-      {model.visibleObjects.map((object) => {
-        const busy = model.busyKeys.has(object.key);
-        const selected = selection.selected.has(object.key);
-        return (
-          <div
-            key={object.key}
-            role="option"
-            aria-selected={selected}
-            tabIndex={-1}
-            className={`row ${selected ? "row-selected" : ""} ${busy ? "row-busy" : ""}`}
-            title={object.key}
-            onClick={(event) => selection.click(object.key, event)}
-            onDoubleClick={() => void model.linkFor(object.key).then(api.openUrl, (error) => model.setActionError(String(error)))}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              const targets = selection.selected.has(object.key) && selection.selected.size > 1 ? [...selection.selected] : [object.key];
-              if (!selection.selected.has(object.key)) selection.click(object.key, { ctrlKey: false, metaKey: false, shiftKey: false });
-              setContextMenu({
-                x: event.clientX,
-                y: event.clientY,
-                items:
-                  targets.length > 1
-                    ? [
-                        {
-                          label: t("Copy {0} URLs", targets.length),
-                          onClick: () => void model.copyLinks(targets),
-                        },
-                        "divider",
-                        ...bucketBulkMenu(model, bulk, model.visibleObjects.filter((item) => targets.includes(item.key)), t),
-                        "divider",
-                        {
-                          label: t("Delete {0} Remote Files…", targets.length),
-                          destructive: true,
-                          onClick: () => setPendingDeletion(targets),
-                        },
-                      ]
-                    : objectMenu(model, object, t, () => setMoving(object), () => setPendingDeletion([object.key])),
-              });
-            }}
-          >
-            <span className="row-icon">
-              <ObjectThumbnail destinationId={model.destination.id} object={object} size={28} />
-            </span>
-            <span className="row-text">
-              <Text className="ellipsis">{nameOfKey(object.key)}</Text>
-              <Text size={200} className="secondary ellipsis">
-                {formatBytes(object.size, locale)}
-                {object.lastModified ? ` · ${formatDateTime(object.lastModified, locale)}` : ""}
-              </Text>
-              {model.isSearchActive && <LocationLabel text={location(parentOfKey(object.key))} />}
-            </span>
-            {busy && <Spinner size="extra-tiny" />}
-          </div>
-        );
-      })}
+      {model.visibleObjects.slice(0, count).map((object) => (
+        <ObjectRow
+          key={object.key}
+          destinationId={model.destination.id}
+          object={object}
+          location={model.isSearchActive ? location(parentOfKey(object.key)) : null}
+          selected={selection.selected.has(object.key)}
+          busy={model.busyKeys.has(object.key)}
+          actions={rowActions}
+        />
+      ))}
+      {hasMore && <div ref={end} aria-hidden />}
       {model.isSearchActive && (
         <FoundInImages
           destinationId={model.destination.id}
@@ -546,7 +555,57 @@ export function BucketView({
       />
     </div>
   );
+});
+
+interface ObjectRowActions {
+  click: (object: BucketObject, event: React.MouseEvent) => void;
+  open: (object: BucketObject) => void;
+  contextMenu: (object: BucketObject, event: React.MouseEvent) => void;
 }
+
+interface ObjectRowProps {
+  destinationId: string;
+  object: BucketObject;
+  /** The folder it's in, in search results. */
+  location: string | null;
+  selected: boolean;
+  busy: boolean;
+  actions: ObjectRowActions;
+}
+
+const ObjectRow = memo(
+  function ObjectRow({ destinationId, object, location, selected, busy, actions }: ObjectRowProps) {
+    const { locale } = useI18n();
+    return (
+      <div
+        role="option"
+        aria-selected={selected}
+        tabIndex={-1}
+        className={`row ${selected ? "row-selected" : ""} ${busy ? "row-busy" : ""}`}
+        title={object.key}
+        onClick={(event) => actions.click(object, event)}
+        onDoubleClick={() => actions.open(object)}
+        onContextMenu={(event) => actions.contextMenu(object, event)}
+      >
+        <span className="row-icon">
+          <ObjectThumbnail destinationId={destinationId} object={object} size={28} />
+        </span>
+        <span className="row-text">
+          <Text className="ellipsis">{nameOfKey(object.key)}</Text>
+          <Text size={200} className="secondary ellipsis">
+            {formatBytes(object.size, locale)}
+            {object.lastModified ? ` · ${formatDateTime(object.lastModified, locale)}` : ""}
+          </Text>
+          {location !== null && <LocationLabel text={location} />}
+        </span>
+        {busy && <Spinner size="extra-tiny" />}
+      </div>
+    );
+  },
+  // Reading a folder again gives new objects for the same files.
+  ({ object: oldObject, ...before }, { object, ...after }) =>
+    (Object.keys(after) as (keyof typeof after)[]).every((name) => Object.is(before[name], after[name])) && sameValue(oldObject, object),
+);
 
 function LocationLabel({ text }: { text: string }) {
   return (

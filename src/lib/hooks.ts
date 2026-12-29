@@ -1,5 +1,5 @@
 import { listen, type EventCallback } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   api,
@@ -16,6 +16,7 @@ import {
   type WatchOverview,
 } from "./api";
 import { libraryApi, libraryEvents, type IndexStatus, type LibraryOverview } from "./library";
+import { keepSameItems, sameList, sameValue, sharedValue, type SharedValue } from "./sharedValue";
 
 /** Subscribes to a Rust event for the lifetime of the component. */
 export function useTauriEvent<T>(name: string, handler: EventCallback<T>) {
@@ -59,6 +60,22 @@ export function useLive<T>(load: () => Promise<T>, eventNames: string[], initial
   return [value, refresh];
 }
 
+/** A value from Rust, loaded again whenever one of `eventNames` fires. */
+function sharedEvents<T>(load: () => Promise<T>, eventNames: string[], initial: T): SharedValue<T> {
+  const watch = (changed: () => void) => {
+    const stops = eventNames.map((name) => listen(name, changed));
+    return () => stops.forEach((stop) => stop.then((unlisten) => unlisten()));
+  };
+  return sharedValue(load, watch, initial);
+}
+
+/** `useLive` for a value that several views of a window show at once and
+ * that takes a while: they share one load (see `sharedValue`). */
+export function sharedLive<T>(load: () => Promise<T>, eventNames: string[], initial: T): () => [T, () => void] {
+  const shared = sharedEvents(load, eventNames, initial);
+  return () => [useSyncExternalStore(shared.subscribe, shared.get), shared.refresh];
+}
+
 export const useDestinations = () =>
   useLive<DestinationConfig[]>(api.listDestinations, [events.destinationsChanged, events.languageChanged], []);
 
@@ -66,17 +83,69 @@ export const useDestinations = () =>
  * the app runs. Empty until they've loaded. */
 export const usePresetInfos = () => useLive<PresetInfo[]>(api.storagePresets, [], [])[0];
 
-export const useJobs = () => useLive<Job[]>(api.listJobs, [events.jobsChanged], []);
+const jobs: SharedValue<Job[]> = sharedEvents<Job[]>(
+  () => api.listJobs().then((next) => keepSameItems(jobs.get(), next)),
+  [events.jobsChanged],
+  [],
+);
+
+/** The upload jobs. They change several times a second during an upload; a
+ * job that didn't change stays the same object. */
+export const useJobs = (): [Job[], () => void] => [useSyncExternalStore(jobs.subscribe, jobs.get), jobs.refresh];
+
+/** The jobs `matches` picks: a new list only when one of those changed. */
+function useJobsWhere(matches: (job: Job) => boolean): Job[] {
+  const last = useRef<{ all: Job[]; picked: Job[] }>({ all: [], picked: [] });
+  return useSyncExternalStore(jobs.subscribe, () => {
+    const all = jobs.get();
+    if (last.current.all !== all) {
+      const picked = all.filter(matches);
+      last.current = { all, picked: sameList(last.current.picked, picked) ? last.current.picked : picked };
+    }
+    return last.current.picked;
+  });
+}
+
+const isActiveJob = (job: Job) => job.state.kind !== "succeeded" && job.state.kind !== "cancelled";
+const isFailedJob = (job: Job) => job.state.kind === "failed";
+
+/** The jobs still going, waiting or failed. */
+export const useActiveJobs = () => useJobsWhere(isActiveJob);
+export const useFailedJobs = () => useJobsWhere(isFailedJob);
+/** Whether there's any of `useActiveJobs`, for a view that must not render
+ * with every step of an upload. */
+export const useHasActiveJobs = () => useSyncExternalStore(jobs.subscribe, () => jobs.get().some(isActiveJob));
 
 export const useRequests = () => useLive<FileRequest[]>(api.listRequests, [events.requestsChanged], []);
 
-export const useHistory = () => useLive<UploadRecord[]>(api.listHistory, [events.historyChanged, libraryEvents.libraryChanged], []);
+/** The whole history, newest first. The panel shows a few: `useRecentUploads`. */
+export const useHistory = sharedLive<UploadRecord[]>(() => api.listHistory(), [events.historyChanged, libraryEvents.libraryChanged], []);
+
+/** The newest `limit` uploads. */
+export const useRecentUploads = (limit: number) =>
+  useLive<UploadRecord[]>(() => api.recentUploads(limit), [events.historyChanged, libraryEvents.libraryChanged], [])[0];
+
+let lastOverview: LibraryOverview | null = null;
+
+/** An overview whose lists are the last one's where nothing in them changed. */
+function keepOverview(next: LibraryOverview): LibraryOverview {
+  const last = lastOverview;
+  if (last) {
+    if (sameValue(last.tags, next.tags)) next.tags = last.tags;
+    if (sameValue(last.collections, next.collections)) next.collections = last.collections;
+    if (sameValue(last.galleries, next.galleries)) next.galleries = last.galleries;
+  }
+  return (lastOverview = next);
+}
 
 const emptyOverview: LibraryOverview = { tags: [], collections: [], galleries: [], starred: 0 };
 
 /** Tags, collections, galleries and the starred count (the Library sidebar). */
-export const useLibraryOverview = () =>
-  useLive<LibraryOverview>(libraryApi.overview, [libraryEvents.libraryChanged, events.historyChanged, events.destinationsChanged], emptyOverview);
+export const useLibraryOverview = sharedLive<LibraryOverview>(
+  () => libraryApi.overview().then(keepOverview),
+  [libraryEvents.libraryChanged, events.historyChanged, events.destinationsChanged],
+  emptyOverview,
+);
 
 export const useTextIndexStatus = () =>
   useLive<IndexStatus | null>(libraryApi.textIndexStatus, [libraryEvents.textIndexChanged, events.settingsChanged], null);
@@ -120,7 +189,9 @@ export function useSelection(ids: string[]) {
   // Drop IDs that disappeared (deleted, filtered out).
   useEffect(() => {
     setSelected((current) => {
-      const next = new Set([...current].filter((id) => ids.includes(id)));
+      if (current.size === 0) return current;
+      const there = new Set(ids);
+      const next = new Set([...current].filter((id) => there.has(id)));
       return next.size === current.size ? current : next;
     });
   }, [ids]);
@@ -166,6 +237,38 @@ export function useSelection(ids: string[]) {
   }, []);
 
   return { selected, click, move, set };
+}
+
+/**
+ * How many rows of a long list to render: the first ones, then twice as many
+ * each time before the end of them scrolls into view. Put `end` on an empty
+ * element after the last row while there's more (`hasMore`); `scroller` is
+ * the selector of what scrolls. Another `list` starts over.
+ */
+export function useGrowingCount(total: number, first: number, scroller: string, list: unknown = null) {
+  const [count, setCount] = useState(first);
+  const [shownList, setShownList] = useState(list);
+  if (shownList !== list) {
+    setShownList(list);
+    setCount(first);
+  }
+  const hasMore = total > count;
+  const [end, setEnd] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!end) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setCount((current) => current * 2);
+      },
+      { root: end.closest(scroller), rootMargin: "1500px 0px" },
+    );
+    observer.observe(end);
+    return () => observer.disconnect();
+    // Observed again after each addition: the end may still be in view.
+  }, [end, count, scroller]);
+  /** Renders the row at `index` too, and some after it. */
+  const include = useCallback((index: number) => setCount((current) => (index < current ? current : index + first)), [first]);
+  return { count, hasMore, end: setEnd, include };
 }
 
 /** The built-in link shorteners (the shared short-link-providers.json),

@@ -179,7 +179,7 @@ pub fn editor_load(core: Core, id: String, record_id: Option<String>) -> Result<
     let (width, height) = image::image_dimensions(&original).map_err(|error| error.to_string())?;
     let document = core.captures.document(&id);
     let record = record_id.and_then(|record_id| core.history.get(&record_id));
-    let created_at = core.captures.list().into_iter().find(|(capture, _)| *capture == id).map_or(0, |(_, at)| at);
+    let created_at = core.captures.created(&id).unwrap_or(0);
     Ok(EditorLoad {
         read_only: document.as_ref().is_some_and(Document::is_read_only),
         document: document.map(|document| document.to_value()),
@@ -397,7 +397,7 @@ pub async fn editor_split(core: Core<'_>, request: tauri::ipc::Request<'_>) -> R
     if !core.captures.exists(&id) {
         return Err(t!("This capture is no longer on this PC."));
     }
-    let created_at = core.captures.list().into_iter().find(|(capture, _)| *capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    let created_at = core.captures.created(&id).unwrap_or_else(crate::util::now_millis);
     let filename = super::capture_filename(created_at);
     let stem = filename.strip_suffix(".png").unwrap_or(&filename).to_string();
     let png = body.to_vec();

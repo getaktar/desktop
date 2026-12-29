@@ -264,6 +264,7 @@ pub fn run() {
             commands::cancel_job,
             commands::dismiss_job,
             commands::list_history,
+            commands::recent_uploads,
             sync::commands::sync_status,
             sync::commands::sync_destinations,
             sync::commands::sync_suggest_passphrase,

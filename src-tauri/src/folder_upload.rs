@@ -152,10 +152,25 @@ fn write_zip(folder: &Path, name: &str, output: &Path, policy: ImageMetadataPoli
     writer.finish().map_err(|_| failed())?.flush().map_err(|_| failed())
 }
 
+/// Files that are compressed already: compressing them again saves next to
+/// nothing and takes a minute for a few gigabytes, before the upload starts.
+const COMPRESSED: [&str; 46] = [
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "jxl", // pictures
+    "mp4", "m4v", "mov", "mkv", "webm", "wmv", "mpg", "mpeg", "3gp", // videos
+    "mp3", "m4a", "aac", "ogg", "opus", "flac", "wma", // audio
+    "zip", "7z", "rar", "gz", "tgz", "bz2", "xz", "zst", "br", "cab", // archives
+    "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "apk", "jar", "msix", "dmg", // ZIPs under another name
+];
+
+fn compression(name: &str) -> zip::CompressionMethod {
+    let extension = Path::new(name).extension().map(|extension| extension.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if COMPRESSED.contains(&extension.as_str()) { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated }
+}
+
 fn add_file(writer: &mut zip::ZipWriter<std::fs::File>, source: &Path, name: &str) -> std::io::Result<()> {
     let metadata = std::fs::metadata(source)?;
     let mut options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_method(compression(name))
         .large_file(metadata.len() >= u32::MAX as u64);
     if let Some(modified) = metadata.modified().ok().and_then(zip_time) {
         options = options.last_modified_time(modified);
@@ -242,6 +257,11 @@ mod tests {
         let read = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(&photo)).unwrap();
         assert!(read.fields().all(|field| field.tag.context() != exif::Context::Gps));
         assert!(read.get_field(exif::Tag::Model, exif::In::PRIMARY).is_some());
+        // Only what compressing makes smaller is compressed.
+        assert_eq!(archive.by_name("Project/css/photo.jpg").unwrap().compression(), zip::CompressionMethod::Stored);
+        assert_eq!(archive.by_name("Project/css/site.css").unwrap().compression(), zip::CompressionMethod::Deflated);
+        assert_eq!(compression("Project/Clip.MP4"), zip::CompressionMethod::Stored);
+        assert_eq!(compression("Project/Makefile"), zip::CompressionMethod::Deflated);
 
         remove_zip(&zipped);
         assert!(!zipped.parent().unwrap().exists());

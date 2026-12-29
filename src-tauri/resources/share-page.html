@@ -603,47 +603,53 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     return cues;
   }
 
-  // --- Audio: a waveform to look at and click, drawn when the file can be read (up to 50 MB).
+  // --- Audio: a waveform to look at and click, drawn when the file can be read. Only for
+  // audio up to 20 MB and 5 minutes: decoded sound takes about 23 MB of memory a minute.
   function audioPlayer(url, file, fail) {
     var audio = el('audio', { src: url, controls: true, preload: 'metadata', onerror: fail });
     var wrap = el('div', { style: 'width:100%' }, [audio]);
     var Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context || !window.fetch || (typeof file.size === 'number' && file.size > 5e7)) return wrap;
+    if (!Context || !window.fetch || (typeof file.size === 'number' && file.size > 2e7)) return wrap;
     var canvas = el('canvas', { class: 'wave', 'aria-hidden': 'true' });
-    fetch(url).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then(function (buffer) {
-      var context = new Context();
-      return new Promise(function (done, failed) { context.decodeAudioData(buffer, done, failed); }).then(function (decoded) {
-        if (context.close) context.close();
-        var channel = decoded.getChannelData(0), bars = 160, step = Math.max(1, Math.floor(channel.length / bars)), peaks = [];
-        for (var i = 0; i < bars; i++) {
-          var peak = 0;
-          for (var j = i * step; j < Math.min(channel.length, (i + 1) * step); j += 16) peak = Math.max(peak, Math.abs(channel[j]));
-          peaks.push(peak);
-        }
-        var top = Math.max.apply(null, peaks) || 1;
-        wrap.insertBefore(canvas, audio);
-        var draw = function () {
-          var ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-          canvas.width = w * ratio; canvas.height = h * ratio;
-          var g = canvas.getContext('2d'), styles = getComputedStyle(document.documentElement);
-          var played = audio.duration ? audio.currentTime / audio.duration : 0, bw = w / bars;
-          g.scale(ratio, ratio);
-          peaks.forEach(function (p, i) {
-            var bh = Math.max(2, (p / top) * (h - 8));
-            g.fillStyle = i / bars < played ? styles.getPropertyValue('--accent') : styles.getPropertyValue('--line');
-            g.fillRect(i * bw + 1, (h - bh) / 2, Math.max(1, bw - 2), bh);
+    var draw = null;
+    audio.addEventListener('loadedmetadata', function () {
+      if (draw || !(audio.duration <= 300)) return;
+      draw = function () {};
+      fetch(url).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then(function (buffer) {
+        var context = new Context();
+        return new Promise(function (done, failed) { context.decodeAudioData(buffer, done, failed); }).then(function (decoded) {
+          if (context.close) context.close();
+          var channel = decoded.getChannelData(0), bars = 160, step = Math.max(1, Math.floor(channel.length / bars)), peaks = [];
+          for (var i = 0; i < bars; i++) {
+            var peak = 0;
+            for (var j = i * step; j < Math.min(channel.length, (i + 1) * step); j += 16) peak = Math.max(peak, Math.abs(channel[j]));
+            peaks.push(peak);
+          }
+          var top = Math.max.apply(null, peaks) || 1;
+          wrap.insertBefore(canvas, audio);
+          draw = function () {
+            var ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+            canvas.width = w * ratio; canvas.height = h * ratio;
+            var g = canvas.getContext('2d'), styles = getComputedStyle(document.documentElement);
+            var played = audio.duration ? audio.currentTime / audio.duration : 0, bw = w / bars;
+            g.scale(ratio, ratio);
+            peaks.forEach(function (p, i) {
+              var bh = Math.max(2, (p / top) * (h - 8));
+              g.fillStyle = i / bars < played ? styles.getPropertyValue('--acc') : styles.getPropertyValue('--line');
+              g.fillRect(i * bw + 1, (h - bh) / 2, Math.max(1, bw - 2), bh);
+            });
+          };
+          draw();
+          audio.addEventListener('timeupdate', draw);
+          window.addEventListener('resize', draw);
+          canvas.addEventListener('click', function (e) {
+            if (!audio.duration) return;
+            audio.currentTime = audio.duration * (e.offsetX / canvas.clientWidth);
+            audio.play().catch(function () {});
           });
-        };
-        draw();
-        audio.addEventListener('timeupdate', draw);
-        window.addEventListener('resize', draw);
-        canvas.addEventListener('click', function (e) {
-          if (!audio.duration) return;
-          audio.currentTime = audio.duration * (e.offsetX / canvas.clientWidth);
-          audio.play().catch(function () {});
         });
-      });
-    }).catch(function () {});
+      }).catch(function () {});
+    });
     return wrap;
   }
 
@@ -719,7 +725,7 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
       while ((m = re.exec(text))) {
         if (m.index > last) nodes.push(text.slice(last, m.index));
         if (m[1]) nodes.push(el('code', { text: m[2] }));
-        else if (m[4] !== undefined) { var src = safeURL(m[4]); nodes.push(src && !/^blob:/.test(src) ? el('img', { src: src, alt: m[3], loading: 'lazy' }) : m[0]); }
+        else if (m[4] !== undefined) { var src = safeURL(m[4]); nodes.push(src && !/^blob:/.test(src) ? el('img', { loading: 'lazy', src: src, alt: m[3] }) : m[0]); }
         else if (m[6] !== undefined) { var href = safeURL(m[6]); nodes.push(href && !/^blob:/.test(href) ? el('a', { href: href, rel: 'noopener nofollow', target: '_blank' }, inline(m[5])) : m[5]); }
         else if (m[7]) nodes.push(el('strong', null, inline(m[8])));
         else if (m[9]) nodes.push(el('em', null, inline(m[10])));
@@ -855,7 +861,7 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
     var date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
     entries.forEach(function (entry) {
-      var name = new TextEncoder().encode(entry.name), crc = crc32(entry.bytes), size = entry.bytes.length;
+      var name = new TextEncoder().encode(entry.name), crc = entry.crc, size = entry.bytes.length;
       var local = new DataView(new ArrayBuffer(30));
       local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
       local.setUint16(8, 0, true); local.setUint16(10, time, true); local.setUint16(12, date, true);
@@ -924,7 +930,8 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
     var heading = typeof data.title === 'string' && data.title ? data.title : count || files[0].name;
     var grid = el('div', { class: steps ? 'grid steps' : 'grid' }, files.map(function (f, i) {
       var url = safeURL(f.url), thumb = safeURL(f.thumb) || (kindOf(f.type) === 'image' ? url : null);
-      var box = el('div', { class: 'thumb' }, [thumb ? el('img', { src: thumb, alt: '', loading: 'lazy' }) : el('span', { text: iconFor(f.type) })]);
+      // `loading` before `src`: WebKit starts the download when src is set.
+      var box = el('div', { class: 'thumb' }, [thumb ? el('img', { loading: 'lazy', src: thumb, alt: '' }) : el('span', { text: iconFor(f.type) })]);
       var note = noteOf(f);
       var name = el('b', { text: f.name });
       var cap = el('div', { class: 'cap' }, [steps ? el('div', { class: 'head' }, [el('span', { class: 'num', text: String(i + 1) }), name]) : name, el('span', { text: formatSize(f.size) })]);
@@ -944,17 +951,20 @@ function aktarDecrypt(read, keyFor, onProgress, options) {
       var allText = all.lastChild;
       all.addEventListener('click', function () {
         all.disabled = true; allText.nodeValue = t('zipping');
-        var names = uniqueNames(files), entries = [];
-        files.reduce(function (p, f, i) {
-          return p.then(function () {
-            return fetch(safeURL(f.url)).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
-              .then(function (buf) { entries.push({ name: names[i], bytes: new Uint8Array(buf) }); });
-          });
-        }, Promise.resolve()).then(function () {
+        var names = uniqueNames(files), entries = [], at = 0, stopped = false;
+        // Five downloads at a time. The files keep their order in the ZIP, and
+        // each checksum is made as its file arrives, not all of them at the end.
+        var next = function () {
+          if (stopped || at >= files.length) return Promise.resolve();
+          var i = at++;
+          return fetch(safeURL(files[i].url)).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+            .then(function (buf) { var bytes = new Uint8Array(buf); entries[i] = { name: names[i], bytes: bytes, crc: crc32(bytes) }; return next(); });
+        };
+        Promise.all([next(), next(), next(), next(), next()]).then(function () {
           var a = el('a', { href: URL.createObjectURL(makeZip(entries)), download: 'files.zip' });
           document.body.appendChild(a); a.click(); a.remove();
           all.disabled = false; allText.nodeValue = t('downloadAll');
-        }, function () { all.disabled = false; allText.nodeValue = t('failed'); });
+        }, function () { stopped = true; all.disabled = false; allText.nodeValue = t('failed'); });
       });
       actions.push(all);
     }

@@ -34,9 +34,6 @@ use model::{Hook, LinkOverride, Pause, Subfolders, WatchedFolder, WatchedFolderS
 /// Wake-ups (file system events, commands) are gathered this long before
 /// a tick, so a burst of events is one tick.
 const DEBOUNCE: Duration = Duration::from_millis(150);
-/// The windows hear about changes at most this often (the last change is
-/// always sent).
-const CHANGED_EVERY: Duration = Duration::from_millis(250);
 
 pub struct WatchService {
     pub engine: Engine<AppHost>,
@@ -48,9 +45,7 @@ pub struct WatchService {
     /// Whether the tray menu shows watching, and as paused, to rebuild it
     /// only when that changes.
     tray_state: Mutex<Option<(bool, bool)>>,
-    /// When the windows were last told about a change, and whether a
-    /// delayed telling is on its way.
-    changed: Mutex<(Option<std::time::Instant>, bool)>,
+    changed: crate::util::Throttle,
     /// Scripts the user picked in Aktar's own file dialog this session, by
     /// hook ID, waiting for their folder to be saved. A script hook is only
     /// saved or run when it's one of these or already saved as it is.
@@ -78,7 +73,7 @@ impl WatchService {
             wake: tokio::sync::Notify::new(),
             request: Mutex::new(SettingsRequest::default()),
             tray_state: Mutex::new(None),
-            changed: Mutex::new((None, false)),
+            changed: Default::default(),
             picked_scripts: Mutex::new(std::collections::HashMap::new()),
         }
     }
@@ -160,35 +155,12 @@ impl Host for AppHost {
         crate::clipboard::copy(&links.join("\n"));
     }
 
-    /// At most every `CHANGED_EVERY`, with the last change always sent:
-    /// every window reloads on it.
+    /// Every window reloads on it, so not for each file.
     fn changed(&self) {
         let core = self.core();
         refresh_tray_if_needed(&core);
-        let delay = {
-            let mut changed = core.watched.changed.lock().unwrap();
-            if changed.1 {
-                return;
-            }
-            let since = changed.0.map(|at| at.elapsed());
-            match since {
-                Some(since) if since < CHANGED_EVERY => {
-                    changed.1 = true;
-                    CHANGED_EVERY - since
-                }
-                _ => {
-                    changed.0 = Some(std::time::Instant::now());
-                    drop(changed);
-                    core.notify(events::WATCHED_CHANGED);
-                    return;
-                }
-            }
-        };
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(delay).await;
-            *core.watched.changed.lock().unwrap() = (Some(std::time::Instant::now()), false);
-            core.notify(events::WATCHED_CHANGED);
-        });
+        let throttle = core.watched.changed.clone();
+        throttle.run(move || core.notify(events::WATCHED_CHANGED));
     }
 
     fn conditions(&self) -> Conditions {

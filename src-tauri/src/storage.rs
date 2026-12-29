@@ -1921,7 +1921,7 @@ mod live_tests {
             *byte = seed as u8;
         }
         std::fs::write(&path, &data).unwrap();
-        let sha256 = crate::util::content_hashes(&path).unwrap().sha256;
+        let sha256 = crate::util::sha256_file(&path).unwrap();
         (path, sha256)
     }
 
@@ -1930,7 +1930,7 @@ mod live_tests {
         let bytes = crate::http::client().get(&url).send().await.unwrap().bytes().await.unwrap();
         let path = std::env::temp_dir().join(format!("aktar-download-{}", crate::util::new_id()));
         std::fs::write(&path, &bytes).unwrap();
-        let sha256 = crate::util::content_hashes(&path).unwrap().sha256;
+        let sha256 = crate::util::sha256_file(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         sha256
     }

@@ -406,19 +406,23 @@ pub struct DeleteFailure {
 }
 
 /// Delete Selected: each key through the bucket browser's delete (to the
-/// trash where it's on; records at the key marked deleted); errors are
-/// kept per key and the rest go on.
+/// trash where it's on; records at the key marked deleted), four at a time;
+/// errors are kept per key and the rest go on.
 pub async fn delete(core: &SharedCore, destination_id: &str, keys: Vec<String>) -> Vec<DeleteFailure> {
-    let mut failures = Vec::new();
-    core.galleries
-        .together(core, async {
-            for key in keys {
-                if let Err(error) = crate::commands::delete_bucket_object(core, destination_id, &key).await {
-                    failures.push(DeleteFailure { key, error });
+    let results = core
+        .galleries
+        .together(
+            core,
+            crate::util::run_ordered(4, keys, |key| {
+                let (core, destination_id) = (core.clone(), destination_id.to_string());
+                async move {
+                    let result = crate::commands::delete_bucket_object(&core, &destination_id, &key).await;
+                    result.err().map(|error| DeleteFailure { key, error })
                 }
-            }
-        })
+            }),
+        )
         .await;
+    let failures = results.into_iter().flatten().collect();
     core.notify(events::HISTORY_CHANGED);
     failures
 }

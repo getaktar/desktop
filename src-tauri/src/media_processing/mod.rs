@@ -369,36 +369,107 @@ pub fn media_info(path: &Path) -> Result<MediaInfo, String> {
 /// `on_frame(pixels, stride, seconds)` until it returns false or the video
 /// ends. Blocks.
 pub fn read_frames(path: &Path, width: u32, height: u32, start: f64, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
+    let mut start = Some(start);
+    read_frames_from(path, width, height, &mut || start.take(), on_frame)
+}
+
+/// `read_frames` from each second `next_start` gives, with the file opened
+/// once.
+fn read_frames_from(path: &Path, width: u32, height: u32, next_start: &mut dyn FnMut() -> Option<f64>, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
     #[cfg(windows)]
-    return media_windows::read_frames(path, width, height, start, on_frame);
+    return media_windows::read_frames(path, width, height, next_start, on_frame);
     #[cfg(target_os = "linux")]
-    return media_linux::read_frames(path, width, height, start, on_frame);
+    return media_linux::read_frames(path, width, height, next_start, on_frame);
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (path, width, height, start, on_frame);
+        let _ = (path, width, height, next_start, on_frame);
         Err("No video decoder on this platform".into())
     }
 }
 
-/// The frame shown at `at` seconds, `width` x `height`. Blocks.
-pub fn frame_at(path: &Path, width: u32, height: u32, at: f64, frame_rate: f64) -> Result<image::RgbaImage, String> {
-    // The frame shown at `at`: the first one from there on, else the last
-    // one before it (a screen recording has no new frame while nothing
-    // changes, and its sound can run past the last frame).
-    let mut found: Option<(Vec<u8>, u32)> = None;
-    let early = 0.5 / frame_rate.max(1.0);
-    // An accurate seek past the last frame finds nothing: then from a bit
-    // before.
-    for from in [at, (at - 2.0).max(0.0), 0.0] {
-        read_frames(path, width, height, from, &mut |pixels, stride, time| {
-            found = Some((pixels.to_vec(), stride));
-            time + early < at
-        })?;
-        if found.is_some() || from == 0.0 {
-            break;
+/// The frame shown at each of `times` (seconds), `width` x `height`, given
+/// to `on_frame` in that order. Blocks.
+pub fn frames_at(path: &Path, width: u32, height: u32, times: &[f64], frame_rate: f64, on_frame: &mut dyn FnMut(Result<image::RgbaImage, String>)) {
+    let mut rest = times;
+    while !rest.is_empty() {
+        let search = std::cell::RefCell::new(FrameSearch::new(rest, frame_rate));
+        let read = {
+            let mut given = 0;
+            let result = read_frames_from(
+                path,
+                width,
+                height,
+                &mut || {
+                    let start = search.borrow_mut().next_start();
+                    // The frames found by now, while the reader is idle.
+                    for found in search.borrow_mut().take_done() {
+                        given += 1;
+                        on_frame(found.map(|(pixels, stride)| rgba(&pixels, stride, width, height)).ok_or_else(|| "No frame there".to_string()));
+                    }
+                    start
+                },
+                &mut |pixels, stride, time| search.borrow_mut().take(pixels, stride, time),
+            );
+            result.map(|()| given).map_err(|error| (given, error))
+        };
+        match read {
+            Ok(_) => return,
+            // One frame that can't be read doesn't cost the others theirs.
+            Err((given, error)) => {
+                on_frame(Err(error));
+                rest = &rest[(given + 1).min(rest.len())..];
+            }
         }
     }
-    let (pixels, stride) = found.ok_or_else(|| "No frame there".to_string())?;
+}
+
+/// Finds the frame shown at each time: the first one from there on, else
+/// the last one before it (a screen recording has no new frame while
+/// nothing changes, and its sound can run past the last frame).
+struct FrameSearch<'a> {
+    times: &'a [f64],
+    /// The time looked for, and how many places it was read from.
+    index: usize,
+    tries: usize,
+    early: f64,
+    found: Option<(Vec<u8>, u32)>,
+    done: Vec<Option<(Vec<u8>, u32)>>,
+}
+
+impl<'a> FrameSearch<'a> {
+    fn new(times: &'a [f64], frame_rate: f64) -> Self {
+        Self { times, index: 0, tries: 0, early: 0.5 / frame_rate.max(1.0), found: None, done: Vec::new() }
+    }
+
+    /// Where to read from next: called first, and after each read's end.
+    fn next_start(&mut self) -> Option<f64> {
+        // An accurate seek past the last frame finds nothing: then from a
+        // bit before.
+        let starts = |at: f64| [at, (at - 2.0).max(0.0), 0.0];
+        let ended = self.tries > 0 && (self.found.is_some() || self.tries == 3 || starts(self.times[self.index])[self.tries - 1] == 0.0);
+        if ended {
+            self.done.push(self.found.take());
+            self.index += 1;
+            self.tries = 0;
+        }
+        let at = *self.times.get(self.index)?;
+        self.tries += 1;
+        Some(starts(at)[self.tries - 1])
+    }
+
+    /// A frame read; whether the next one is wanted too.
+    fn take(&mut self, pixels: &[u8], stride: u32, time: f64) -> bool {
+        self.found = Some((pixels.to_vec(), stride));
+        time + self.early < self.times[self.index]
+    }
+
+    fn take_done(&mut self) -> Vec<Option<(Vec<u8>, u32)>> {
+        std::mem::take(&mut self.done)
+    }
+}
+
+/// BGRA rows as an image.
+fn rgba(pixels: &[u8], stride: u32, width: u32, height: u32) -> image::RgbaImage {
     let mut image = image::RgbaImage::new(width, height);
     for (y, row) in image.rows_mut().enumerate() {
         let line = &pixels[y * stride as usize..];
@@ -407,7 +478,7 @@ pub fn frame_at(path: &Path, width: u32, height: u32, at: f64, frame_rate: f64) 
             *pixel = image::Rgba([line[i + 2], line[i + 1], line[i], 255]);
         }
     }
-    Ok(image)
+    image
 }
 
 /// `source` with the trim editor's `edits` applied, written to `target`
@@ -719,6 +790,33 @@ mod tests {
         assert_eq!(out, [128]);
     }
 
+    /// Frames at 0, 1, 2 and 3 s: what's shown at a time, and past the end.
+    #[test]
+    fn finds_the_frame_shown_at_each_time() {
+        let mut search = FrameSearch::new(&[1.0, 2.4, 9.0, 0.0], 10.0);
+        let mut starts = Vec::new();
+        while let Some(start) = search.next_start() {
+            starts.push(start);
+            for frame in 0..4u8 {
+                let time = f64::from(frame);
+                if time >= start && !search.take(&[frame], 4, time) {
+                    break;
+                }
+            }
+        }
+        assert_eq!(starts, vec![1.0, 2.4, 9.0, 7.0, 0.0, 0.0]);
+        let frames: Vec<u8> = search.take_done().into_iter().map(|found| found.unwrap().0[0]).collect();
+        assert_eq!(frames, vec![1, 3, 3, 0]);
+    }
+
+    #[test]
+    fn a_video_without_frames_ends_the_search() {
+        let mut search = FrameSearch::new(&[5.0, 0.0], 30.0);
+        let starts: Vec<f64> = std::iter::from_fn(|| search.next_start()).collect();
+        assert_eq!(starts, vec![5.0, 3.0, 0.0, 0.0]);
+        assert_eq!(search.take_done(), vec![None, None]);
+    }
+
     /// The trim editor's render and frames on a real recording, on this
     /// platform's decoder (Media Foundation or GStreamer):
     /// `AKTAR_RENDER_SOURCE=/path/recording.mp4 cargo test renders_a_recording -- --ignored`.
@@ -746,9 +844,19 @@ mod tests {
             assert!((out.duration - edits.output_duration()).abs() < 0.15, "{name}: {} vs {}", out.duration, edits.output_duration());
             assert_eq!(out.has_audio, info.has_audio, "{name}");
         }
-        for at in [0.0, d / 2.0, d - 0.05] {
-            let frame = frame_at(&source, 160, 90, at, info.frame_rate).unwrap();
-            assert_eq!(frame.dimensions(), (160, 90));
+        // The filmstrip's frames, read with the file opened once, are the
+        // ones each gets on its own.
+        let times = [0.0, d / 2.0, 1.0, d - 0.05, d + 1.0, d / 3.0];
+        let (mut together, mut alone) = (Vec::new(), Vec::new());
+        let started = std::time::Instant::now();
+        frames_at(&source, 160, 90, &times, info.frame_rate, &mut |frame| together.push(frame.unwrap()));
+        println!("{} frames in {:?}", times.len(), started.elapsed());
+        let started = std::time::Instant::now();
+        for at in times {
+            frames_at(&source, 160, 90, &[at], info.frame_rate, &mut |frame| alone.push(frame.unwrap()));
         }
+        println!("one by one in {:?}", started.elapsed());
+        assert!(together == alone);
+        assert!(together.iter().all(|frame| frame.dimensions() == (160, 90)));
     }
 }

@@ -448,7 +448,8 @@ struct DeleteBatch {
 struct Hints {
     /// Walk the folder: events were lost, or something big happened.
     rescan: bool,
-    paths: HashSet<PathBuf>,
+    /// With whether it was only written (`hint_written`).
+    paths: HashMap<PathBuf, bool>,
 }
 
 struct Inner {
@@ -505,12 +506,26 @@ pub struct AfterSuccess {
     pub payload: serde_json::Value,
 }
 
-/// A folder's hints, with which of the paths are folders (looked at before
-/// the lock is taken).
+/// A folder's hints, sorted before the lock is taken: a folder that was
+/// made or moved in is walked with the rest.
 struct Hinted {
     folder_id: String,
     rescan: bool,
-    paths: Vec<(bool, PathBuf)>,
+    files: Vec<PathBuf>,
+}
+
+impl Hinted {
+    fn new(folder_id: String, hints: Hints) -> Self {
+        let mut hinted = Hinted { folder_id, rescan: hints.rescan, files: Vec::new() };
+        for (path, only_written) in hints.paths {
+            if !path.is_dir() {
+                hinted.files.push(path);
+            } else if !only_written {
+                hinted.rescan = true;
+            }
+        }
+        hinted
+    }
 }
 
 /// A candidate looked at in a tick, on its way to a decision.
@@ -696,16 +711,27 @@ impl<H: Host> Engine<H> {
     /// were lost and the whole folder is walked again). Called from the
     /// watchers' threads: only its own small lock, nothing else.
     pub fn hint(&self, folder_id: &str, path: Option<PathBuf>) {
+        self.add_hint(folder_id, path, false);
+    }
+
+    /// `path` was written, not made, renamed or removed. Windows says this
+    /// of a folder too, each time something in it changes, which has an
+    /// event of its own: the folder isn't walked for it.
+    pub fn hint_written(&self, folder_id: &str, path: PathBuf) {
+        self.add_hint(folder_id, Some(path), true);
+    }
+
+    fn add_hint(&self, folder_id: &str, path: Option<PathBuf>, only_written: bool) {
         let mut hints = self.hints.lock().unwrap();
         let entry = hints.entry(folder_id.to_string()).or_default();
         match path {
             Some(_) if entry.rescan => {}
             Some(path) if entry.paths.len() < MAX_HINTS => {
-                entry.paths.insert(path);
+                entry.paths.entry(path).and_modify(|known| *known &= only_written).or_insert(only_written);
             }
             _ => {
                 entry.rescan = true;
-                entry.paths = HashSet::new();
+                entry.paths = HashMap::new();
             }
         }
     }
@@ -754,15 +780,7 @@ impl<H: Host> Engine<H> {
         let wants_conditions = list.pause_on_battery || list.pause_on_metered;
         let ask = wants_conditions && self.inner.lock().unwrap().conditions_stale;
         let asked = ask.then(|| self.host.conditions());
-        // Which hinted paths are folders (one was created or moved in).
-        let hints: Vec<Hinted> = hints
-            .into_iter()
-            .map(|(folder_id, hints)| Hinted {
-                folder_id,
-                rescan: hints.rescan,
-                paths: hints.paths.into_iter().map(|path| (path.is_dir(), path)).collect(),
-            })
-            .collect();
+        let hints: Vec<Hinted> = hints.into_iter().map(|(folder_id, hints)| Hinted::new(folder_id, hints)).collect();
 
         let mut notify_changed = false;
         let mut due: Vec<(WatchedFolder, String, PathBuf, bool)> = Vec::new();
@@ -823,7 +841,7 @@ impl<H: Host> Engine<H> {
                 }
             }
 
-            for Hinted { folder_id, rescan, paths } in hints {
+            for Hinted { folder_id, rescan, files } in hints {
                 let Some(folder) = list.folders.iter().find(|folder| folder.id == folder_id) else { continue };
                 if paused || !folder.enabled {
                     continue;
@@ -837,11 +855,7 @@ impl<H: Host> Engine<H> {
                 if rescan {
                     runtime.next_scan = None;
                 }
-                for (is_dir, path) in paths {
-                    if is_dir {
-                        runtime.next_scan = None;
-                        continue;
-                    }
+                for path in files {
                     let Some(relative) = rules::relative_path(&folder.path, &path) else { continue };
                     if rules::in_scope(folder.subfolders, &relative) && !runtime.in_flight.contains_key(&relative) && !runtime.hashing.contains_key(&relative) {
                         runtime.candidates.entry(relative).or_insert_with(|| Candidate { path, stability: Stability::new(now), confirmed: false });

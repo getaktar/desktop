@@ -53,7 +53,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { forwardRef, memo, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 
 import { ConfirmDialog, MenuEntries, type MenuEntry } from "../components/Dialogs";
 import { QrCodeDialog } from "../components/QrCodeDialog";
@@ -99,7 +99,7 @@ import {
   withoutScheme,
   deleteMessage,
 } from "../lib/format";
-import { steppedProgress, useDestinations, useHistory, useJobs, useLive, useReducedMotion, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
+import { steppedProgress, useDestinations, useJobs, useLive, useRecentUploads, useReducedMotion, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
 import { sharex, type ShareXStatus } from "../lib/sharex";
 import { useI18n } from "../lib/i18n";
 import { LargeBatchBanners, PauseControl, watchingStatus } from "./settings/WatchedFolders";
@@ -117,7 +117,7 @@ export default function Panel() {
   const { t } = useI18n();
   const [destinations] = useDestinations();
   const [jobs] = useJobs();
-  const [records] = useHistory();
+  const recent = useRecentUploads(3);
   const [settings] = useSettings();
   const [names, refreshNames] = useLive<NameRequest[]>(api.pendingNames, [events.namesChanged], []);
   const [passwords, refreshPasswords] = useLive<PasswordRequest[]>(api.pendingPasswords, [events.passwordsChanged], []);
@@ -264,7 +264,6 @@ export default function Panel() {
   });
 
   const activeJobs = jobs.filter((job) => job.state.kind !== "succeeded" && job.state.kind !== "cancelled");
-  const recent = records.slice(0, 3);
   const currentDestination = defaultDestination(destinations);
   // Off for a destination whose bucket doesn't have the lifecycle rules,
   // whatever the setting says: nothing uploaded there expires.
@@ -1196,7 +1195,7 @@ function LinkPicker({ destination }: { destination: DestinationConfig | undefine
   );
 }
 
-function JobRow({ job }: { job: Job }) {
+const JobRow = memo(function JobRow({ job }: { job: Job }) {
   const { t } = useI18n();
   const reducedMotion = useReducedMotion();
   const state = job.state;
@@ -1238,7 +1237,13 @@ function JobRow({ job }: { job: Job }) {
         <MiddleText className="recent-name" text={job.filename} />
         {status}
         {(busy || state.kind === "waiting") && (
-          <ProgressBar thickness="medium" className="row-progress" value={busy && state.progress > 0 ? steppedProgress(state.progress, reducedMotion) : undefined} />
+          // Still while it waits: an endless animation for each waiting row
+          // keeps the panel busy in a long queue.
+          <ProgressBar
+            thickness="medium"
+            className="row-progress"
+            value={!busy ? 0 : state.progress > 0 ? steppedProgress(state.progress, reducedMotion) : undefined}
+          />
         )}
       </div>
       {(state.kind === "failed" || state.kind === "offline") && (
@@ -1271,7 +1276,7 @@ function JobRow({ job }: { job: Job }) {
       )}
     </div>
   );
-}
+});
 
 /** A row's second line: an optional icon and the text, in one colour. */
 function RowStatus({

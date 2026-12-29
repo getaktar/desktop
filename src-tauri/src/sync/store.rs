@@ -145,7 +145,7 @@ pub struct Resolver {
     pub directory: HashMap<String, (String, String)>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LocalDestination {
     pub id: String,
     pub fingerprint: String,
@@ -212,7 +212,12 @@ pub struct MergeOutcome {
 #[derive(Clone)]
 pub struct SyncStore {
     connection: Arc<Mutex<Connection>>,
+    /// When the local changes were last in the parts (`merge`).
+    collected: Arc<Mutex<Option<Collected>>>,
 }
+
+/// The database's change counter, and this device's destinations.
+type Collected = (u64, Vec<LocalDestination>);
 
 type PartKey = (String, String, String);
 
@@ -221,7 +226,7 @@ type Parts = HashMap<PartKey, Part>;
 
 impl SyncStore {
     pub fn new(connection: Arc<Mutex<Connection>>) -> Self {
-        Self { connection }
+        Self { connection, collected: Default::default() }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -406,15 +411,23 @@ impl SyncStore {
         seen: Option<(&str, u32, u64, Option<u64>)>,
     ) -> rusqlite::Result<MergeOutcome> {
         let mut connection = self.lock();
+        let mut collected = self.collected.lock().unwrap();
         let transaction = connection.transaction()?;
         let mut state = read_state(&transaction);
-        collect(&transaction, &mut state, resolver, now)?;
+        // Collecting compares the whole history. A device that was away
+        // merges file after file, and nothing is written in between unless
+        // something was changed here (every writer uses this connection).
+        let is_collected = collected.as_ref().is_some_and(|(changes, locals)| *changes == transaction.total_changes() && *locals == resolver.locals);
+        if !is_collected {
+            collect(&transaction, &mut state, resolver, now)?;
+        }
         let outcome = merge_into(&transaction, &mut state, entities, resolver, now)?;
         if let Some((device, epoch, seq, snapshot_seq)) = seen {
             set_seen(&transaction, device, epoch, seq, snapshot_seq)?;
         }
         write_state(&transaction, &state)?;
         transaction.commit()?;
+        *collected = Some((connection.total_changes(), resolver.locals.clone()));
         Ok(outcome)
     }
 
@@ -1650,6 +1663,30 @@ mod tests {
         assert_eq!(record.parts["future"].v, Some(json!(9)));
         assert!(entities.iter().any(|entity| entity.entity_type == "gadget"));
         assert_eq!(store.origins().get("R1").map(String::as_str), Some("B"));
+    }
+
+    /// A device that was away reads one file after another: an edit made
+    /// here between two of them is still taken before the second.
+    #[test]
+    fn an_edit_between_two_files_is_kept() {
+        let star = |u: i64, starred: bool| {
+            super::super::merge::parse_entities(Some(&json!({ "record": [{ "id": "R1", "parts": { "star": { "u": u, "d": "B", "v": starred } } }] })))
+        };
+        let connection = database();
+        let store = store(&connection, "A");
+        insert(&connection, "R1", "D1", "a.png");
+        let library = crate::library::store::LibraryStore::new(connection.clone());
+        let starred = || connection.lock().unwrap().query_row("SELECT starred_at IS NOT NULL FROM uploads WHERE id = 'R1'", [], |row| row.get::<_, bool>(0)).unwrap();
+        store.merge(&star(5_000, true), &resolver(), 10_000, None).unwrap();
+        assert!(starred());
+        // Nothing changed here: the next file's newer star is taken.
+        store.merge(&star(6_000, false), &resolver(), 10_100, None).unwrap();
+        assert!(!starred());
+        library.set_starred(&["R1".into()], true, 9_000).unwrap();
+        store.merge(&star(8_000, false), &resolver(), 10_200, None).unwrap();
+        assert!(starred(), "the edit made here is newer");
+        store.merge(&star(20_000, false), &resolver(), 20_100, None).unwrap();
+        assert!(!starred(), "and the file after it newer still");
     }
 
     #[test]

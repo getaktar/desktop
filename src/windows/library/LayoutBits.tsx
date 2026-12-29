@@ -1,8 +1,8 @@
 import { Button, SearchBox, Text } from "@fluentui/react-components";
 import { CopyRegular, DismissRegular, PlayFilled, QrCodeRegular, StarFilled } from "@fluentui/react-icons";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { FileIcon, useThumbnailURL } from "../../components/FileVisuals";
+import { FileIcon, useHasNoThumbnail, useThumbnailURL } from "../../components/FileVisuals";
 import type { DestinationConfig, UploadRecord } from "../../lib/api";
 import { expiryLabel, extensionOf, formatBytes, formatDateTime, recordLink, shortDay, formatTime } from "../../lib/format";
 import { useI18n, type Translate } from "../../lib/i18n";
@@ -75,20 +75,22 @@ export function whenText(millis: number, locale: string, t: Translate) {
   return `${shortDay(millis, locale, t)} ${formatTime(millis, locale)}`;
 }
 
-/** An upload's picture: its thumbnail on this device, an image's own link,
- * or a tile with its file type. */
+/** An upload's picture: its thumbnail on this device, an image's own link
+ * when there's none, or a tile with its file type. */
 export function Visual({ record, fit = "cover", showPlay = true }: { record: UploadRecord; fit?: "cover" | "contain"; showPlay?: boolean }) {
-  const thumbnail = useThumbnailURL(record);
+  const tile = useRef<HTMLDivElement>(null);
+  const thumbnail = useThumbnailURL(record, tile);
+  const hasNone = useHasNoThumbnail(record.id);
   const group = kindGroup(record);
   // Not an image's own link when it passes Aktar Edge (that would count a
   // download); its thumbnail comes from the bucket instead.
   const signed = useReadsSigned(record);
-  const url = thumbnail ?? (group === "images" && !record.encrypted && signed === false ? record.publicUrl : null);
+  const url = thumbnail ?? (hasNone && group === "images" && !record.encrypted && signed === false ? record.publicUrl : null);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
   const extension = extensionOf(record.localFilename).toUpperCase();
   return (
-    <div className={`visual visual-${group}`}>
+    <div ref={tile} className={`visual visual-${group}`}>
       {url && !failed ? (
         <img src={url} alt="" draggable={false} loading="lazy" style={{ objectFit: fit }} onError={() => setFailed(true)} />
       ) : (

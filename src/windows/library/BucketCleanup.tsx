@@ -25,12 +25,12 @@ import {
 } from "@fluentui/react-components";
 import { BroomRegular, ChevronDownRegular, WarningRegular } from "@fluentui/react-icons";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "../../components/Dialogs";
 import { api, errorMessage, isLimitedKey, usesTrash, type DestinationConfig } from "../../lib/api";
 import { deleteMessage, fileKind, formatBytes, formatDateTime, shortDay } from "../../lib/format";
-import { useHistory, useTauriEvent } from "../../lib/hooks";
+import { useGrowingCount, useHistory, useTauriEvent } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import { libraryApi, libraryEvents, newOperationId, type BulkProgress } from "../../lib/library";
 import { kindGroupLabel, type KindGroup } from "./LayoutBits";
@@ -172,6 +172,86 @@ function newestGroup(identical: boolean, objects: CleanupObject[]): DuplicateGro
   return { identical, objects, allButNewest: objects.filter((object) => object !== newest && !object.recordId).map((object) => object.key) };
 }
 
+const NO_LIBRARY = new Map<string, LibraryInfo>();
+
+/** A row of the Filters tab. */
+const FilteredRow = memo(function FilteredRow(props: {
+  object: CleanupObject;
+  /** What the Library knows of it. */
+  info?: LibraryInfo;
+  checked: boolean;
+  onToggle: (key: string, on: boolean) => void;
+}) {
+  const { t, locale } = useI18n();
+  const { object, info } = props;
+  return (
+    <tr className={info?.starred ? "cleanup-starred" : undefined}>
+      <td>
+        <Checkbox checked={props.checked} onChange={(_, data) => props.onToggle(object.key, Boolean(data.checked))} aria-label={object.key} />
+      </td>
+      <td className="cleanup-key">{nameOf(object.key)}</td>
+      <td className="cleanup-folder">{folderOf(object.key)}</td>
+      <td>{formatBytes(object.size, locale)}</td>
+      <td className="secondary">{object.lastModified ? shortDay(object.lastModified, locale, t) : ""}</td>
+      <td>
+        {!info ? (
+          <Text className="secondary">{t("Not in Library")}</Text>
+        ) : info.starred ? (
+          <Text className="secondary">{t("Starred · kept")}</Text>
+        ) : info.noteLinks > 0 ? (
+          <Text className="cleanup-warning">{info.noteLinks === 1 ? t("In Library · link in a note") : t("In Library · link in {0} notes", info.noteLinks)}</Text>
+        ) : (
+          <Text>{t("In Library")}</Text>
+        )}
+      </td>
+    </tr>
+  );
+});
+
+/** A file in the other tabs. */
+const ObjectRow = memo(function ObjectRow(props: { object: CleanupObject; checked: boolean; onToggle: (key: string, on: boolean) => void }) {
+  const { t, locale } = useI18n();
+  const { object } = props;
+  return (
+    <tr>
+      <td>
+        <Checkbox checked={props.checked} onChange={(_, data) => props.onToggle(object.key, Boolean(data.checked))} aria-label={object.key} />
+      </td>
+      <td className="cleanup-key">
+        {object.key}
+        {object.recordName && (
+          <Text size={200} className="secondary" block>
+            {t("In history as {0}", object.recordName)}
+          </Text>
+        )}
+      </td>
+      <td>{formatBytes(object.size, locale)}</td>
+      <td>{object.lastModified ? formatDateTime(object.lastModified, locale) : ""}</td>
+    </tr>
+  );
+});
+
+/** An upload whose file is gone. */
+const MissingRow = memo(function MissingRow(props: { record: ScanResult["missing"][number]; checked: boolean; onToggle: (id: string, on: boolean) => void }) {
+  const { locale } = useI18n();
+  const { record } = props;
+  return (
+    <tr>
+      <td>
+        <Checkbox checked={props.checked} aria-label={record.name} onChange={(_, data) => props.onToggle(record.id, Boolean(data.checked))} />
+      </td>
+      <td className="cleanup-key">
+        {record.name}
+        <Text size={200} className="secondary" block>
+          {record.key}
+        </Text>
+      </td>
+      <td>{formatBytes(record.size, locale)}</td>
+      <td>{formatDateTime(record.createdAt, locale)}</td>
+    </tr>
+  );
+});
+
 export function BucketCleanupDialog({
   destination,
   open,
@@ -243,17 +323,32 @@ export function BucketCleanupDialog({
     onClose();
   };
 
-  const toggle = (key: string, on: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
+  const toggle = useCallback(
+    (key: string, on: boolean) =>
+      setSelected((current) => {
+        const next = new Set(current);
+        if (on) next.add(key);
+        else next.delete(key);
+        return next;
+      }),
+    [],
+  );
+  const toggleMissing = useCallback(
+    (id: string, on: boolean) =>
+      setSelectedMissing((current) => {
+        const next = new Set(current);
+        if (on) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
 
-  /** Starred state and how many notes link to each key this destination's history knows. */
+  /** Starred state and how many notes link to each key this destination's
+   * history knows. Not while closed: it reads every note for every upload. */
   const library = useMemo(() => {
-    const notes = history.map((record) => record.note ?? "").filter((note) => note !== "");
+    if (!open) return NO_LIBRARY;
+    const notes = history.map((record) => record.note ?? "").filter((note) => note.includes("://"));
     const infos = new Map<string, LibraryInfo>();
     for (const record of history) {
       if (record.destinationId !== destination.id) continue;
@@ -261,13 +356,13 @@ export function BucketCleanupDialog({
       infos.set(record.objectKey, { starred: Boolean(record.starredAt), noteLinks: link ? notes.filter((note) => note.includes(link)).length : 0 });
     }
     return infos;
-  }, [history, destination.id]);
+  }, [open, history, destination.id]);
 
   const filteredOf = (files: CleanupObject[], current: CleanupFilters) => {
     const now = Date.now();
     return files.filter((object) => matches(object, current, now));
   };
-  const filtered = result ? filteredOf(result.files, filters) : [];
+  const filtered = useMemo(() => (result ? filteredOf(result.files, filters) : []), [result, filters]);
 
   /** Selects what the filters match, starred files left out. */
   const selectFiltered = (files: CleanupObject[], current: CleanupFilters) =>
@@ -289,8 +384,11 @@ export function BucketCleanupDialog({
     return [...folders].sort().slice(0, 30);
   }, [result]);
 
-  const sizes = new Map<string, number>();
-  for (const object of result ? result.files.concat(result.largest, result.orphans, result.duplicates.flatMap((group) => group.objects)) : []) sizes.set(object.key, object.size);
+  const sizes = useMemo(() => {
+    const sizes = new Map<string, number>();
+    for (const object of result ? result.files.concat(result.largest, result.orphans, result.duplicates.flatMap((group) => group.objects)) : []) sizes.set(object.key, object.size);
+    return sizes;
+  }, [result]);
   const selectedSize = [...selected].reduce((sum, key) => sum + (sizes.get(key) ?? 0), 0);
 
   const check = async (index: number) => {
@@ -332,29 +430,18 @@ export function BucketCleanupDialog({
     setSelectedMissing(new Set());
   };
 
-  const objectRow = (object: CleanupObject) => (
-    <tr key={object.key}>
-      <td>
-        <Checkbox checked={selected.has(object.key)} onChange={(_, data) => toggle(object.key, Boolean(data.checked))} aria-label={object.key} />
-      </td>
-      <td className="cleanup-key">
-        {object.key}
-        {object.recordName && (
-          <Text size={200} className="secondary" block>
-            {t("In history as {0}", object.recordName)}
-          </Text>
-        )}
-      </td>
-      <td>{formatBytes(object.size, locale)}</td>
-      <td>{object.lastModified ? formatDateTime(object.lastModified, locale) : ""}</td>
-    </tr>
-  );
+  const objectRow = (object: CleanupObject) => <ObjectRow key={object.key} object={object} checked={selected.has(object.key)} onToggle={toggle} />;
+
+  // A bucket can have tens of thousands of files.
+  const total = !result ? 0 : section === "filters" ? filtered.length : result[section].length;
+  const { count, hasMore, end } = useGrowingCount(total, 200, ".cleanup-table", section === "filters" ? filters : section);
 
   const table = (rows: ReactNode) => (
     <div className="cleanup-table">
       <table>
         <tbody>{rows}</tbody>
       </table>
+      {hasMore && <div ref={end} aria-hidden />}
     </div>
   );
 
@@ -376,15 +463,6 @@ export function BucketCleanupDialog({
       </MenuPopover>
     </Menu>
   );
-
-  const libraryStatus = (key: string) => {
-    const info = library.get(key);
-    if (!info) return <Text className="secondary">{t("Not in Library")}</Text>;
-    if (info.starred) return <Text className="secondary">{t("Starred · kept")}</Text>;
-    if (info.noteLinks > 0)
-      return <Text className="cleanup-warning">{info.noteLinks === 1 ? t("In Library · link in a note") : t("In Library · link in {0} notes", info.noteLinks)}</Text>;
-    return <Text>{t("In Library")}</Text>;
-  };
 
   const filtersContent = () => {
     const linked = filtered.filter((object) => selected.has(object.key) && (library.get(object.key)?.noteLinks ?? 0) > 0);
@@ -421,18 +499,11 @@ export function BucketCleanupDialog({
           <Text className="secondary">{t("Nothing matches these filters.")}</Text>
         ) : (
           table(
-            filtered.map((object) => (
-              <tr key={object.key} className={library.get(object.key)?.starred ? "cleanup-starred" : undefined}>
-                <td>
-                  <Checkbox checked={selected.has(object.key)} onChange={(_, data) => toggle(object.key, Boolean(data.checked))} aria-label={object.key} />
-                </td>
-                <td className="cleanup-key">{nameOf(object.key)}</td>
-                <td className="cleanup-folder">{folderOf(object.key)}</td>
-                <td>{formatBytes(object.size, locale)}</td>
-                <td className="secondary">{object.lastModified ? shortDay(object.lastModified, locale, t) : ""}</td>
-                <td>{libraryStatus(object.key)}</td>
-              </tr>
-            )),
+            filtered
+              .slice(0, count)
+              .map((object) => (
+                <FilteredRow key={object.key} object={object} info={library.get(object.key)} checked={selected.has(object.key)} onToggle={toggle} />
+              )),
           )
         )}
         {linked.length > 0 && (
@@ -465,7 +536,7 @@ export function BucketCleanupDialog({
               </Button>
             </div>
             <div className="cleanup-table">
-              {result.duplicates.map((group, index) => (
+              {result.duplicates.slice(0, count).map((group, index) => (
                 <div key={group.objects.map((object) => object.key).join("\n")} className="cleanup-group">
                   <div className="inline-row">
                     <Text weight="semibold">{group.identical ? t("Identical") : t("Same size, not checked")}</Text>
@@ -484,6 +555,7 @@ export function BucketCleanupDialog({
                   </table>
                 </div>
               ))}
+              {hasMore && <div ref={end} aria-hidden />}
             </div>
           </>
         );
@@ -493,7 +565,7 @@ export function BucketCleanupDialog({
             <Text size={200} className="secondary">
               {t("Files uploaded by other apps, by other devices without History Sync, or before you installed Aktar show here too. Check before deleting.")}
             </Text>
-            {result.orphans.length === 0 ? <Text className="secondary">{t("Every file is in your history.")}</Text> : table(result.orphans.map(objectRow))}
+            {result.orphans.length === 0 ? <Text className="secondary">{t("Every file is in your history.")}</Text> : table(result.orphans.slice(0, count).map(objectRow))}
           </>
         );
       case "missing":
@@ -501,36 +573,13 @@ export function BucketCleanupDialog({
           <Text className="secondary">{t("Every record’s file is in the bucket.")}</Text>
         ) : (
           table(
-            result.missing.map((record) => (
-              <tr key={record.id}>
-                <td>
-                  <Checkbox
-                    checked={selectedMissing.has(record.id)}
-                    aria-label={record.name}
-                    onChange={(_, data) =>
-                      setSelectedMissing((current) => {
-                        const next = new Set(current);
-                        if (data.checked) next.add(record.id);
-                        else next.delete(record.id);
-                        return next;
-                      })
-                    }
-                  />
-                </td>
-                <td className="cleanup-key">
-                  {record.name}
-                  <Text size={200} className="secondary" block>
-                    {record.key}
-                  </Text>
-                </td>
-                <td>{formatBytes(record.size, locale)}</td>
-                <td>{formatDateTime(record.createdAt, locale)}</td>
-              </tr>
-            )),
+            result.missing
+              .slice(0, count)
+              .map((record) => <MissingRow key={record.id} record={record} checked={selectedMissing.has(record.id)} onToggle={toggleMissing} />),
           )
         );
       case "largest":
-        return table(result.largest.map(objectRow));
+        return table(result.largest.slice(0, count).map(objectRow));
     }
   };
 

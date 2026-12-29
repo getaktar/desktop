@@ -1962,6 +1962,8 @@ export const api = {
   dismissJob: (id: string) => invoke<void>("dismiss_job", { id }),
 
   listHistory: () => invoke<UploadRecord[]>("list_history"),
+  /** The newest `limit` uploads, without reading the whole history. */
+  recentUploads: (limit: number) => invoke<UploadRecord[]>("recent_uploads", { limit }),
   /** Makes or fetches a history entry's missing thumbnail; true when it has one now. */
   loadRecordThumbnail: (id: string) => invoke<boolean>("load_record_thumbnail", { id }),
   /** A bucket file's thumbnail as a data URL, or null for its icon. */

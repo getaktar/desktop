@@ -270,8 +270,11 @@ pub fn evaluate(query: &Query, records: &[UploadRecord], context: &Context) -> O
     let names: HashMap<&str, &str> =
         context.tags.iter().chain(context.collections).map(|group| (group.id.as_str(), group.folded_name.as_str())).collect();
     let empty = HashSet::new();
+    // Folding each upload's names, link and note is most of the work, and
+    // only words are looked for in it.
+    let has_words = query.clauses.iter().any(|clause| matches!(clause.term, Term::Word(_)));
     for record in records {
-        let haystack = haystack(record, &names);
+        let haystack = if has_words { haystack(record, &names) } else { String::new() };
         let mut only_by_text = false;
         let matches = query.clauses.iter().all(|clause| {
             let found = match &clause.term {

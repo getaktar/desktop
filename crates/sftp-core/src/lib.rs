@@ -50,8 +50,17 @@ pub use russh::keys::{PrivateKey, PublicKey};
 pub const DEFAULT_PORT: u16 = 22;
 /// Connecting, the key exchange and signing in, each.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long one SFTP request may wait for its answer.
-const REQUEST_TIMEOUT_SECONDS: u64 = 60;
+/// How long one SFTP request may wait for its answer. A write waits for
+/// everything sent before it, up to 2 MB: on a line of 0.15 Mbit/s that's
+/// most of this.
+const REQUEST_TIMEOUT_SECONDS: u64 = 120;
+/// Writes on their way at once, 32 KB each: 2 MB, as much as OpenSSH takes
+/// in and what its own `sftp` sends. The library's 16 made a file go at
+/// 512 KB per round trip, whatever the line could do.
+const CONCURRENT_WRITES: usize = 64;
+/// What the server may send before it waits for us. russh's 2 MB held a
+/// download at 2 MB per round trip.
+const RECEIVE_WINDOW: u32 = 8 * 1024 * 1024;
 /// A connection nobody used for this long is closed.
 pub const IDLE_CLOSE: Duration = Duration::from_secs(60);
 /// How often an idle connection is looked at.
@@ -902,6 +911,7 @@ impl Client {
             keepalive_interval: Some(KEEPALIVE),
             keepalive_max: 3,
             nodelay: true,
+            window_size: RECEIVE_WINDOW,
             ..Default::default()
         });
         let seen = Arc::new(Mutex::new(None));
@@ -1095,7 +1105,7 @@ impl Client {
         }
         let test_key = format!("_aktar_test_{}.txt", &uuid::Uuid::new_v4().to_string().to_uppercase()[..8]);
         let test_path = self.path(&test_key)?;
-        let writable = write_file(&connection, &test_path, &mut &b"aktar connection test"[..], None).await.is_ok();
+        let writable = write_file(&connection, &self.base, &test_path, &mut &b"aktar connection test"[..], None).await.is_ok();
         Ok(TestOutcome::Connected(TestSession {
             host_key: host_key_text(&connection.host_key),
             fingerprint: fingerprint(&connection.host_key),
@@ -1142,9 +1152,8 @@ impl Client {
                 if let Some(progress) = &progress {
                     progress.start(byte_size);
                 }
-                make_parents(&connection, &base, &remote).await?;
                 let mut file = tokio::fs::File::open(local).await.map_err(|error| Error::Local(error.to_string()))?;
-                write_file(&connection, &remote, &mut file, progress.as_deref()).await
+                write_file(&connection, &base, &remote, &mut file, progress.as_deref()).await
             }
         });
         cancellable(cancel, upload).await?;
@@ -1158,10 +1167,7 @@ impl Client {
         self.run(|connection| {
             let remote = remote.clone();
             let base = base.clone();
-            async move {
-                make_parents(&connection, &base, &remote).await?;
-                write_file(&connection, &remote, &mut &data[..], None).await
-            }
+            async move { write_file(&connection, &base, &remote, &mut &data[..], None).await }
         })
         .await
     }
@@ -1315,9 +1321,8 @@ impl Client {
             let destination = destination.clone();
             let base = base.clone();
             async move {
-                make_parents(&connection, &base, &destination).await?;
                 let mut file = connection.sftp().await?.open(source.as_str()).await.map_err(|error| sftp_error(error, None))?;
-                write_file(&connection, &destination, &mut file, None).await
+                write_file(&connection, &base, &destination, &mut file, None).await
             }
         })
         .await
@@ -1381,7 +1386,11 @@ async fn open_sftp(handle: &client::Handle<Handler>, display: &str) -> Result<Sf
         Err(_) => return Err(Error::Timeout { host: display.to_string() }),
         Ok(result) => result?,
     }
-    let sftp_config = russh_sftp::client::Config { request_timeout_secs: REQUEST_TIMEOUT_SECONDS, ..Default::default() };
+    let sftp_config = russh_sftp::client::Config {
+        max_concurrent_writes: CONCURRENT_WRITES,
+        request_timeout_secs: REQUEST_TIMEOUT_SECONDS,
+        ..Default::default()
+    };
     match tokio::time::timeout(CONNECT_TIMEOUT, SftpSession::new_with_config(channel.into_stream(), sftp_config)).await {
         Err(_) => Err(Error::Timeout { host: display.to_string() }),
         Ok(Err(_)) => Err(Error::NoSftp),
@@ -1481,11 +1490,18 @@ impl Drop for PartGuard {
 }
 
 /// Writes `source` to the part file next to `path`, then renames it over
-/// `path`. `progress` counts the bytes as they go.
-async fn write_file<R: AsyncRead + Unpin>(connection: &Arc<Connection>, path: &str, source: &mut R, progress: Option<&dyn Progress>) -> Result<()> {
+/// `path`, making the folders it goes in when they aren't there.
+/// `progress` counts the bytes as they go.
+async fn write_file<R: AsyncRead + Unpin>(
+    connection: &Arc<Connection>,
+    base: &str,
+    path: &str,
+    source: &mut R,
+    progress: Option<&dyn Progress>,
+) -> Result<()> {
     let part = part_path(path);
     let mut guard = PartGuard { connection: Some(connection.clone()), path: part.clone() };
-    let mut file = connection.sftp().await?.create(part.as_str()).await.map_err(|error| sftp_error(error, None))?;
+    let mut file = create_part(connection, base, path, &part).await?;
     let mut buffer = vec![0u8; CHUNK];
     loop {
         let read = source.read(&mut buffer).await.map_err(|error| Error::Local(error.to_string()))?;
@@ -1502,6 +1518,27 @@ async fn write_file<R: AsyncRead + Unpin>(connection: &Arc<Connection>, path: &s
     replace(connection, &part, path).await?;
     guard.disarm();
     Ok(())
+}
+
+/// Opens the part file for writing. Its folders are nearly always there
+/// already, and asking for each takes a round trip or two, so they're only
+/// made when the file can't be opened.
+async fn create_part(connection: &Connection, base: &str, path: &str, part: &str) -> Result<russh_sftp::client::fs::File> {
+    let sftp = connection.sftp().await?;
+    let error = match sftp.create(part).await {
+        Ok(file) => return Ok(file),
+        Err(error) => error,
+    };
+    let folders = parent_folders(base, path);
+    if folders.is_empty() || !matches!(error, SftpError::Status(_)) {
+        return Err(sftp_error(error, None));
+    }
+    if is_status(&error, StatusCode::NoSuchFile) {
+        // One this connection made may have been deleted since.
+        connection.made_folders.lock().unwrap().retain(|folder| !folders.contains(folder));
+    }
+    make_parents(connection, base, path).await?;
+    sftp.create(part).await.map_err(|error| sftp_error(error, None))
 }
 
 /// Moves `from` over `to`: `posix-rename@openssh.com` where the server

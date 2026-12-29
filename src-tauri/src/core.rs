@@ -101,6 +101,8 @@ pub struct Core {
     pub edge_links: crate::edge::links::LinkStore,
     /// Aktar Edge: clean-ups of deleted or trashed records not finished yet.
     pub edge_cleanups: crate::edge::cleanups::CleanupStore,
+    history_told: crate::util::Throttle,
+    library_told: crate::util::Throttle,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -150,6 +152,8 @@ impl Core {
             edge_events: crate::edge::events::EventState::load(&local_data_dir),
             edge_links: crate::edge::links::LinkStore::load(&local_data_dir),
             edge_cleanups: crate::edge::cleanups::CleanupStore::load(&local_data_dir),
+            history_told: Default::default(),
+            library_told: Default::default(),
         }))
     }
 
@@ -157,8 +161,23 @@ impl Core {
         let _ = self.app.emit(event, payload);
     }
 
+    /// Tells the windows about a change. They load the whole history again
+    /// on the two events a batch of uploads would send by the hundred, so
+    /// those go out a few times a second at most (`Throttle`).
+    pub fn tell(&self, event: &str) {
+        let throttle = match event {
+            events::HISTORY_CHANGED => &self.history_told,
+            crate::library::events::LIBRARY_CHANGED => &self.library_told,
+            _ => return self.emit(event, ()),
+        };
+        let (app, event) = (self.app.clone(), event.to_string());
+        throttle.run(move || {
+            let _ = app.emit(&event, ());
+        });
+    }
+
     pub fn notify(&self, event: &str) {
-        self.emit(event, ());
+        self.tell(event);
         // A local change: history sync writes it soon after.
         if event == events::HISTORY_CHANGED || event == crate::library::events::LIBRARY_CHANGED {
             self.sync.changed();

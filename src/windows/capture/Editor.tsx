@@ -101,7 +101,7 @@ import {
   type StampSymbol,
 } from "../../lib/captureDocument";
 import CombineDialog from "../../components/CombineDialog";
-import { composeExport, exportBody, exportPng, FONT_FAMILY, measureLine, renderLayers, type Layers } from "../../lib/captureRender";
+import { CaptureView, exportBody, exportPng, FONT_FAMILY, measureLine, type Layers } from "../../lib/captureRender";
 import { capturesApi, imageUrl, routeParams, type CombineSource, type EditorAction, type EditorLoad } from "../../lib/captures";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useI18n } from "../../lib/i18n";
@@ -210,6 +210,7 @@ export default function Editor() {
   const [dropping, setDropping] = useState(false);
   const gesture = useRef<Gesture>({ kind: "none" });
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [picture] = useState(() => new CaptureView());
   const stageRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const closing = useRef(false);
@@ -322,17 +323,17 @@ export default function Editor() {
     const ratio = window.devicePixelRatio || 1;
     const cssWidth = view.canvas.width * scale;
     const cssHeight = view.canvas.height * scale;
-    canvas.width = Math.max(1, Math.round(cssWidth * ratio));
-    canvas.height = Math.max(1, Math.round(cssHeight * ratio));
+    const pixelWidth = Math.max(1, Math.round(cssWidth * ratio));
+    const pixelHeight = Math.max(1, Math.round(cssHeight * ratio));
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${cssHeight}px`;
     const frame = requestAnimationFrame(() => {
       const ctx = canvas.getContext("2d")!;
-      const picture = composeExport(view.shown, renderLayers(view.shown, image, textEdit?.id, layers));
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      picture.draw(ctx, view.shown, image, textEdit?.id, layers);
       const k = scale * ratio;
       if (guides) {
         // Split's guides over the export.
@@ -391,7 +392,7 @@ export default function Editor() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, image, doc, scale, cropping, draftCrop, selected, textEdit, layers, guides]);
+  }, [view, image, doc, scale, cropping, draftCrop, selected, textEdit, layers, guides, picture]);
 
   // Pointer in image pixels.
   const toImage = (event: { clientX: number; clientY: number }): Point => {

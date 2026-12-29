@@ -397,8 +397,13 @@ impl History {
     }
 
     fn record_from_row(&self, row: &Row) -> rusqlite::Result<UploadRecord> {
+        self.record(row, |id| self.thumbnails.path(id))
+    }
+
+    /// `thumbnail` finds an upload's thumbnail file.
+    fn record(&self, row: &Row, thumbnail: impl Fn(&str) -> Option<std::path::PathBuf>) -> rusqlite::Result<UploadRecord> {
         let id: String = row.get(0)?;
-        let thumbnail_path = self.thumbnails.path(&id).map(|path| path.to_string_lossy().into_owned());
+        let thumbnail_path = thumbnail(&id).map(|path| path.to_string_lossy().into_owned());
         let short = crate::short_links::store::split_active(row.get(24)?);
         let deletion_url: Option<String> = row.get(21)?;
         let share_page_key: Option<String> = row.get(14)?;
@@ -493,7 +498,8 @@ impl History {
                 record.origin_name = Some(name.clone());
             }
         }
-        let mut memberships = self.library().memberships();
+        let library = self.library();
+        let mut memberships = only.map(|ids| library.memberships_of(ids)).unwrap_or_else(|| library.memberships());
         for record in &mut records {
             if let Some((tags, collections)) = memberships.remove(&record.id) {
                 record.tag_ids = tags;
@@ -596,17 +602,48 @@ impl History {
     /// Newest first, without the ones in the trash, with their tags and
     /// collections.
     pub fn all(&self) -> Vec<UploadRecord> {
+        // Asking for each upload's file on its own costs more than all the
+        // rest of this, on Windows most of all.
+        let thumbnails = self.thumbnails.listing();
         let records: Vec<UploadRecord> = {
             let connection = self.connection.lock().unwrap();
             let Ok(mut statement) = connection.prepare(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE trashed_at IS NULL ORDER BY created_at DESC")) else {
                 return Vec::new();
             };
             statement
-                .query_map([], |row| self.record_from_row(row))
+                .query_map([], |row| self.record(row, |id| thumbnails.path(id)))
                 .map(|rows| rows.filter_map(Result::ok).collect())
                 .unwrap_or_default()
         };
         self.with_memberships(records)
+    }
+
+    /// The newest uploads, not counting the ones in the trash: `all` cut to
+    /// `limit`, without reading the rest.
+    pub fn recent(&self, limit: usize) -> Vec<UploadRecord> {
+        let records: Vec<UploadRecord> = {
+            let connection = self.connection.lock().unwrap();
+            let Ok(mut statement) =
+                connection.prepare(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE trashed_at IS NULL ORDER BY created_at DESC LIMIT ?1"))
+            else {
+                return Vec::new();
+            };
+            statement
+                .query_map([limit as i64], |row| self.record_from_row(row))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default()
+        };
+        self.with_memberships(records)
+    }
+
+    /// How many uploads are starred, not counting the ones in the trash.
+    pub fn starred_count(&self) -> usize {
+        self.connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM uploads WHERE starred_at IS NOT NULL AND trashed_at IS NULL", [], |row| row.get::<_, i64>(0))
+            .map(|count| count as usize)
+            .unwrap_or(0)
     }
 
     /// Expiring uploads whose time is up at `now`, oldest first. One in the
@@ -671,11 +708,17 @@ impl History {
     pub fn get(&self, id: &str) -> Option<UploadRecord> {
         let record = {
             let connection = self.connection.lock().unwrap();
-            connection
-                .query_row(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE id = ?1 COLLATE NOCASE"), [id], |row| self.record_from_row(row))
-                .optional()
-                .ok()
-                .flatten()?
+            let find = |condition: &str| {
+                connection
+                    .prepare_cached(&format!("SELECT {SELECT_COLUMNS} FROM uploads WHERE {condition}"))
+                    .and_then(|mut statement| statement.query_row([id], |row| self.record_from_row(row)).optional())
+                    .ok()
+                    .flatten()
+            };
+            // Our own ids are in the table as they're asked for here, which
+            // its index finds. One written another way (from a link, the
+            // CLI) is found by reading every row.
+            find("id = ?1").or_else(|| find("id = ?1 COLLATE NOCASE"))?
         };
         self.with_memberships(vec![record]).pop()
     }
@@ -1195,13 +1238,19 @@ impl History {
     /// The uploads of a gallery made at upload: every record (not in the
     /// trash) whose page is `page_key`, oldest first.
     pub fn with_page(&self, destination_id: &str, page_key: &str) -> Vec<UploadRecord> {
-        let mut records: Vec<UploadRecord> = self
-            .all()
-            .into_iter()
-            .filter(|record| record.destination_id == destination_id && record.share_page_key.as_deref() == Some(page_key) && record.trashed_at.is_none())
-            .collect();
-        records.sort_by_key(|record| record.created_at);
-        records
+        let records: Vec<UploadRecord> = {
+            let connection = self.connection.lock().unwrap();
+            let Ok(mut statement) = connection.prepare(&format!(
+                "SELECT {SELECT_COLUMNS} FROM uploads WHERE destination_id = ?1 AND share_page_key = ?2 AND trashed_at IS NULL ORDER BY created_at"
+            )) else {
+                return Vec::new();
+            };
+            statement
+                .query_map([destination_id, page_key], |row| self.record_from_row(row))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default()
+        };
+        self.with_memberships(records)
     }
 
     fn ids_for(&self, key: &str, destination_id: &str) -> Vec<String> {
@@ -1670,6 +1719,57 @@ mod tests {
         assert!(!history.page_closed(&destination.id, "a.png.gallery.html"));
         assert_eq!(history.page_write_key(&destination.id, "a.png.gallery.html"), "a.png.gallery.html");
         assert!(!history.get(&plain.id).unwrap().share_page_closed);
+    }
+
+    /// What asks for a few uploads finds them without reading the rest.
+    #[test]
+    fn finds_uploads_by_id_page_and_date() {
+        let connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        let history = History::for_tests(Arc::new(Mutex::new(connection)));
+        let destination = destination();
+        let insert = |name: &str, created_at: i64, page: Option<&str>| {
+            history.insert(NewRecord {
+                local_filename: name,
+                object_key: name,
+                public_url: "https://img.example.com/a.png",
+                destination: &destination,
+                mime_type: "image/png",
+                byte_size: 5,
+                expire_after_days: None,
+                content_hash: None,
+                watched_folder: None,
+                source: None,
+                request_note: None,
+                created_at: Some(created_at),
+                share_page_key: page,
+                encryption: None,
+            })
+        };
+        let old = insert("old.png", 1_000, Some("p/index.html"));
+        let new = insert("new.png", 3_000, Some("p/index.html"));
+        let other = insert("other.png", 2_000, None);
+        let library = history.library();
+        let tag = library.create(crate::library::store::GroupKind::Tag, "Bug", None, 1).unwrap();
+        library.add_members(crate::library::store::GroupKind::Tag, &tag.id, &[old.id.clone(), other.id.clone()], 2).unwrap();
+
+        assert_eq!(history.get(&old.id).unwrap().tag_ids, vec![tag.id.clone()]);
+        assert!(history.get(&new.id).unwrap().tag_ids.is_empty());
+        // From a link or the CLI it may be written another way.
+        assert_eq!(history.get(&old.id.to_lowercase()).unwrap().id, old.id);
+        assert!(history.get("nothing").is_none());
+
+        let ids = |records: Vec<UploadRecord>| records.into_iter().map(|record| record.id).collect::<Vec<_>>();
+        assert_eq!(ids(history.with_page("D1", "p/index.html")), [old.id.clone(), new.id.clone()]);
+        assert!(history.with_page("D2", "p/index.html").is_empty());
+        assert_eq!(ids(history.recent(2)), [new.id.clone(), other.id.clone()]);
+        assert_eq!(history.recent(2)[1].tag_ids, vec![tag.id]);
+        assert_eq!(ids(history.recent(10)), ids(history.all()));
+        assert_eq!(history.starred_count(), 0);
+        library.set_starred(&[old.id.clone(), new.id.clone()], true, 5).unwrap();
+        history.set_trashed(&new.id, 6, "trash/new.png");
+        assert_eq!(history.starred_count(), 1);
+        history.thumbnails.remove_all();
     }
 
     #[test]

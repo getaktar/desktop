@@ -23,7 +23,7 @@ import { ConfirmDialog, ContextMenu, PromptDialog, type ContextMenuState, type M
 import { ProviderIcon } from "../components/FileVisuals";
 import { api, errorMessage, events, hasKeys, usesTrash, type DestinationConfig } from "../lib/api";
 import { formatRecord, storageLocation } from "../lib/format";
-import { useDestinations, useHistory, useJobs, useLibraryOverview, useRequests, useSettings, useTauriEvent } from "../lib/hooks";
+import { useDestinations, useHistory, useLibraryOverview, useRequests, useSettings, useTauriEvent } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { libraryApi, libraryErrorMessage, tagColors, type CommandError, type Group } from "../lib/library";
 import { BucketView } from "./library/BucketView";
@@ -76,7 +76,6 @@ export default function Library() {
   useEffect(() => {
     if (records.length > 0) forgetGoneUsedUp(records);
   }, [records]);
-  const [jobs] = useJobs();
   const [requests] = useRequests();
   const [settings] = useSettings();
   const [layout, setLayoutState] = useLibraryLayout();
@@ -397,7 +396,6 @@ export default function Library() {
             layout={layout}
             onLayout={setLayout}
             records={records}
-            jobs={jobs.filter((job) => job.state.kind !== "succeeded" && job.state.kind !== "cancelled")}
             destinations={allDestinations}
             overview={overview}
             linkHealth={linkHealth}

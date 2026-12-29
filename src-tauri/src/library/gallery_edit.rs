@@ -249,10 +249,7 @@ pub async fn save(core: &SharedCore, target: &GalleryTarget, ids: Vec<String>) -
             let _ = storage.delete(&aside).await;
         }
     } else {
-        let mut files = Vec::new();
-        for record in &records {
-            files.push(bulk::gallery_file(core, record, now).await?);
-        }
+        let files = bulk::gallery_files(core, records.clone(), now).await.into_iter().collect::<Result<Vec<_>, _>>()?;
         // The same `created` and `expires` as the page had.
         let created = old.as_ref().and_then(GalleryPage::created).unwrap_or(now);
         let mut page = bulk::gallery_page(&files, created, None).with_look(host.page_theme.as_ref());

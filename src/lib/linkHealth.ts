@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { events } from "./api";
-import { useLive } from "./hooks";
+import { sharedLive } from "./hooks";
+import { sameValue } from "./sharedValue";
 
 /** Link health (docs/checks-and-extras.md in the Mac repo, part 2): the
  * shared links' last known states, kept by src-tauri/src/link_health.rs. */
@@ -49,5 +50,26 @@ export const linkHealthApi = {
 
 const EMPTY: LinkHealthOverview = { entries: {}, running: false, done: 0, total: 0, lastRun: null };
 
-export const useLinkHealth = () =>
-  useLive<LinkHealthOverview>(linkHealthApi.overview, [linkHealthEvents.changed, events.languageChanged], EMPTY)[0];
+let last = EMPTY;
+
+/** The entries that didn't change stay the same objects, and so do all of
+ * them together: a check tells its progress after every link. */
+function keepEntries(next: LinkHealthOverview): LinkHealthOverview {
+  const before = last.entries;
+  const ids = Object.keys(next.entries);
+  let changed = ids.length !== Object.keys(before).length;
+  for (const id of ids) {
+    if (before[id] && sameValue(before[id], next.entries[id])) next.entries[id] = before[id];
+    else changed = true;
+  }
+  if (!changed) next.entries = before;
+  return (last = next);
+}
+
+const useSharedLinkHealth = sharedLive<LinkHealthOverview>(
+  () => linkHealthApi.overview().then(keepEntries),
+  [linkHealthEvents.changed, events.languageChanged],
+  EMPTY,
+);
+
+export const useLinkHealth = () => useSharedLinkHealth()[0];

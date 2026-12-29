@@ -160,16 +160,32 @@ pub fn info(source: &Path) -> Result<MediaInfo, String> {
     Ok(MediaInfo { width, height, duration, frame_rate, has_audio: decoder.has_audio.load(Ordering::SeqCst) })
 }
 
-/// Calls `on_frame` with each decoded frame from `start` seconds on (BGRA
-/// rows top to bottom, `width` x `height`, its stride, its time in
-/// seconds), until it returns false or the video ends.
-pub fn read_frames(source: &Path, width: u32, height: u32, start: f64, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
+/// From each second `next_start` gives: calls `on_frame` with each decoded
+/// frame from there on (BGRA rows top to bottom, `width` x `height`, its
+/// stride, its time in seconds), until it returns false or the video ends.
+pub fn read_frames(source: &Path, width: u32, height: u32, next_start: &mut dyn FnMut() -> Option<f64>, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
     let chain = format!("videoconvert ! videoscale ! capsfilter caps=video/x-raw,format=BGRA,width={width},height={height},pixel-aspect-ratio=1/1");
     let decoder = decoder(source, "decodebin", &chain, None)?;
     decoder.preroll()?;
-    if start > 0.0 {
-        decoder.seek(start, None, gst::SeekFlags::ACCURATE)?;
+    let mut moved = false;
+    while let Some(start) = next_start() {
+        // A pipeline that ran goes back for 0 too, paused so it doesn't
+        // decode on meanwhile.
+        if moved {
+            decoder.pipeline.set_state(gst::State::Paused).map_err(|_| "The video couldn't be read".to_string())?;
+        }
+        if start > 0.0 || moved {
+            decoder.seek(start, None, gst::SeekFlags::ACCURATE)?;
+        }
+        moved = true;
+        read_until(&decoder, width, height, on_frame)?;
     }
+    Ok(())
+}
+
+/// The frames from where `decoder` is, until `on_frame` returns false or
+/// the video ends.
+fn read_until(decoder: &Decoder, width: u32, height: u32, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
     decoder.pipeline.set_state(gst::State::Playing).map_err(|_| "The video couldn't be read".to_string())?;
     let stride = width * 4;
     loop {

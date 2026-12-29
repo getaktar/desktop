@@ -50,6 +50,14 @@ function context(canvas: HTMLCanvasElement) {
   return ctx;
 }
 
+/** For the editor's view: canvases that stay on the GPU, unlike the
+ * export's, whose pixels are read back. */
+function viewContext(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("No 2D canvas");
+  return ctx;
+}
+
 let measuring: Context | null = null;
 /** A line's width at a font size, for text boxes and hit tests. */
 export function measureLine(line: string, fontSize: number) {
@@ -210,10 +218,28 @@ function redact(ctx: Context, item: { type: "blur" | "pixelate"; x: number; y: n
   ctx.putImageData(data, outer.x, outer.y, box.x - outer.x, box.y - outer.y, box.width, box.height);
 }
 
+/** `redact` for the view: the part around the box is worked on in a small
+ * canvas of its own, so the big one is never read back (browsers move a
+ * canvas that is off the GPU). */
+function redactInView(ctx: Context, item: Extract<Item, { type: "blur" | "pixelate" }>) {
+  const { width: imageWidth, height: imageHeight } = ctx.canvas;
+  const box = pixelBox(item, imageWidth, imageHeight);
+  if (!box) return;
+  const margin = item.type === "blur" ? BLUR_SIGMA * 3 : 0;
+  const outer = pixelBox({ x: box.x - margin, y: box.y - margin, width: box.width + 2 * margin, height: box.height + 2 * margin }, imageWidth, imageHeight)!;
+  const part = makeCanvas(outer.width, outer.height);
+  const partContext = context(part);
+  partContext.drawImage(ctx.canvas, outer.x, outer.y, outer.width, outer.height, 0, 0, outer.width, outer.height);
+  redact(partContext, { ...item, x: box.x - outer.x, y: box.y - outer.y, width: box.width, height: box.height });
+  // In place of what's there, not over it.
+  ctx.clearRect(box.x, box.y, box.width, box.height);
+  ctx.drawImage(part, box.x - outer.x, box.y - outer.y, box.width, box.height, box.x, box.y, box.width, box.height);
+}
+
 /** Combine's layer images by their `src`. */
 export type Layers = Map<string, CanvasImageSource>;
 
-export function drawItem(ctx: Context, item: Item, layers?: Layers) {
+export function drawItem(ctx: Context, item: Item, layers?: Layers, inView = false) {
   ctx.save();
   switch (item.type) {
     case "arrow":
@@ -294,7 +320,8 @@ export function drawItem(ctx: Context, item: Item, layers?: Layers) {
     }
     case "blur":
     case "pixelate":
-      redact(ctx, item);
+      if (inView) redactInView(ctx, item);
+      else redact(ctx, item);
       break;
     case "stamp":
       ctx.font = `${Math.round(item.size * 0.85)}px ${EMOJI_FONT}`;
@@ -343,16 +370,22 @@ function gradientLine(width: number, height: number, degrees: number) {
  * with its border and shadow (docs/checks-and-extras.md, part 4). */
 export function composeExport(document: CaptureDocument, layers: HTMLCanvasElement) {
   const canvas = canvasOf(document);
-  const content = contentRect(document);
   const output = makeCanvas(canvas.width, canvas.height);
-  const ctx = context(output);
+  compose(context(output), document, layers);
+  return output;
+}
+
+/** `composeExport` onto an empty canvas of the export's size. */
+function compose(ctx: Context, document: CaptureDocument, layers: HTMLCanvasElement, inView = false) {
+  const canvas = canvasOf(document);
+  const content = contentRect(document);
   const backdrop = document.backdrop;
   const border = document.border ?? null;
   const contentWidth = Math.round(content.width);
   const contentHeight = Math.round(content.height);
   if (!backdrop && !border && !document.shadow) {
     ctx.drawImage(layers, content.x, content.y, content.width, content.height, 0, 0, canvas.width, canvas.height);
-    return output;
+    return;
   }
   // The background.
   if (backdrop?.kind === "solid") {
@@ -369,7 +402,7 @@ export function composeExport(document: CaptureDocument, layers: HTMLCanvasEleme
     // The image's own edges: the content scaled to fill, blurred.
     const scale = 1 / 8;
     const small = makeCanvas(canvas.width * scale, canvas.height * scale);
-    const smallContext = context(small);
+    const smallContext = inView ? viewContext(small) : context(small);
     const fill = Math.max(small.width / content.width, small.height / content.height);
     const drawnWidth = content.width * fill;
     const drawnHeight = content.height * fill;
@@ -442,7 +475,80 @@ export function composeExport(document: CaptureDocument, layers: HTMLCanvasEleme
     ctx.fill(outer, "evenodd");
     ctx.restore();
   }
-  return output;
+}
+
+/** The editor's view: the export's picture, drawn again on every pointer
+ * move. It keeps the image with the items that didn't change since the
+ * last draw, so a drag draws the dragged item (and those above it) only. */
+export class CaptureView {
+  private base = makeCanvas(1, 1);
+  private work = makeCanvas(1, 1);
+  private picture = makeCanvas(1, 1);
+  /** What `base` shows. */
+  private image: CanvasImageSource | null = null;
+  private layers: Layers | undefined;
+  private inBase: Item[] = [];
+  /** The items of the last draw. */
+  private last: Item[] = [];
+
+  /** Draws the export over all of `target`. */
+  draw(target: Context, document: CaptureDocument, image: CanvasImageSource, skip?: string, layers?: Layers) {
+    const content = this.content(document, image, skip, layers);
+    const { width, height } = target.canvas;
+    target.imageSmoothingQuality = "high";
+    if (!document.backdrop && !document.border && !document.shadow) {
+      const crop = contentRect(document);
+      target.drawImage(content, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height);
+      return;
+    }
+    const size = canvasOf(document);
+    const ctx = resized(this.picture, size.width, size.height);
+    ctx.clearRect(0, 0, size.width, size.height);
+    compose(ctx, document, content, true);
+    target.drawImage(this.picture, 0, 0, width, height);
+  }
+
+  /** The image with its items, full size. */
+  private content(document: CaptureDocument, image: CanvasImageSource, skip?: string, layers?: Layers) {
+    const { width, height } = document.image;
+    const items = document.items.filter((item) => isDrawn(item) && item.id !== skip);
+    const steady = sameStart(items, this.last);
+    this.last = items;
+    const isStale = this.image !== image || this.layers !== layers || this.base.width !== width || this.base.height !== height || sameStart(items, this.inBase) < this.inBase.length;
+    const base = resized(this.base, width, height);
+    if (isStale) {
+      base.clearRect(0, 0, width, height);
+      base.drawImage(image, 0, 0, width, height);
+      this.image = image;
+      this.layers = layers;
+      this.inBase = [];
+    }
+    for (const item of items.slice(this.inBase.length, steady)) {
+      drawItem(base, item, layers, true);
+      this.inBase.push(item);
+    }
+    const moving = items.slice(this.inBase.length);
+    if (moving.length === 0) return this.base;
+    const work = resized(this.work, width, height);
+    work.clearRect(0, 0, width, height);
+    work.drawImage(this.base, 0, 0);
+    for (const item of moving) drawItem(work, item, layers, true);
+    return this.work;
+  }
+}
+
+/** How many items `a` and `b` start with in common. */
+function sameStart(a: Item[], b: Item[]) {
+  let count = 0;
+  while (count < a.length && count < b.length && a[count] === b[count]) count++;
+  return count;
+}
+
+/** `canvas`'s context, at that size (a size that changes empties it). */
+function resized(canvas: HTMLCanvasElement, width: number, height: number) {
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  return viewContext(canvas);
 }
 
 /** The export as PNG bytes. */

@@ -107,9 +107,11 @@ export function useBucketBrowser(destination: DestinationConfig) {
         hasLoadedMore.current = token !== null;
         setFolders((current) => (token ? [...current, ...page.folders] : page.folders));
         // A later page can hold an upload that was already slotted in.
-        setObjects((current) =>
-          token ? [...current, ...page.objects.filter((object) => !current.some((existing) => existing.key === object.key))] : page.objects,
-        );
+        setObjects((current) => {
+          if (!token) return page.objects;
+          const known = new Set(current.map((object) => object.key));
+          return [...current, ...page.objects.filter((object) => !known.has(object.key))];
+        });
         setNextToken(page.nextContinuationToken);
         setHasLoaded(true);
       } catch (error) {

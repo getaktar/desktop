@@ -5,10 +5,29 @@
 //! can't simply be made again. `<id>.none` remembers that none could be
 //! made, so it isn't tried again (which could mean downloading the file).
 
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 pub struct LocalStore {
     directory: PathBuf,
+}
+
+/// The thumbnail files there were at one moment (`LocalStore::listing`).
+pub struct Listing<'a> {
+    store: &'a LocalStore,
+    names: HashSet<OsString>,
+}
+
+impl Listing<'_> {
+    /// `LocalStore::path`, without asking the disk.
+    pub fn path(&self, id: &str) -> Option<PathBuf> {
+        EXTENSIONS
+            .iter()
+            .map(|extension| format!("{id}.{extension}"))
+            .find(|name| self.names.contains(OsStr::new(name.as_str())))
+            .map(|name| self.store.directory.join(name))
+    }
 }
 
 const EXTENSIONS: [&str; 2] = ["webp", "png"];
@@ -31,6 +50,13 @@ impl LocalStore {
     /// The upload's thumbnail file, if it has one.
     pub fn path(&self, id: &str) -> Option<PathBuf> {
         EXTENSIONS.iter().map(|extension| self.file(id, extension)).find(|path| path.exists())
+    }
+
+    /// Every file there is, read in one go: for a whole history, where
+    /// `path` would look each one up on its own.
+    pub fn listing(&self) -> Listing<'_> {
+        let names = std::fs::read_dir(&self.directory).map(|entries| entries.flatten().map(|entry| entry.file_name()).collect()).unwrap_or_default();
+        Listing { store: self, names }
     }
 
     /// WebP, or PNG when WebP couldn't be encoded.
@@ -124,6 +150,11 @@ mod tests {
         assert!(!store.file("A", "png").exists());
         store.mark_unavailable("B");
         assert!(store.is_unavailable("B"));
+        store.store("C", b"png");
+        let listing = store.listing();
+        for id in ["A", "B", "C", "D"] {
+            assert_eq!(listing.path(id), store.path(id), "{id}");
+        }
         assert!(disk_usage(store.directory()) > 0);
         store.remove("A");
         assert!(store.path("A").is_none());

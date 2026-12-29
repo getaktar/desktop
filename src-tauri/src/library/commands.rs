@@ -3,6 +3,7 @@
 //! galleries, Statistics and the text index.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -74,7 +75,11 @@ pub struct Overview {
 }
 
 #[tauri::command]
-pub fn library_overview(core: Core) -> Overview {
+pub async fn library_overview(core: Core<'_>) -> Result<Overview, ()> {
+    crate::commands::in_background(&core, overview).await
+}
+
+fn overview(core: &SharedCore) -> Overview {
     let library = core.history.library();
     let destinations = core.destinations.all();
     let galleries = library
@@ -93,7 +98,7 @@ pub fn library_overview(core: Core) -> Overview {
         tags: library.groups(GroupKind::Tag),
         collections: library.groups(GroupKind::Collection),
         galleries,
-        starred: core.history.all().iter().filter(|record| record.starred_at.is_some()).count(),
+        starred: core.history.starred_count(),
     }
 }
 
@@ -202,13 +207,7 @@ pub fn library_set_note(core: Core, id: String, note: String) -> Result<(), Comm
 /// narrows it to its filter.
 #[tauri::command]
 pub async fn library_search(core: Core<'_>, query: String) -> Result<super::search::SearchResult, ()> {
-    let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let records = core.history.all();
-        super::search::search(&core, &query, &records)
-    })
-    .await
-    .map_err(|_| ())
+    crate::commands::in_background(&core, move |core| super::search::search(core, &query, &core.history.all())).await
 }
 
 // MARK: - Bulk actions
@@ -221,8 +220,8 @@ fn check_count(ids: &[String]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn bulk_split(core: Core, action: Action, ids: Vec<String>, days: Option<u32>) -> Split {
-    bulk::split(&core, action, &ids, days.unwrap_or(0))
+pub async fn bulk_split(core: Core<'_>, action: Action, ids: Vec<String>, days: Option<u32>) -> Result<Split, ()> {
+    crate::commands::in_background(&core, move |core| bulk::split(core, action, &ids, days.unwrap_or(0))).await
 }
 
 #[tauri::command]
@@ -291,8 +290,8 @@ pub async fn bulk_zip(window: tauri::WebviewWindow, core: Core<'_>, operation_id
 }
 
 #[tauri::command]
-pub fn bulk_gallery_hosts(core: Core, ids: Vec<String>) -> Vec<(String, String, usize)> {
-    bulk::gallery_hosts(&core, &ids)
+pub async fn bulk_gallery_hosts(core: Core<'_>, ids: Vec<String>) -> Result<Vec<(String, String, usize)>, ()> {
+    crate::commands::in_background(&core, move |core| bulk::gallery_hosts(core, &ids)).await
 }
 
 #[tauri::command]
@@ -391,47 +390,58 @@ pub async fn bucket_move_many(core: Core<'_>, operation_id: String, destination_
     let storage = crate::storage::backend(&destination, &credentials).map_err(|error| error.to_string())?;
     let prefixes = crate::thumbnails::bucket_prefixes(&destination, &core.destinations.all());
     let mut report = Report { operation_id: operation_id.clone(), ..Default::default() };
-    let total = keys.len();
-    let mut claimed: HashSet<String> = HashSet::new();
-    let eligible: HashSet<String> = bucket_move_split(core.clone(), destination_id.clone(), keys.clone()).eligible.into_iter().collect();
-    let mut moves = Vec::new();
-    for (position, key) in keys.iter().enumerate() {
-        let name = key.rsplit('/').next().unwrap_or(key).to_string();
-        if !eligible.contains(key) {
-            continue;
-        }
+    let eligible = bucket_move_split(core.clone(), destination_id.clone(), keys).eligible;
+    let total = eligible.len();
+    let shared = Arc::new((core.inner().clone(), destination, storage, prefixes));
+    // The names given out, and how many are done.
+    let progress = Arc::new(Mutex::new((HashSet::<String>::new(), 0)));
+    let moved = crate::util::run_ordered(bulk::PER_DESTINATION, eligible, |key| {
+        let (shared, progress, operation_id) = (shared.clone(), progress.clone(), operation_id.clone());
+        let name = key.rsplit('/').next().unwrap_or(&key).to_string();
         let wanted = format!("{folder}{name}");
-        let result: Result<String, String> = async {
-            if wanted == *key {
-                return Ok(wanted.clone());
+        async move {
+            let (core, destination, storage, prefixes) = &*shared;
+            let result: Result<String, String> = async {
+                if wanted == key {
+                    return Ok(wanted);
+                }
+                let mut target = wanted.clone();
+                let mut number = 2;
+                while !progress.lock().unwrap().0.insert(target.clone()) || storage.object_exists(&target).await.map_err(|error| error.to_string())? {
+                    target = crate::trash::candidate(&wanted, number);
+                    number += 1;
+                }
+                match crate::short_links::move_object(core, destination, storage, &key, &target, prefixes).await {
+                    Ok(_) => {}
+                    Err(crate::bucket::MoveError::Exists) => return Err(t!("An object named “{0}” already exists.", target)),
+                    Err(crate::bucket::MoveError::Storage(error)) => return Err(error.to_string()),
+                }
+                crate::thumbnails::remote::forget(core, &destination.id, &key);
+                core.history.object_moved(&key, &target, destination, crate::expiry::is_active(core, &destination.id));
+                Ok(target)
             }
-            let mut target = wanted.clone();
-            let mut number = 2;
-            while claimed.contains(&target) || storage.object_exists(&target).await.map_err(|error| error.to_string())? {
-                target = crate::trash::candidate(&wanted, number);
-                number += 1;
-            }
-            claimed.insert(target.clone());
-            match crate::short_links::move_object(&core, &destination, &storage, key, &target, &prefixes).await {
-                Ok(_) => {}
-                Err(crate::bucket::MoveError::Exists) => return Err(t!("An object named “{0}” already exists.", target)),
-                Err(crate::bucket::MoveError::Storage(error)) => return Err(error.to_string()),
-            }
-            crate::thumbnails::remote::forget(&core, &destination.id, key);
-            core.history.object_moved(key, &target, &destination, crate::expiry::is_active(&core, &destination.id));
-            Ok(target)
+            .await;
+            let done = {
+                let mut progress = progress.lock().unwrap();
+                progress.1 += 1;
+                progress.1
+            };
+            core.emit(events::BULK_PROGRESS, bulk::Progress { operation_id, done, total, bytes: 0, total_bytes: 0 });
+            (key, name, result)
         }
-        .await;
+    })
+    .await;
+    let mut moves = Vec::new();
+    for (key, name, result) in moved {
         match result {
             Ok(target) => {
                 report.done.push(key.clone());
-                if target != *key {
-                    moves.push((key.clone(), target));
+                if target != key {
+                    moves.push((key, target));
                 }
             }
-            Err(message) => report.failed.push(bulk::Failure { id: key.clone(), name, reason: message }),
+            Err(message) => report.failed.push(bulk::Failure { id: key, name, reason: message }),
         }
-        core.emit(events::BULK_PROGRESS, bulk::Progress { operation_id: operation_id.clone(), done: position + 1, total, bytes: 0, total_bytes: 0 });
     }
     report.output = Some(serde_json::to_string(&moves).unwrap_or_default());
     core.notify(crate::core::events::HISTORY_CHANGED);
@@ -481,8 +491,7 @@ pub async fn bucket_share_gallery(core: Core<'_>, destination_id: String, object
 
 #[tauri::command]
 pub async fn library_statistics(core: Core<'_>, range: Range) -> Result<Statistics, ()> {
-    let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || statistics(&core, range)).await.map_err(|_| ())
+    crate::commands::in_background(&core, move |core| statistics(core, range)).await
 }
 
 fn statistics(core: &SharedCore, range: Range) -> Statistics {

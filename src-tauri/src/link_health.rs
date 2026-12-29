@@ -22,6 +22,7 @@ pub const MAX_AGE_DAYS: i64 = 90;
 pub const MAX_PER_RUN: usize = 300;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const PARALLEL: usize = 4;
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 pub const MAX_REDIRECTS: usize = 5;
 pub const SERVER_ERROR_RUNS: u32 = 3;
 pub const EXPIRING_DAYS: f64 = 14.0;
@@ -452,9 +453,14 @@ pub async fn run(core: &SharedCore) -> Option<usize> {
                     (target, Some(checked))
                 });
             }
+            let mut told = std::time::Instant::now();
             while let Some(joined) = tasks.join_next().await {
                 health.progress.lock().unwrap().0 += 1;
-                core.emit(CHANGED, ());
+                // Windows load every entry again each time they're told.
+                if told.elapsed() >= PROGRESS_EVERY {
+                    told = std::time::Instant::now();
+                    core.emit(CHANGED, ());
+                }
                 if let Ok(answer) = joined {
                     answers.push(answer);
                 }

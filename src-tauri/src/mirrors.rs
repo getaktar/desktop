@@ -224,9 +224,12 @@ async fn run(core: &SharedCore, record_id: &str, source: Option<KeySource>) {
                     None => Err(t!("This upload’s destination was removed.")),
                     Some(mirror) => {
                         if copy.object_key.is_empty() {
+                            // Only a template with one of them left the
+                            // key for now (`planned`); which one, another
+                            // copy's may differ in.
                             if hashes.is_none() {
                                 let hashed = path.clone();
-                                hashes = Some(tauri::async_runtime::spawn_blocking(move || crate::util::content_hashes(&hashed).ok()).await.ok().flatten());
+                                hashes = Some(tauri::async_runtime::spawn_blocking(move || crate::util::content_hashes(&hashed, true).ok()).await.ok().flatten());
                             }
                             let key_source = source.clone().unwrap_or(KeySource::Template);
                             copy.object_key = copy_key(&key_source, &mirror, &record.local_filename, hashes.clone().flatten().as_ref());

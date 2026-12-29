@@ -526,26 +526,18 @@ impl LibraryStore {
 
     /// Every upload's tags and collections (ids, of ones not deleted).
     pub fn memberships(&self) -> HashMap<String, (Vec<String>, Vec<String>)> {
+        let mut result = HashMap::new();
+        read_memberships(&self.lock(), None, &mut result);
+        result
+    }
+
+    /// The same for a few uploads: the index finds theirs, where reading
+    /// everyone's takes longer the more of the history is tagged.
+    pub fn memberships_of(&self, upload_ids: &[String]) -> HashMap<String, (Vec<String>, Vec<String>)> {
         let connection = self.lock();
-        let mut result: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
-        let Ok(mut statement) = connection.prepare(
-            "SELECT m.upload_id, m.kind, m.group_id FROM memberships m
-             LEFT JOIN tags t ON m.kind = 'tag' AND t.id = m.group_id
-             LEFT JOIN collections c ON m.kind = 'collection' AND c.id = m.group_id
-             WHERE m.removed_at IS NULL AND ((m.kind = 'tag' AND t.deleted_at IS NULL AND t.id IS NOT NULL)
-                OR (m.kind = 'collection' AND c.deleted_at IS NULL AND c.id IS NOT NULL))
-             ORDER BY m.added_at",
-        ) else {
-            return result;
-        };
-        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)));
-        for (upload_id, kind, group_id) in rows.into_iter().flatten().flatten() {
-            let entry = result.entry(upload_id).or_default();
-            if kind == "tag" {
-                entry.0.push(group_id);
-            } else {
-                entry.1.push(group_id);
-            }
+        let mut result = HashMap::new();
+        for upload_id in upload_ids {
+            read_memberships(&connection, Some(upload_id), &mut result);
         }
         result
     }
@@ -837,6 +829,33 @@ fn checked_color(kind: GroupKind, color: Option<&str>) -> Result<Option<String>>
         Some(_) if kind == GroupKind::Collection => Ok(None),
         Some(color) if COLORS.contains(&color) => Ok(Some(color.to_string())),
         Some(_) => Err(LibraryError::InvalidColor),
+    }
+}
+
+/// Adds the tags and collections of one upload, or of all of them, to
+/// `result`.
+fn read_memberships(connection: &Connection, upload_id: Option<&str>, result: &mut HashMap<String, (Vec<String>, Vec<String>)>) {
+    let only = if upload_id.is_some() { "m.upload_id = ?1 AND" } else { "" };
+    let Ok(mut statement) = connection.prepare_cached(&format!(
+        "SELECT m.upload_id, m.kind, m.group_id FROM memberships m
+         LEFT JOIN tags t ON m.kind = 'tag' AND t.id = m.group_id
+         LEFT JOIN collections c ON m.kind = 'collection' AND c.id = m.group_id
+         WHERE {only} m.removed_at IS NULL AND ((m.kind = 'tag' AND t.deleted_at IS NULL AND t.id IS NOT NULL)
+            OR (m.kind = 'collection' AND c.deleted_at IS NULL AND c.id IS NOT NULL))
+         ORDER BY m.added_at"
+    )) else {
+        return;
+    };
+    let rows = statement.query_map(rusqlite::params_from_iter(upload_id), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+    });
+    for (upload_id, kind, group_id) in rows.into_iter().flatten().flatten() {
+        let entry = result.entry(upload_id).or_default();
+        if kind == "tag" {
+            entry.0.push(group_id);
+        } else {
+            entry.1.push(group_id);
+        }
     }
 }
 

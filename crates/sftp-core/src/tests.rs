@@ -642,6 +642,15 @@ mod live {
         client.rename("live/third.txt", "live/other.txt").await.unwrap();
         assert_eq!(std::fs::read(server.local.join("live/other.txt")).unwrap(), b"third");
 
+        // A file where one of the folders should be.
+        assert_eq!(client.put_bytes("live/other.txt/below.txt", b"x").await, Err(Error::FileInTheWay(format!("{}/live/other.txt", server.folder))));
+        // Folders this connection made, deleted on the server since.
+        if kind == Kind::OpenSsh {
+            std::fs::remove_dir_all(server.local.join("moved")).unwrap();
+            client.put_bytes("moved/into/new folder/again.txt", b"again").await.unwrap();
+            assert_eq!(std::fs::read(server.local.join("moved/into/new folder/again.txt")).unwrap(), b"again");
+        }
+
         client.delete("live/").await.unwrap();
         assert!(client.info("live/copy.txt").await.unwrap().is_some(), "a folder with files stays");
         client.delete("live/empty/nested/").await.unwrap();

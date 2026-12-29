@@ -853,6 +853,8 @@ export function installMockBackend(route: string) {
           };
         case "list_history":
           return history.map(withLibrary);
+        case "recent_uploads":
+          return history.slice(0, args.limit as number).map(withLibrary);
         case "load_record_thumbnail":
           return false;
         case "bucket_thumbnail":

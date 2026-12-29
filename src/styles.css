@@ -1710,6 +1710,12 @@ body {
   position: relative;
 }
 
+/* An upload steps several times a second: no animation between steps, which
+   would paint every frame of the whole upload. */
+.fui-ProgressBar .fui-ProgressBar__bar {
+  transition: none;
+}
+
 .list .fui-ProgressBar__bar {
   position: absolute;
   top: 0;

@@ -1,4 +1,4 @@
-// Aktar Edge 1.0.0 (schema 1). MIT License. Source: https://github.com/getaktar/edge
+// Aktar Edge 1.0.1 (schema 1). MIT License. Source: https://github.com/getaktar/edge
 
 // src/crypto.ts
 var encoder = new TextEncoder();
@@ -109,11 +109,15 @@ var cache = null;
 function clearConfigCache() {
   cache = null;
 }
+function primeConfig(rows) {
+  const map = new Map(rows.map((row) => [row.k, row.v]));
+  cache = { at: Date.now(), values: map };
+  return map;
+}
 async function values(env) {
   if (cache && Date.now() - cache.at < 3e4) return cache.values;
   const { results } = await env.DB.prepare(`SELECT k, v FROM meta`).all();
-  cache = { at: Date.now(), values: new Map((results ?? []).map((row) => [row.k, row.v])) };
-  return cache.values;
+  return primeConfig(results ?? []);
 }
 async function readConfig(env) {
   const map = await values(env);
@@ -165,7 +169,7 @@ async function writeConfig(env, input) {
 }
 
 // src/env.ts
-var VERSION = "1.0.0";
+var VERSION = "1.0.1";
 var APP = "aktar-edge";
 var FEATURES = ["stats", "events", "notify", "limits", "links", "feedback", "origins", "redirects"];
 var RESERVED = "_aktar/";
@@ -945,14 +949,19 @@ var cache2 = null;
 function clearOriginCache() {
   cache2 = null;
 }
+function primeOrigins(rows) {
+  cache2 = { at: Date.now(), rows };
+  return rows;
+}
 async function listOrigins(env) {
   if (cache2 && Date.now() - cache2.at < 3e4) return cache2.rows;
   const { results } = await env.DB.prepare(`SELECT * FROM origins ORDER BY position`).all();
-  cache2 = { at: Date.now(), rows: results ?? [] };
-  return cache2.rows;
+  return primeOrigins(results ?? []);
 }
 async function activeOrigins(env) {
-  const rows = await listOrigins(env);
+  return withDefault(env, await listOrigins(env));
+}
+function withDefault(env, rows) {
   if (rows.length > 0) return rows;
   return env.BUCKET ? [{ id: "r2", position: 0, kind: "r2", endpoint: null, bucket: null, region: null, path_style: 0, access_key_id: null, secret_sealed: null }] : [];
 }
@@ -1003,12 +1012,43 @@ async function replaceOrigins(env, input) {
   return null;
 }
 var PASS_HEADERS = ["content-type", "content-length", "content-range", "content-disposition", "content-encoding", "content-language", "cache-control", "etag", "last-modified", "accept-ranges", "expires"];
-async function fetchObject(env, key, request, method) {
-  for (const origin of await activeOrigins(env)) {
-    const found = origin.kind === "r2" ? await fromR2(env, key, request, method) : await fromS3(env, origin, key, request, method);
-    if (found) return { ...found, origin: origin.id };
+function read(env, origin, key, request, method) {
+  return origin.kind === "r2" ? fromR2(env, key, request, method) : fromS3(env, origin, key, request, method);
+}
+function samePlace(a, b) {
+  if (a.kind === "r2" || b.kind === "r2") return a.kind === b.kind;
+  return JSON.stringify({ ...a, position: 0 }) === JSON.stringify({ ...b, position: 0 });
+}
+async function fetchObject(env, key, request, method, options) {
+  const known = cache2;
+  const guess = withDefault(env, known?.rows ?? [])[0];
+  const early = guess && read(env, guess, key, request, method);
+  early?.catch(() => {
+  });
+  let used = false;
+  try {
+    let failure = null;
+    const list = options.ready.then(() => activeOrigins(env)).catch((cause) => {
+      if (!options.lastKnown || !known) throw cause;
+      failure = cause;
+      return withDefault(env, known.rows);
+    });
+    const [allowed, origins] = await Promise.all([options.allowed ?? true, list]);
+    if (!allowed) return null;
+    for (const origin of origins) {
+      const isGuess = !!guess && samePlace(origin, guess);
+      const found = await (isGuess ? early : read(env, origin, key, request, method));
+      if (found) {
+        used = isGuess;
+        return { ...found, origin: origin.id };
+      }
+    }
+    if (failure) throw failure;
+    return null;
+  } finally {
+    if (!used) void early?.then((found) => found?.body?.cancel()).catch(() => {
+    });
   }
-  return null;
 }
 async function fromR2(env, key, request, method) {
   if (!env.BUCKET) return null;
@@ -1214,20 +1254,26 @@ var V1 = [
 ];
 var MIGRATIONS = { 1: V1 };
 var ready = null;
-function ensureSchema(db) {
+function ensureSchema(env) {
   if (!ready) {
-    ready = migrate(db).catch((error2) => {
+    ready = migrate(env).catch((error2) => {
       ready = null;
       throw error2;
     });
   }
   return ready;
 }
-async function migrate(db) {
+async function migrate(env) {
+  const db = env.DB;
   let current = 0;
   try {
-    const row = await db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).first();
-    current = row ? Number(row.v) || 0 : 0;
+    const [meta, origins] = await db.batch([db.prepare(`SELECT k, v FROM meta`), db.prepare(`SELECT * FROM origins ORDER BY position`)]);
+    const rows = meta.results ?? [];
+    current = Number(rows.find((row) => row.k === "schema")?.v) || 0;
+    if (current >= SCHEMA) {
+      primeConfig(rows);
+      primeOrigins(origins.results ?? []);
+    }
   } catch {
     current = 0;
   }
@@ -1302,15 +1348,18 @@ async function admin(env, request, url, route) {
       return error(400, "keys must be a list of up to 100 object keys.");
     }
     const keys = [...new Set(raw)];
-    const statements = keys.flatMap((key) => [
-      env.DB.prepare(`DELETE FROM stats WHERE key = ?`).bind(key),
-      env.DB.prepare(`DELETE FROM events WHERE key = ?`).bind(key),
-      env.DB.prepare(`DELETE FROM limits WHERE key = ?`).bind(key),
-      env.DB.prepare(`DELETE FROM pages WHERE page = ?`).bind(key),
-      env.DB.prepare(`DELETE FROM comments WHERE page = ?`).bind(key),
-      env.DB.prepare(`DELETE FROM reactions WHERE page = ?`).bind(key)
-    ]);
-    if (statements.length > 0) await env.DB.batch(statements);
+    if (keys.length > 0) {
+      const list = keys.map(() => "?").join(", ");
+      const remove = (table, column) => env.DB.prepare(`DELETE FROM ${table} WHERE ${column} IN (${list})`).bind(...keys);
+      await env.DB.batch([
+        remove("stats", "key"),
+        remove("events", "key"),
+        remove("limits", "key"),
+        remove("pages", "page"),
+        remove("comments", "page"),
+        remove("reactions", "page")
+      ]);
+    }
     return json({ ok: true });
   }
   if (route === "limits") {
@@ -1461,15 +1510,15 @@ async function handle(request, env, ctx, url) {
   if (path === `/${RESERVED}v1/info`) {
     return json({ app: APP, version: VERSION, schema: SCHEMA, features: FEATURES }, 200, { "access-control-allow-origin": "*" });
   }
-  await ensureSchema(env.DB);
   if (path.startsWith(`/${RESERVED}`)) {
     const rest = path.slice(RESERVED.length + 1);
+    if (rest.startsWith("s/") && (request.method === "GET" || request.method === "HEAD")) return signedLink(request, env, ctx, url, rest.slice(2));
+    await ensureSchema(env);
     if (rest.startsWith("v1/admin/")) return admin(env, request, url, rest.slice("v1/admin/".length).replace(/\/$/, ""));
     if (rest === "v1/feedback" && request.method === "GET") return getFeedback(env, url);
     if (rest === "v1/feedback/comment" && request.method === "POST") return postComment(env, request, url, ctx);
     if (rest === "v1/feedback/reaction" && request.method === "POST") return postReaction(env, request, url);
     if (rest === "v1/feedback.js" && request.method === "GET") return widgetScript();
-    if (rest.startsWith("s/") && (request.method === "GET" || request.method === "HEAD")) return signedLink(request, env, ctx, url, rest.slice(2));
     return notFound();
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -1478,7 +1527,9 @@ async function handle(request, env, ctx, url) {
   const key = keyFromPath(path);
   if (!key || isNestedLimitedKey(key)) return notFound();
   if (isLimitedKey(key)) return limited(request, env, ctx, key);
-  const fetched = await fetchObject(env, key, request, request.method);
+  const ready2 = ensureSchema(env);
+  const feedback = key.endsWith(".html") && request.method === "GET" ? ready2.then(() => Promise.all([pageSettings(env, key), readConfig(env)])).catch(() => "failed") : null;
+  const fetched = await fetchObject(env, key, request, request.method, { ready: ready2, lastKnown: true });
   if (!fetched) {
     const target = await findRedirect(env, url.hostname, path);
     if (target) return Response.redirect(target.startsWith("/") ? url.origin + target : target, 301);
@@ -1488,10 +1539,14 @@ async function handle(request, env, ctx, url) {
   if (hit && fetched.status < 300) ctx.waitUntil(count(env, key, hit, country(request)).catch(() => {
   }));
   let response = toResponse(fetched, request.method);
-  if (key.endsWith(".html") && request.method === "GET" && fetched.status === 200 && (fetched.headers.get("content-type") ?? "").startsWith("text/html")) {
-    const settings = await pageSettings(env, key);
+  if (feedback && fetched.status === 200 && (fetched.headers.get("content-type") ?? "").startsWith("text/html")) {
+    const answer = await feedback;
+    if (answer === "failed") {
+      response.headers.set("cache-control", "no-store");
+      return response;
+    }
+    const [settings, config] = answer;
     if (settings) {
-      const config = await readConfig(env);
       response = inject(response, key, settings, settings.comments === 1 && config.hasTurnstileSecret && !!config.turnstileSiteKey);
       response.headers.set("cache-control", "no-store");
       response.headers.delete("content-length");
@@ -1507,21 +1562,22 @@ function toResponse(fetched, method, extra = {}) {
 }
 var PRIVATE_HEADERS = { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow", "referrer-policy": "no-referrer" };
 async function limited(request, env, ctx, key) {
-  const row = await getLimit(env, key);
-  if (!row || row.used >= row.max) return notFound();
+  const ready2 = ensureSchema(env);
+  const allowed = ready2.then(() => getLimit(env, key)).then((row) => !!row && row.used < row.max);
   const range = request.headers.get("range");
   const continuing = !!range && !/^bytes=0-/.test(range.trim());
   if (request.method === "HEAD" || continuing) {
-    const fetched2 = await fetchObject(env, key, request, request.method);
+    const fetched2 = await fetchObject(env, key, request, request.method, { ready: ready2, allowed });
     return fetched2 ? toResponse(fetched2, request.method, PRIVATE_HEADERS) : notFound();
   }
   if (isUnfurler(request)) {
+    if (!await allowed) return notFound();
     return new Response("This link has a download limit, so it has no preview.", {
       status: 403,
       headers: { "content-type": "text/plain; charset=utf-8", ...PRIVATE_HEADERS }
     });
   }
-  const fetched = await fetchObject(env, key, request, "GET");
+  const fetched = await fetchObject(env, key, request, "GET", { ready: ready2, allowed });
   if (!fetched || fetched.status >= 300) {
     await fetched?.body?.cancel();
     return notFound();
@@ -1538,12 +1594,17 @@ async function limited(request, env, ctx, key) {
     if (last) ctx.waitUntil(finish(env, key, taken.delete_file === 1, country(request)));
     return toResponse(fetched, "GET", PRIVATE_HEADERS);
   }
-  const { readable, writable } = new TransformStream();
+  const { readable, writable } = passThrough(fetched.headers);
   ctx.waitUntil(
     fetched.body.pipeTo(writable).catch(() => {
     }).then(() => finish(env, key, taken.delete_file === 1, country(request)))
   );
   return toResponse({ ...fetched, body: readable }, "GET", PRIVATE_HEADERS);
+}
+function passThrough(headers) {
+  const length = headers.get("content-length");
+  if (length === null || !/^\d+$/.test(length) || headers.has("content-encoding")) return new IdentityTransformStream();
+  return new FixedLengthStream(Number(length));
 }
 async function finish(env, key, deleteFile, where) {
   try {
@@ -1562,11 +1623,13 @@ async function signedLink(request, env, ctx, url, rest) {
       headers: { "content-type": "text/plain; charset=utf-8", ...PRIVATE_HEADERS }
     });
   }
-  const revoked = await env.DB.prepare(`SELECT 1 AS r FROM revoked WHERE sig = ?`).bind(check.sig).first();
-  if (revoked) return new Response("This link was closed by its owner.", { status: 410, headers: { "content-type": "text/plain; charset=utf-8", ...PRIVATE_HEADERS } });
+  const ready2 = ensureSchema(env);
+  const revoked = ready2.then(() => env.DB.prepare(`SELECT 1 AS r FROM revoked WHERE sig = ?`).bind(check.sig).first());
+  const closed = () => new Response("This link was closed by its owner.", { status: 410, headers: { "content-type": "text/plain; charset=utf-8", ...PRIVATE_HEADERS } });
   const key = check.payload.k;
-  if (isLimitedKey(key) || isNestedLimitedKey(key)) return notFound();
-  const fetched = await fetchObject(env, key, request, request.method);
+  if (isLimitedKey(key) || isNestedLimitedKey(key)) return await revoked ? closed() : notFound();
+  const fetched = await fetchObject(env, key, request, request.method, { ready: ready2, allowed: revoked.then((row) => !row) });
+  if (await revoked) return closed();
   if (!fetched) return notFound();
   const hit = classify(key, request, isBot(request));
   if (hit && fetched.status < 300) ctx.waitUntil(count(env, key, hit, country(request)).catch(() => {

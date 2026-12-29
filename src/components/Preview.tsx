@@ -1,9 +1,10 @@
 import { Button, Spinner, Text } from "@fluentui/react-components";
 import { ImageOffRegular, OpenRegular, PlayCircleFilled } from "@fluentui/react-icons";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { api, type UploadRecord } from "../lib/api";
 import { previewKind } from "../lib/format";
+import { useGrowingCount } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { mediaLink, useReadsSigned, useReadURL } from "../lib/previewLinks";
 import { FileIcon } from "./FileVisuals";
@@ -274,6 +275,29 @@ function PdfFrame({ data }: { data: ArrayBuffer }) {
   return src ? <iframe ref={frame} className="preview-pdf" src={src} title="PDF" /> : null;
 }
 
+/** How many characters of a text file show at first; the rest is added as it
+ * scrolls into view. Laying out megabytes of text at once takes seconds. */
+const FIRST_CHARACTERS = 200_000;
+
+const TextFile = memo(function TextFile({ data, markdown, browserURL }: { data: ArrayBuffer; markdown: boolean; browserURL: PreviewProps["browserURL"] }) {
+  const text = useMemo(() => {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(data);
+    } catch {
+      return null;
+    }
+  }, [data]);
+  const { count, hasMore, end } = useGrowingCount(markdown ? 0 : (text?.length ?? 0), FIRST_CHARACTERS, ".preview-text", data);
+  if (text === null) return <Unavailable browserURL={browserURL} />;
+  if (markdown) return <Markdown source={text} />;
+  return (
+    <pre className="preview-plain">
+      {hasMore ? text.slice(0, count) : text}
+      {hasMore && <span ref={end} aria-hidden />}
+    </pre>
+  );
+});
+
 export function Preview({ url, filename, mimeType, browserURL, placeholder, mediaURL, size, onZoom, throughStorage }: PreviewProps) {
   const { t } = useI18n();
   const kind = previewKind(filename, mimeType);
@@ -348,29 +372,18 @@ export function Preview({ url, filename, mimeType, browserURL, placeholder, medi
           )}
         </div>
       );
-    case "text": {
-      let text: string | null = null;
-      if (file.state === "ready") {
-        try {
-          text = new TextDecoder("utf-8", { fatal: true }).decode(file.data);
-        } catch {
-          text = null;
-        }
-      }
+    case "text":
       return (
         <div className="preview preview-text">
           {file.state === "loading" ? (
             <Spinner size="small" />
-          ) : text === null ? (
-            <Unavailable browserURL={browserURL} />
-          ) : kind.markdown ? (
-            <Markdown source={text} />
+          ) : file.state === "ready" ? (
+            <TextFile data={file.data} markdown={kind.markdown} browserURL={browserURL} />
           ) : (
-            <pre className="preview-plain">{text}</pre>
+            <Unavailable browserURL={browserURL} />
           )}
         </div>
       );
-    }
     case "media":
       return (
         <div className="preview preview-player">

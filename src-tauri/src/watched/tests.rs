@@ -220,6 +220,27 @@ fn skipping_a_large_batch_remembers_the_files() {
     assert_eq!(setup.status().awaiting_confirmation, 0);
 }
 
+/// Windows tells a subfolder was "modified" each time something in it is.
+#[test]
+fn walks_only_for_folders_that_were_made_or_moved_in() {
+    let mut setup = Setup::new(|folder| folder.subfolders = Subfolders::KeepStructure);
+    let path = setup.write("sub/a.png", b"png");
+    let folder = path.parent().unwrap().to_path_buf();
+    setup.engine.hint_written(&setup.folder().id, folder.clone());
+    setup.run(8);
+    assert!(setup.queued().is_empty());
+    // A file's own event is enough.
+    setup.engine.hint_written(&setup.folder().id, path);
+    setup.run(8);
+    assert_eq!(setup.queued(), vec!["sub/a.png".to_string()]);
+    // Made, and written right after.
+    setup.write("sub/b.png", b"png");
+    setup.engine.hint(&setup.folder().id, Some(folder.clone()));
+    setup.engine.hint_written(&setup.folder().id, folder);
+    setup.run(8);
+    assert_eq!(setup.queued(), vec!["sub/a.png".to_string(), "sub/b.png".to_string()]);
+}
+
 #[test]
 fn uploads_a_download_once_its_renamed_to_its_final_name() {
     let mut setup = Setup::new(|_| {});

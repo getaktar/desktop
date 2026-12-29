@@ -71,11 +71,12 @@ pub fn info(source: &Path) -> Result<MediaInfo, String> {
     })
 }
 
-/// Calls `on_frame` with each decoded frame from `start` seconds on (BGRA
-/// rows top to bottom, `width` x `height`, its stride, its time in
-/// seconds), until it returns false or the video ends. After a seek the
-/// first frames may be from a little before `start` (the key frame).
-pub fn read_frames(source: &Path, width: u32, height: u32, start: f64, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
+/// From each second `next_start` gives: calls `on_frame` with each decoded
+/// frame from there on (BGRA rows top to bottom, `width` x `height`, its
+/// stride, its time in seconds), until it returns false or the video ends.
+/// After a seek the first frames may be from a little before the start (the
+/// key frame).
+pub fn read_frames(source: &Path, width: u32, height: u32, next_start: &mut dyn FnMut() -> Option<f64>, on_frame: &mut dyn FnMut(&[u8], u32, f64) -> bool) -> Result<(), String> {
     with_media_foundation(|| {
         // SAFETY: Media Foundation calls with media types built here; the
         // buffers are read while locked.
@@ -89,28 +90,33 @@ pub fn read_frames(source: &Path, width: u32, height: u32, start: f64, on_frame:
             let wanted = media_type(&MFMediaType_Video, &MFVideoFormat_RGB32)?;
             wanted.SetUINT64(&MF_MT_FRAME_SIZE, pack(width, height))?;
             with_step(reader.SetCurrentMediaType(video, None, &wanted), "decoding the video")?;
-            if start > 0.0 {
-                seek(&reader, start)?;
-            }
             let current = reader.GetCurrentMediaType(video)?;
             let row = width as usize * 4;
             let default_stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|value| value as i32).unwrap_or(row as i32);
             let mut tight = vec![0u8; row * height as usize];
-            loop {
-                let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
-                with_step(reader.ReadSample(video, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample)), "reading")?;
-                if flag(flags, MF_SOURCE_READERF_ERROR) {
-                    return Err(error("The file couldn't be read"));
+            let mut moved = false;
+            while let Some(start) = next_start() {
+                // A reader that was read from goes back for 0 too.
+                if start > 0.0 || moved {
+                    seek(&reader, start)?;
                 }
-                if let Some(sample) = sample {
-                    let buffer = sample.ConvertToContiguousBuffer()?;
-                    copy_rows(&buffer, &mut tight, row, height as usize, default_stride)?;
-                    if !on_frame(&tight, row as u32, seconds(time)) {
+                moved = true;
+                loop {
+                    let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
+                    with_step(reader.ReadSample(video, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample)), "reading")?;
+                    if flag(flags, MF_SOURCE_READERF_ERROR) {
+                        return Err(error("The file couldn't be read"));
+                    }
+                    if let Some(sample) = sample {
+                        let buffer = sample.ConvertToContiguousBuffer()?;
+                        copy_rows(&buffer, &mut tight, row, height as usize, default_stride)?;
+                        if !on_frame(&tight, row as u32, seconds(time)) {
+                            break;
+                        }
+                    }
+                    if flag(flags, MF_SOURCE_READERF_ENDOFSTREAM) {
                         break;
                     }
-                }
-                if flag(flags, MF_SOURCE_READERF_ENDOFSTREAM) {
-                    break;
                 }
             }
             Ok(())

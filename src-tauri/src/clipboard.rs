@@ -216,7 +216,12 @@ fn write_temporary_image(image: ImageData, filename: String) -> Option<UploadInp
     let directory = temporary_directory();
     std::fs::create_dir_all(&directory).ok()?;
     let path = directory.join(format!("{}.png", crate::util::new_id()));
-    buffer.save_with_format(&path, image::ImageFormat::Png).ok()?;
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&path).ok()?);
+    let written = buffer.write_with_encoder(crate::captures::fast_png(&mut file)).is_ok() && std::io::Write::flush(&mut file).is_ok();
+    if !written {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
     Some(UploadInput { original_filename: filename, temporary: true, ..UploadInput::from_path(path) })
 }
 

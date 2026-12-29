@@ -27,7 +27,9 @@ pub const MAX_REMOTE: usize = 1_000;
 /// At most this many files in a gallery page.
 pub const MAX_GALLERY_FILES: usize = 200;
 /// Requests at once per destination.
-const PER_DESTINATION: usize = 4;
+pub const PER_DESTINATION: usize = 4;
+/// How many files of a ZIP download at once.
+const ZIP_DOWNLOADS: usize = 4;
 /// A ZIP is at most this large on this PC.
 pub const MAX_ZIP_BYTES: u64 = 20 * 1_000_000_000;
 /// Free space kept besides the ZIP.
@@ -734,7 +736,9 @@ pub async fn fetch_url(url: &str, target: &Path, max_bytes: u64) -> Result<(), S
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(t!("The file isn’t there any more."));
     }
-    let mut response = crate::http::client_builder().build().map_err(|error| error.to_string())?.get(parsed).send().await.map_err(|error| error.to_string())?;
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| crate::http::client_builder().build().unwrap_or_default());
+    let mut response = client.get(parsed).send().await.map_err(|error| error.to_string())?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(t!("The link couldn’t be downloaded (HTTP {0}).", status));
@@ -762,6 +766,25 @@ pub enum ZipItem {
     Record { id: String },
     #[serde(rename_all = "camelCase")]
     Object { destination_id: String, key: String, size: u64, name: String },
+}
+
+/// One file for the ZIP, downloaded to `target`.
+async fn fetch_zip_item(core: &SharedCore, item: &ZipItem, target: &Path) -> Result<(), String> {
+    match item {
+        ZipItem::Record { id } => match core.history.get(id) {
+            Some(record) if !record.encrypted => fetch_record(core, &record, target, MAX_ZIP_BYTES).await,
+            Some(_) => Err(t!("Encrypted, download it from its page")),
+            None => Err(t!("The file isn’t there any more.")),
+        },
+        ZipItem::Object { destination_id, key, .. } => {
+            let (_, storage) = storage_for(core, destination_id)?;
+            match storage.download(key, target, MAX_ZIP_BYTES).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(t!("The file isn’t there any more.")),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+    }
 }
 
 /// Download as ZIP: one file after another into `<target>.part`, renamed
@@ -794,33 +817,29 @@ pub async fn download_zip(core: &SharedCore, operation_id: &str, items: Vec<ZipI
     }
     let names = super::zip_writer::unique_names(entries.iter().map(|entry| entry.name.clone()));
     let part = PathBuf::from(format!("{}.part", target.display()));
-    let scratch = PathBuf::from(format!("{}.part.file", target.display()));
     let mut stream = super::zip_writer::ZipStream::create(&part).map_err(|error| error.to_string())?;
     let cancel = core.bulk_operations.begin(operation_id);
     let mut report = Report { operation_id: operation_id.to_string(), ..Default::default() };
     let total = entries.len();
     let mut bytes = 0u64;
     let mut cancelled = false;
+    // The next few files are downloaded while one is written: with many
+    // small ones, nearly all the time goes to waiting for the server.
+    let mut waiting = entries.iter().enumerate();
+    let mut downloads = std::collections::VecDeque::new();
     for (position, (entry, name)) in entries.iter().zip(&names).enumerate() {
+        for (number, entry) in waiting.by_ref().take(ZIP_DOWNLOADS - downloads.len()) {
+            let scratch = PathBuf::from(format!("{}.part.file{number}", target.display()));
+            let (core, item, file) = (core.clone(), entry.item.clone(), scratch.clone());
+            downloads.push_back((tokio::spawn(async move { fetch_zip_item(&core, &item, &file).await }), scratch));
+        }
+        let Some((download, scratch)) = downloads.pop_front() else { break };
         if cancel.load(Ordering::SeqCst) {
+            downloads.push_front((download, scratch));
             cancelled = true;
             break;
         }
-        let fetched = match &entry.item {
-            ZipItem::Record { id } => match core.history.get(id) {
-                Some(record) if !record.encrypted => fetch_record(core, &record, &scratch, MAX_ZIP_BYTES).await,
-                Some(_) => Err(t!("Encrypted, download it from its page")),
-                None => Err(t!("The file isn’t there any more.")),
-            },
-            ZipItem::Object { destination_id, key, .. } => match storage_for(core, destination_id) {
-                Ok((_, storage)) => match storage.download(key, &scratch, MAX_ZIP_BYTES).await {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err(t!("The file isn’t there any more.")),
-                    Err(error) => Err(error.to_string()),
-                },
-                Err(message) => Err(message),
-            },
-        };
+        let fetched = download.await.unwrap_or_else(|error| Err(error.to_string()));
         let added = fetched.and_then(|()| stream.add_file(name, &scratch).map_err(|error| error.to_string()));
         let _ = std::fs::remove_file(&scratch);
         match added {
@@ -831,6 +850,11 @@ pub async fn download_zip(core: &SharedCore, operation_id: &str, items: Vec<ZipI
             Err(message) => report.failed.push(Failure { id: entry.id.clone(), name: entry.name.clone(), reason: shortened(&message) }),
         }
         core.emit(events::BULK_PROGRESS, Progress { operation_id: operation_id.to_string(), done: position + 1, total, bytes, total_bytes });
+    }
+    for (download, scratch) in downloads {
+        download.abort();
+        let _ = download.await;
+        let _ = std::fs::remove_file(&scratch);
     }
     core.bulk_operations.end(operation_id);
     if cancelled {
@@ -901,6 +925,16 @@ pub fn gallery_hosts(core: &SharedCore, ids: &[String]) -> Vec<(String, String, 
     }
     counts.sort_by_key(|c| std::cmp::Reverse(c.2));
     counts
+}
+
+/// `gallery_file` for each of `records`, in their order. One may ask its
+/// bucket for the thumbnail, so a few go at a time.
+pub(crate) async fn gallery_files(core: &SharedCore, records: Vec<UploadRecord>, now: i64) -> Vec<Result<GalleryFile, String>> {
+    crate::util::run_ordered(PER_DESTINATION, records, |record| {
+        let core = core.clone();
+        async move { gallery_file(&core, &record, now).await }
+    })
+    .await
 }
 
 /// The page's `files[]` entry for an upload, as `finish_gallery` builds
@@ -1031,9 +1065,16 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
     let mut files = Vec::new();
     let mut left_out = Vec::new();
     let mut leave_out = |id: String, name: String, reason: String| left_out.push(Failure { id, name, reason });
-    for record in ids.iter().filter_map(|id| core.history.get(id)) {
+    let records: Vec<UploadRecord> = ids.iter().filter_map(|id| core.history.get(id)).collect();
+    let eligible = |record: &UploadRecord| {
         let destination = destinations.iter().find(|destination| destination.id == record.destination_id);
-        if let Err(reason) = eligibility(Action::Gallery, &record, destination, &Facts::default()) {
+        eligibility(Action::Gallery, record, destination, &Facts::default())
+    };
+    let first: Vec<UploadRecord> = records.iter().filter(|record| eligible(record).is_ok()).take(MAX_GALLERY_FILES).cloned().collect();
+    let first_ids: Vec<String> = first.iter().map(|record| record.id.clone()).collect();
+    let mut made: HashMap<String, Result<GalleryFile, String>> = first_ids.into_iter().zip(gallery_files(core, first, now).await).collect();
+    for record in records {
+        if let Err(reason) = eligible(&record) {
             leave_out(record.id.clone(), record.local_filename.clone(), reason.message());
             continue;
         }
@@ -1041,7 +1082,11 @@ pub async fn share_objects_as_gallery(core: &SharedCore, host_id: &str, ids: Vec
             leave_out(record.id.clone(), record.local_filename.clone(), t!("A gallery holds at most {0} files.", MAX_GALLERY_FILES));
             continue;
         }
-        match gallery_file(core, &record, now).await {
+        let file = match made.remove(&record.id) {
+            Some(file) => file,
+            None => gallery_file(core, &record, now).await,
+        };
+        match file {
             Ok(file) => files.push(file),
             Err(message) => leave_out(record.id.clone(), record.local_filename.clone(), shortened(&message)),
         }

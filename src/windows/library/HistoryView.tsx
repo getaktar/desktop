@@ -66,7 +66,8 @@ import {
   type UploadRecord,
 } from "../../lib/api";
 import { dayBucket, deleteMessage, durationLabel, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay, temporaryLinkTitle } from "../../lib/format";
-import { hasTextSelection, useDestinations, useFlag, useHistory, useJobs, useSelection, useSettings } from "../../lib/hooks";
+import { hasTextSelection, useDestinations, useActiveJobs, useFlag, useGrowingCount, useHasActiveJobs, useHistory, useSelection, useSettings } from "../../lib/hooks";
+import { sameValue } from "../../lib/sharedValue";
 import { useI18n, type Translate } from "../../lib/i18n";
 import { complete, completionAt, foldName, libraryApi, type GalleryTarget, type Group, type LibraryOverview, type SearchResult, type Snippet } from "../../lib/library";
 import { DetailRow, LinkSection } from "./BucketView";
@@ -99,10 +100,10 @@ import { MiddleText } from "../../components/MiddleText";
 /** What the History list is narrowed to from the Library sidebar. */
 export type LibraryFilter = { kind: "starred" } | { kind: "broken" } | { kind: "tag"; id: string } | { kind: "collection"; id: string };
 
-function matchesFilter(record: UploadRecord, filter: LibraryFilter | null, health: LinkHealthOverview) {
+function matchesFilter(record: UploadRecord, filter: LibraryFilter | null, health: LinkHealthOverview["entries"] | null) {
   if (!filter) return true;
   if (filter.kind === "starred") return !!record.starredAt;
-  if (filter.kind === "broken") return !!health.entries[record.id]?.broken;
+  if (filter.kind === "broken") return !!health?.[record.id]?.broken;
   if (filter.kind === "tag") return (record.tagIds ?? []).includes(filter.id);
   return (record.collectionIds ?? []).includes(filter.id);
 }
@@ -157,7 +158,7 @@ export function HistoryView({
   const [combiningIds, setCombiningIds] = useState<string[] | null>(null);
   const [completionIndex, setCompletionIndex] = useState(0);
   const [libraryError, setLibraryError] = useState<string | null>(null);
-  const [jobs] = useJobs();
+  const hasActiveJobs = useHasActiveJobs();
   const [settings] = useSettings();
   const [searchText, setSearchText] = useState("");
   const [destinationFilter, setDestinationFilter] = useState<string | null>(null);
@@ -182,8 +183,6 @@ export function HistoryView({
   const [editingGallery, setEditingGallery] = useState<GalleryTarget | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
-
-  const activeJobs = jobs.filter((job) => job.state.kind !== "succeeded" && job.state.kind !== "cancelled");
 
   const availableDestinations = useMemo(() => {
     const seen = new Map<string, string>();
@@ -226,17 +225,19 @@ export function HistoryView({
     };
   }, [query, records]);
 
+  // Only the broken links' list changes with a link check.
+  const filterHealth = filter?.kind === "broken" ? linkHealth.entries : null;
   const filtered = useMemo(() => {
     const matched = query && searchResult ? new Set(searchResult.ids) : null;
     return records.filter(
       (record) =>
-        matchesFilter(record, filter, linkHealth) &&
+        matchesFilter(record, filter, filterHealth) &&
         (!destinationFilter ||
           (destinationFilter === WATCHED_FILTER ? record.source?.startsWith("watchedFolder:") : record.destinationId === destinationFilter)) &&
         matchesDevice(record) &&
         (!matched || matched.has(record.id)),
     );
-  }, [records, query, searchResult, destinationFilter, filter, deviceFilter, destinations, linkHealth]);
+  }, [records, query, searchResult, destinationFilter, filter, deviceFilter, destinations, filterHealth]);
 
   const snippets = query && searchResult ? searchResult.snippets : NO_SNIPPETS;
   const tags = overview.tags;
@@ -288,7 +289,8 @@ export function HistoryView({
   // Asked from elsewhere (a gallery, Statistics): those uploads selected.
   useEffect(() => {
     if (!selectRequest || !active) return;
-    const wanted = selectRequest.filter((id) => ids.includes(id));
+    const there = new Set(ids);
+    const wanted = selectRequest.filter((id) => there.has(id));
     if (wanted.length > 0 || records.length > 0) {
       selectRecords(wanted);
       if (wanted[0]) window.setTimeout(() => showRow(wanted[0]), 0);
@@ -538,7 +540,7 @@ export function HistoryView({
         ? t("Destination: {0}", availableDestinations.find((destination) => destination.id === destinationFilter)?.name ?? "")
         : t("Destination: All");
 
-  const isEmpty = records.length === 0 && activeJobs.length === 0 && !filter;
+  const isEmpty = records.length === 0 && !hasActiveJobs && !filter;
 
   const emptyText = searchResult?.unknownTag
     ? t("No tag named “{0}”.", searchResult.unknownTag)
@@ -631,7 +633,6 @@ export function HistoryView({
           onLayout={onLayout}
           title={filterLabelText ?? t("History")}
           records={filtered}
-          jobs={activeJobs}
           selection={selection}
           selectedRecords={selectedRecords}
           tags={tags}
@@ -791,9 +792,7 @@ export function HistoryView({
             )}
             <div className="list-scroll">
               <div className="list" role="listbox" aria-multiselectable>
-                {activeJobs.map((job) => (
-                  <ActiveUploadRow key={job.id} job={job} />
-                ))}
+                <ActiveUploads />
                 {filtered.length === 0 && (records.length > 0 || filter) ? (
                   <div className="centered no-results">
                     <Text className="secondary">{emptyText}</Text>
@@ -1021,35 +1020,20 @@ const HistoryRows = memo(function HistoryRows({
   rowToShow: { id: string } | null;
   actions: RowActions;
 }) {
-  const [count, setCount] = useState(FIRST_ROWS);
   const total = sections.reduce((sum, section) => sum + section.records.length, 0);
-  const hasMore = total > count;
-
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!hasMore || !end.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setCount((current) => current * 2);
-      },
-      { root: end.current.closest(".list-scroll"), rootMargin: "1500px 0px" },
-    );
-    observer.observe(end.current);
-    return () => observer.disconnect();
-    // Observed again after each addition: the end may still be in view.
-  }, [hasMore, count]);
+  const { count, hasMore, end, include } = useGrowingCount(total, FIRST_ROWS, ".list-scroll");
 
   const shownRow = useRef(rowToShow);
   useLayoutEffect(() => {
     if (!rowToShow || shownRow.current === rowToShow) return;
     const index = sections.flatMap((section) => section.records).findIndex((record) => record.id === rowToShow.id);
     if (index >= count) {
-      setCount(index + FIRST_ROWS);
+      include(index);
       return;
     }
     shownRow.current = rowToShow;
     document.getElementById(`record-${rowToShow.id}`)?.scrollIntoView({ block: "nearest" });
-  }, [rowToShow, sections, count]);
+  }, [rowToShow, sections, count, include]);
 
   let left = count;
   return (
@@ -1088,7 +1072,7 @@ const HistoryRows = memo(function HistoryRows({
   );
 });
 
-const RecordRow = memo(function RecordRow(props: {
+interface RecordRowProps {
   record: UploadRecord;
   /** Not read: what the row says about time ("Today", the time left) is
    * out of date when it changes. */
@@ -1106,7 +1090,9 @@ const RecordRow = memo(function RecordRow(props: {
    * one when its certificate ends soon. */
   health?: LinkHealthEntry;
   actions: RowActions;
-}) {
+}
+
+const RecordRow = memo(function RecordRow(props: RecordRowProps) {
   const { t, locale } = useI18n();
   const { record, actions } = props;
   const brokenLabel = brokenRowLabel(props.health, t);
@@ -1164,9 +1150,23 @@ const RecordRow = memo(function RecordRow(props: {
       {props.deleting && <Spinner size="extra-tiny" />}
     </div>
   );
-});
+}, sameRow);
 
-function ActiveUploadRow({ job }: { job: Job }) {
+/** Each change to the history reads all of it again, as new records: a row
+ * whose record says the same isn't rendered. */
+function sameRow(before: RecordRowProps, after: RecordRowProps) {
+  const { record: oldRecord, ...oldRest } = before;
+  const { record, ...rest } = after;
+  return (Object.keys(rest) as (keyof typeof rest)[]).every((name) => Object.is(rest[name], oldRest[name])) && sameValue(oldRecord, record);
+}
+
+/** The uploads going on, above the history: on their own, so the view
+ * around them doesn't render with every step of an upload. */
+function ActiveUploads() {
+  return useActiveJobs().map((job) => <ActiveUploadRow key={job.id} job={job} />);
+}
+
+const ActiveUploadRow = memo(function ActiveUploadRow({ job }: { job: Job }) {
   const { t } = useI18n();
   const failed = job.state.kind === "failed";
   const cancelLabel = failed ? t("Remove") : job.linkCopied ? t("Cancel and take back the copied link") : t("Cancel");
@@ -1219,7 +1219,7 @@ function ActiveUploadRow({ job }: { job: Job }) {
       />
     </div>
   );
-}
+});
 
 /** "Edit Again": an upload made from a capture still on this PC opens in
  * the editor, and saving replaces the file (same key, same link). */
@@ -1474,6 +1474,17 @@ function CopiesSection({ record }: { record: UploadRecord }) {
   );
 }
 
+const SelectedTile = memo(function SelectedTile({ record }: { record: UploadRecord }) {
+  return (
+    <div className="thumb-grid-item">
+      <Thumbnail record={record} size={96} />
+      <Text size={100} className="ellipsis">
+        {record.localFilename}
+      </Text>
+    </div>
+  );
+});
+
 function MultiSelection(props: {
   records: UploadRecord[];
   onCopy: (mode: "url" | "markdown") => void;
@@ -1486,20 +1497,17 @@ function MultiSelection(props: {
   more: MenuEntry[];
 }) {
   const { t } = useI18n();
+  const { count, hasMore, end } = useGrowingCount(props.records.length, 60, ".thumb-grid");
   return (
     <div className="multi-selection">
       <Text size={500} weight="semibold">
         {t("{0} items selected", props.records.length)}
       </Text>
       <div className="thumb-grid">
-        {props.records.map((record) => (
-          <div key={record.id} className="thumb-grid-item">
-            <Thumbnail record={record} size={96} />
-            <Text size={100} className="ellipsis">
-              {record.localFilename}
-            </Text>
-          </div>
+        {props.records.slice(0, count).map((record) => (
+          <SelectedTile key={record.id} record={record} />
         ))}
+        {hasMore && <div ref={end} aria-hidden />}
       </div>
       <div className="button-row">
         <Button onClick={() => props.onCopy("url")}>{t("Copy URLs")}</Button>

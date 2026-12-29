@@ -1,10 +1,11 @@
 import { Button, Checkbox, Spinner, Text } from "@fluentui/react-components";
 import { ArrowSyncRegular, DeleteRegular } from "@fluentui/react-icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ConfirmDialog } from "../../components/Dialogs";
 import { api, errorMessage, type TrashGroup, type TrashItem } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
+import { useGrowingCount } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 
 type Selected = { destinationId: string; item: TrashItem };
@@ -24,7 +25,7 @@ interface Question {
 /** Library > Trash (src-tauri/src/trash.rs, the Mac repo's docs/trash.md):
  * per destination with Trash on, what's in its bucket's trash, newest
  * delete first. Restore brings a file back with the same link. */
-export function TrashView({ active }: { active: boolean }) {
+export const TrashView = memo(function TrashView({ active }: { active: boolean }) {
   const { t, locale } = useI18n();
   const [groups, setGroups] = useState<TrashGroup[]>([]);
   const [loading, setLoading] = useState(false);
@@ -132,10 +133,34 @@ export function TrashView({ active }: { active: boolean }) {
 
   // The local day when this PC deleted it; otherwise the trash folder's
   // day, which is UTC.
-  const deletedOn = (item: TrashItem) =>
-    item.deletedAt != null
-      ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(item.deletedAt))
-      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${item.deletedOn}T00:00:00Z`));
+  const dayFormats = useMemo(
+    () => ({
+      local: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }),
+      utc: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }),
+    }),
+    [locale],
+  );
+
+  // What the rows call: always this render's, behind functions that stay the
+  // same, so checking one box isn't a render of every row.
+  const latest = useRef<TrashRowActions | null>(null);
+  latest.current = {
+    toggle,
+    restore: (destinationId, item) => void restore([{ destinationId, item }]),
+    deleteForGood: (destinationId, item) => void deleteForGood([{ destinationId, item }]),
+  };
+  const rowActions = useMemo<TrashRowActions>(
+    () => ({
+      toggle: (id, checked) => latest.current?.toggle(id, checked),
+      restore: (destinationId, item) => latest.current?.restore(destinationId, item),
+      deleteForGood: (destinationId, item) => latest.current?.deleteForGood(destinationId, item),
+    }),
+    [],
+  );
+
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const { count, hasMore, end } = useGrowingCount(total, 200, ".requests-view");
+  let left = count;
 
   const isEmpty = groups.every((group) => group.items.length === 0 && !group.error);
 
@@ -179,50 +204,48 @@ export function TrashView({ active }: { active: boolean }) {
           </Text>
         </div>
       ) : (
-        groups.map((group) => (
-          <div key={group.destinationId} className="requests-list">
-            <div className="requests-toolbar">
-              <Text weight="semibold">{group.destinationName}</Text>
-              {group.allKeys.length > 0 && (
-                <Button appearance="subtle" size="small" icon={<DeleteRegular />} disabled={busy} onClick={() => void empty(group)}>
-                  {t("Empty Trash…")}
-                </Button>
+        groups.map((group) => {
+          const items = group.items.slice(0, Math.max(0, left));
+          left -= items.length;
+          return (
+            <div key={group.destinationId} className="requests-list">
+              <div className="requests-toolbar">
+                <Text weight="semibold">{group.destinationName}</Text>
+                {group.allKeys.length > 0 && (
+                  <Button appearance="subtle" size="small" icon={<DeleteRegular />} disabled={busy} onClick={() => void empty(group)}>
+                    {t("Empty Trash…")}
+                  </Button>
+                )}
+              </div>
+              {group.error && (
+                <Text size={200} className="text-error">
+                  {group.error}
+                </Text>
               )}
+              {items.map((item) => {
+                const id = itemId(group.destinationId, item);
+                const day =
+                  item.deletedAt != null
+                    ? dayFormats.local.format(new Date(item.deletedAt))
+                    : dayFormats.utc.format(new Date(`${item.deletedOn}T00:00:00Z`));
+                return (
+                  <TrashRow
+                    key={id}
+                    id={id}
+                    destinationId={group.destinationId}
+                    item={item}
+                    day={day}
+                    checked={selection.has(id)}
+                    busy={busy}
+                    actions={rowActions}
+                  />
+                );
+              })}
             </div>
-            {group.error && (
-              <Text size={200} className="text-error">
-                {group.error}
-              </Text>
-            )}
-            {group.items.map((item) => {
-              const id = itemId(group.destinationId, item);
-              const target = [{ destinationId: group.destinationId, item }];
-              return (
-                <div key={id} className="request-item">
-                  <Checkbox checked={selection.has(id)} onChange={(_, data) => toggle(id, data.checked === true)} aria-label={item.name} />
-                  <div className="grow">
-                    <Text weight="semibold" block className="ellipsis" title={item.originalKey}>
-                      {item.name}
-                    </Text>
-                    <Text size={200} className="secondary" block>
-                      {[item.folder || "/", formatBytes(item.size, locale), `${t("Deleted")}: ${deletedOn(item)}`].join(" · ")}
-                    </Text>
-                    <Text size={200} className="secondary" block>
-                      {item.daysLeft === 1 ? t("Deleted for good in 1 day") : t("Deleted for good in {0} days", item.daysLeft)}
-                    </Text>
-                  </div>
-                  <Button disabled={busy} onClick={() => void restore(target)}>
-                    {t("Restore")}
-                  </Button>
-                  <Button appearance="subtle" disabled={busy} onClick={() => void deleteForGood(target)}>
-                    {t("Delete for Good…")}
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-        ))
+          );
+        })
       )}
+      {hasMore && <div ref={end} aria-hidden />}
       <ConfirmDialog
         open={question !== null}
         title={question?.title ?? ""}
@@ -234,4 +257,45 @@ export function TrashView({ active }: { active: boolean }) {
       />
     </section>
   );
+});
+
+interface TrashRowActions {
+  toggle: (id: string, checked: boolean) => void;
+  restore: (destinationId: string, item: TrashItem) => void;
+  deleteForGood: (destinationId: string, item: TrashItem) => void;
 }
+
+const TrashRow = memo(function TrashRow(props: {
+  id: string;
+  destinationId: string;
+  item: TrashItem;
+  day: string;
+  checked: boolean;
+  busy: boolean;
+  actions: TrashRowActions;
+}) {
+  const { t, locale } = useI18n();
+  const { id, destinationId, item, busy, actions } = props;
+  return (
+    <div className="request-item">
+      <Checkbox checked={props.checked} onChange={(_, data) => actions.toggle(id, data.checked === true)} aria-label={item.name} />
+      <div className="grow">
+        <Text weight="semibold" block className="ellipsis" title={item.originalKey}>
+          {item.name}
+        </Text>
+        <Text size={200} className="secondary" block>
+          {[item.folder || "/", formatBytes(item.size, locale), `${t("Deleted")}: ${props.day}`].join(" · ")}
+        </Text>
+        <Text size={200} className="secondary" block>
+          {item.daysLeft === 1 ? t("Deleted for good in 1 day") : t("Deleted for good in {0} days", item.daysLeft)}
+        </Text>
+      </div>
+      <Button disabled={busy} onClick={() => actions.restore(destinationId, item)}>
+        {t("Restore")}
+      </Button>
+      <Button appearance="subtle" disabled={busy} onClick={() => actions.deleteForGood(destinationId, item)}>
+        {t("Delete for Good…")}
+      </Button>
+    </div>
+  );
+});

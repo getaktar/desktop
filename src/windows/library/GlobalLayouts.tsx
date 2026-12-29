@@ -16,12 +16,14 @@ import {
   TrayItemAddRegular,
   WifiOffRegular,
 } from "@fluentui/react-icons";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { FileIcon, ObjectThumbnail, ProviderIcon } from "../../components/FileVisuals";
-import { api, errorMessage, hasKeys, type BucketListing, type BucketObject, type DestinationConfig, type FileRequest, type Job, type UploadRecord } from "../../lib/api";
+import { api, errorMessage, hasKeys, type BucketListing, type BucketObject, type DestinationConfig, type FileRequest, type UploadRecord } from "../../lib/api";
 import { destinationProviderName, folderDisplayName, formatBytes, formatDateTime, nameOfKey, resolvePublicUrl, shortDay, storageRootName } from "../../lib/format";
+import { useActiveJobs, useFailedJobs } from "../../lib/hooks";
 import { useI18n, type Translate } from "../../lib/i18n";
+import { sameValue } from "../../lib/sharedValue";
 import { libraryApi, type Group, type LibraryOverview } from "../../lib/library";
 import { AlertDialog, ConfirmDialog } from "../../components/Dialogs";
 import type { LinkHealthOverview } from "../../lib/linkHealth";
@@ -35,7 +37,6 @@ export interface GlobalLayoutProps {
   layout: LibraryLayout;
   onLayout: (layout: LibraryLayout) => void;
   records: UploadRecord[];
-  jobs: Job[];
   destinations: DestinationConfig[];
   overview: LibraryOverview;
   linkHealth: LinkHealthOverview;
@@ -233,17 +234,88 @@ function startBoardDrag(event: React.MouseEvent, record: UploadRecord, onDrop: (
 
 // MARK: - Board
 
+interface BoardCardActions {
+  open: (record: UploadRecord) => void;
+  copy: (record: UploadRecord) => void;
+  dropOn: (record: UploadRecord, destinationId: string) => void;
+}
+
+interface BoardCardProps {
+  record: UploadRecord;
+  /** It's being copied to another destination. */
+  isSource: boolean;
+  /** Not read: "Today" is out of date when it changes. */
+  today: string;
+  actions: BoardCardActions;
+}
+
+const BoardCard = memo(
+  function BoardCard({ record, isSource, actions }: BoardCardProps) {
+    const { t, locale } = useI18n();
+    return (
+      <div
+        className={isSource ? "board-card board-card-source" : "board-card"}
+        role="button"
+        tabIndex={0}
+        title={record.encrypted ? t("Double-click to show it in History") : `${t("Double-click to show it in History")}\n${t("Drag to another destination to copy it there")}`}
+        onDoubleClick={() => actions.open(record)}
+        onMouseDown={record.encrypted ? undefined : (event) => startBoardDrag(event, record, (destinationId) => actions.dropOn(record, destinationId))}
+      >
+        <span className="board-thumb">
+          <Visual record={record} />
+        </span>
+        <span className="board-card-text">
+          <Text className="ellipsis" title={record.localFilename}>
+            {record.localFilename}
+          </Text>
+          <Text size={200} className="secondary ellipsis">
+            {formatBytes(record.byteSize, locale)} · {whenText(record.createdAt, locale, t)}
+          </Text>
+        </span>
+        <Button
+          size="small"
+          appearance="subtle"
+          className="board-copy"
+          icon={<CopyRegular />}
+          aria-label={t("Copy Link")}
+          title={t("Copy Link")}
+          onClick={() => actions.copy(record)}
+        />
+      </div>
+    );
+  },
+  (before, after) =>
+    before.isSource === after.isSource && before.today === after.today && before.actions === after.actions && sameValue(before.record, after.record),
+);
+
 function BoardLayout(props: GlobalLayoutProps) {
   const { t, locale } = useI18n();
+  const jobs = useActiveJobs();
   const byDestination = useByDestination(props.records);
-  const outbox = props.jobs.filter((job) => job.state.kind === "offline" || job.state.kind === "waiting");
+  const outbox = jobs.filter((job) => job.state.kind === "offline" || job.state.kind === "waiting");
   const largest = Math.max(1, ...props.destinations.map((destination) => totalBytes(byDestination.get(destination.id) ?? [])));
-  const offline = props.jobs.some((job) => job.state.kind === "offline");
+  const offline = jobs.some((job) => job.state.kind === "offline");
   const copying = useCopyTo();
-  const dropOn = (record: UploadRecord) => (destinationId: string) => {
-    const destination = props.destinations.find((item) => item.id === destinationId);
-    if (destination) copying.ask({ records: [record], destination, moving: false });
+  // What the cards call: always this render's, behind functions that stay
+  // the same, so a step of an upload isn't a render of every card.
+  const latest = useRef<BoardCardActions | null>(null);
+  latest.current = {
+    open: (record) => props.openUploads([record.id]),
+    copy: (record) => props.copy([record]),
+    dropOn: (record, destinationId) => {
+      const destination = props.destinations.find((item) => item.id === destinationId);
+      if (destination) copying.ask({ records: [record], destination, moving: false });
+    },
   };
+  const cardActions = useMemo<BoardCardActions>(
+    () => ({
+      open: (record) => latest.current?.open(record),
+      copy: (record) => latest.current?.copy(record),
+      dropOn: (record, destinationId) => latest.current?.dropOn(record, destinationId),
+    }),
+    [],
+  );
+  const today = new Date().toDateString();
   return (
     <div className="layout-main">
       <LayoutHeader
@@ -256,8 +328,8 @@ function BoardLayout(props: GlobalLayoutProps) {
       <div className="board">
         {props.destinations.map((destination) => {
           const records = byDestination.get(destination.id) ?? [];
-          const failed = props.jobs.filter((job) => job.destinationId === destination.id && job.state.kind === "failed");
-          const sending = props.jobs.filter((job) => job.destinationId === destination.id && (job.state.kind === "uploading" || job.state.kind === "converting"));
+          const failed = jobs.filter((job) => job.destinationId === destination.id && job.state.kind === "failed");
+          const sending = jobs.filter((job) => job.destinationId === destination.id && (job.state.kind === "uploading" || job.state.kind === "converting"));
           const reading = copying.progress?.destinationId === destination.id ? copying.progress : null;
           const bytes = totalBytes(records);
           return (
@@ -346,36 +418,7 @@ function BoardLayout(props: GlobalLayoutProps) {
                   <LayoutEmpty icon={<TrayItemAddRegular fontSize={24} />} title={t("{0} is empty", destination.name)} text={t("Nothing uploaded here from this device yet")} />
                 )}
                 {records.slice(0, 60).map((record) => (
-                  <div
-                    key={record.id}
-                    className={copying.progress?.recordIds.includes(record.id) ? "board-card board-card-source" : "board-card"}
-                    role="button"
-                    tabIndex={0}
-                    title={record.encrypted ? t("Double-click to show it in History") : `${t("Double-click to show it in History")}\n${t("Drag to another destination to copy it there")}`}
-                    onDoubleClick={() => props.openUploads([record.id])}
-                    onMouseDown={record.encrypted ? undefined : (event) => startBoardDrag(event, record, dropOn(record))}
-                  >
-                    <span className="board-thumb">
-                      <Visual record={record} />
-                    </span>
-                    <span className="board-card-text">
-                      <Text className="ellipsis" title={record.localFilename}>
-                        {record.localFilename}
-                      </Text>
-                      <Text size={200} className="secondary ellipsis">
-                        {formatBytes(record.byteSize, locale)} · {whenText(record.createdAt, locale, t)}
-                      </Text>
-                    </span>
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      className="board-copy"
-                      icon={<CopyRegular />}
-                      aria-label={t("Copy Link")}
-                      title={t("Copy Link")}
-                      onClick={() => props.copy([record])}
-                    />
-                  </div>
+                  <BoardCard key={record.id} record={record} isSource={!!copying.progress?.recordIds.includes(record.id)} today={today} actions={cardActions} />
                 ))}
                 {records.length > 60 && (
                   <Button appearance="subtle" onClick={() => props.openUploads(records.map((record) => record.id))}>
@@ -730,7 +773,7 @@ function OverviewLayout(props: GlobalLayoutProps) {
   const thisWeek = props.records.filter((record) => record.createdAt >= weekStart);
   const lastWeek = props.records.filter((record) => record.createdAt >= lastWeekStart && record.createdAt < weekStart);
   const difference = thisWeek.length - lastWeek.length;
-  const failed = props.jobs.filter((job) => job.state.kind === "failed");
+  const failed = useFailedJobs();
   const broken = props.records.filter((record) => props.linkHealth.entries[record.id]?.broken);
   const byDestination = useByDestination(props.records);
   const largest = Math.max(1, ...props.destinations.map((destination) => totalBytes(byDestination.get(destination.id) ?? [])));

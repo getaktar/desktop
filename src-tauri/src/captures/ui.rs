@@ -370,7 +370,7 @@ pub async fn countdown(app: &AppHandle, seconds: u32) {
 /// copy named like the capture, so the other app gets a proper name).
 pub fn drag_out(app: &AppHandle, window: &WebviewWindow, capture_id: &str) -> Result<(), String> {
     let core = crate::core::core(app);
-    let created_at = core.captures.list().into_iter().find(|(id, _)| id == capture_id).map_or(0, |(_, at)| at);
+    let created_at = core.captures.created(capture_id).unwrap_or(0);
     let folder = std::env::temp_dir().join("Aktar").join("drag").join(capture_id);
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     // A recording drags its video, named as it's uploaded.

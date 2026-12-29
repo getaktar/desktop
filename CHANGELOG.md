@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Library, search, watched folders and history sync are faster with a
+  history of thousands of uploads.
+- A folder of photos or videos uploaded as a ZIP is packed without trying to
+  compress them again, which only took time.
+- SFTP transfers are up to three times faster on connections with some delay.
+- WebDAV uploads no longer ask for folders that are known to be there.
+- The Library, the panel and the bucket browser stay quick with thousands of
+  files and long upload queues: selecting, clicking and progress no longer
+  hold them up. Large text files open sooner.
+- The capture editor stays smooth on 4K and 5K screenshots, also with blur and
+  backdrops, and screenshots are saved about three times faster.
+- A capture started with its shortcut opens a quarter of a second sooner.
+- GIFs are made up to three times faster. The trim editor needs far less
+  memory for long recordings.
+- Deleting many files in Clean Up is faster.
+- Share pages: Download All fetches several files at a time, and the waveform
+  is drawn for audio of up to 5 minutes and 20 MB.
+
 ### Fixed
 
 - The message shown when the capture tool isn't installed points to where the

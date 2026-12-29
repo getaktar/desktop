@@ -147,9 +147,17 @@ fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
     })
 }
 
+/// A PNG encoder for screenshots: one filter for every row instead of
+/// trying all five on each takes a fraction of the time, for about the
+/// same size.
+pub fn fast_png<W: std::io::Write>(writer: W) -> image::codecs::png::PngEncoder<W> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::Sub)
+}
+
 pub fn encode_png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
-    image.write_to(&mut std::io::Cursor::new(&mut data), image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    image.write_with_encoder(fast_png(&mut data)).map_err(|error| error.to_string())?;
     Ok(data)
 }
 
@@ -370,6 +378,11 @@ impl CaptureStore {
         Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
     }
 
+    /// When one capture was made, without looking at the others.
+    pub fn created(&self, id: &str) -> Option<i64> {
+        Self::created_at(&self.folder(id)?)
+    }
+
     /// When it last changed: the newest of its files (an edit keeps a
     /// capture longer, as on the Mac).
     fn last_change(folder: &Path) -> Option<i64> {
@@ -535,7 +548,7 @@ pub fn upload_input(core: &SharedCore, id: &str) -> Result<UploadInput, String> 
         return Ok(input);
     }
     let source = core.captures.current_image(id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
-    let created_at = core.captures.list().into_iter().find(|(capture, _)| capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    let created_at = core.captures.created(id).unwrap_or_else(crate::util::now_millis);
     let (copy, _) = crate::clipboard::new_capture_file("png").ok_or_else(|| t!("The upload could not be queued."))?;
     std::fs::copy(&source, &copy).map_err(|error| error.to_string())?;
     Ok(UploadInput { capture_id: Some(id.to_string()), ..crate::clipboard::temporary_input(copy, capture_filename(created_at)) })
@@ -547,7 +560,7 @@ pub fn upload_input(core: &SharedCore, id: &str) -> Result<UploadInput, String> 
 /// part 3); a GIF recording's upload makes its GIF first (part 1).
 pub fn recording_input(core: &SharedCore, id: &str) -> Option<UploadInput> {
     let path = core.captures.current_video(id)?;
-    let created_at = core.captures.list().into_iter().find(|(capture, _)| capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    let created_at = core.captures.created(id).unwrap_or_else(crate::util::now_millis);
     let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("mp4").to_string();
     // A GIF made already (Copy, Save) goes up as it is.
     if core.captures.is_gif_recording(id) {
@@ -623,7 +636,7 @@ pub fn copy(core: &SharedCore, id: &str) -> Result<(), String> {
 pub async fn save_as(core: &SharedCore, id: &str) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
     let path = core.captures.current_image(id).ok_or_else(|| t!("This capture is no longer on this PC."))?;
-    let created_at = core.captures.list().into_iter().find(|(capture, _)| capture == id).map_or_else(crate::util::now_millis, |(_, at)| at);
+    let created_at = core.captures.created(id).unwrap_or_else(crate::util::now_millis);
     // A recording: a copy of its file.
     if core.captures.recording(id).is_some() {
         let (making, capture) = (core.clone(), id.to_string());
@@ -779,6 +792,8 @@ mod tests {
         let info = store.info(&id, None).unwrap();
         assert_eq!((info.width, info.height, info.duration, info.created_at), (1280, 640, Some(12.3), started_at));
         assert_eq!(store.list(), vec![(id.clone(), started_at)]);
+        assert_eq!(store.created(&id), Some(started_at));
+        assert_eq!(store.created("../x"), None);
         // A screenshot isn't a recording.
         let shot = store.create(&png(4, 4)).unwrap();
         assert_eq!(store.recording(&shot), None);

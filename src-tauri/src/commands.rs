@@ -1259,8 +1259,22 @@ pub fn dismiss_job(core: Core, id: String) {
 // MARK: - History
 
 #[tauri::command]
-pub fn list_history(core: Core) -> Vec<UploadRecord> {
-    core.history.all()
+pub async fn list_history(core: Core<'_>) -> Result<Vec<UploadRecord>, ()> {
+    in_background(&core, |core| core.history.all()).await
+}
+
+/// The newest uploads, for the panel.
+#[tauri::command]
+pub async fn recent_uploads(core: Core<'_>, limit: usize) -> Result<Vec<UploadRecord>, ()> {
+    in_background(&core, move |core| core.history.recent(limit)).await
+}
+
+/// Runs `work` on a thread of its own. A command that isn't async runs on
+/// the thread that draws the windows and answers the hotkeys, so one that
+/// takes longer the more uploads there are goes through here.
+pub(crate) async fn in_background<T: Send + 'static>(core: &SharedCore, work: impl FnOnce(&SharedCore) -> T + Send + 'static) -> Result<T, ()> {
+    let core = core.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&core)).await.map_err(|_| ())
 }
 
 /// "Copy Temporary Link" for an upload in history: a fresh presigned link,
@@ -1318,11 +1332,14 @@ pub async fn thumbnail_usage(core: Core<'_>) -> Result<u64, ()> {
 /// Settings > General > Clear: every thumbnail on this PC. They're made
 /// again when shown; the ones in buckets stay.
 #[tauri::command]
-pub fn clear_thumbnails(core: Core) {
-    core.history.thumbnails.remove_all();
-    thumbnails::remote::forget_all(&core);
-    core.notify(events::THUMBNAILS_CLEARED);
-    core.notify(events::HISTORY_CHANGED);
+pub async fn clear_thumbnails(core: Core<'_>) -> Result<(), ()> {
+    in_background(&core, |core| {
+        core.history.thumbnails.remove_all();
+        thumbnails::remote::forget_all(core);
+        core.notify(events::THUMBNAILS_CLEARED);
+        core.notify(events::HISTORY_CHANGED);
+    })
+    .await
 }
 
 /// The bucket folder a saved destination keeps thumbnails in, when saving
@@ -1399,14 +1416,17 @@ pub async fn trash_delete(core: Core<'_>, destination_id: String, keys: Vec<Stri
 }
 
 #[tauri::command]
-pub fn remove_from_history(core: Core, ids: Vec<String>) {
-    for id in ids {
-        // The entry and its short link records go; the file and the short
-        // links themselves stay where they are.
-        crate::short_links::forget(&core, &id);
-        core.history.delete(&id);
-    }
-    core.notify(events::HISTORY_CHANGED);
+pub async fn remove_from_history(core: Core<'_>, ids: Vec<String>) -> Result<(), ()> {
+    in_background(&core, move |core| {
+        for id in ids {
+            // The entry and its short link records go; the file and the
+            // short links themselves stay where they are.
+            crate::short_links::forget(core, &id);
+            core.history.delete(&id);
+        }
+        core.notify(events::HISTORY_CHANGED);
+    })
+    .await
 }
 
 // MARK: - Short links
@@ -1692,35 +1712,32 @@ pub async fn bucket_presign(core: Core<'_>, destination_id: String, key: String,
 pub async fn bucket_upload(core: Core<'_>, destination_id: String, paths: Vec<String>, prefix: String) -> Result<usize, String> {
     let prefix = bucket::checked_folder(&prefix)?;
     let (destination, storage) = storage_for(&core, &destination_id)?;
-    let mut claimed: Vec<String> = Vec::new();
     let mut inputs = Vec::new();
+    // Each one's name and the folder it goes into.
+    let mut names = Vec::new();
     for input in inputs_from(&core, paths) {
-        let files = if input.path.is_dir() {
-            let root = format!("{prefix}{}/", crate::folder_upload::name(&input.path));
-            crate::folder_upload::files(&input.path, Some(crate::folder_upload::MAX_FILES))
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .map(|entry| {
-                    let folder = match entry.relative_path.rfind('/') {
-                        Some(slash) => format!("{root}{}", &entry.relative_path[..=slash]),
-                        None => root.clone(),
-                    };
-                    (UploadInput::from_path(entry.path), folder)
-                })
-                .collect()
-        } else {
-            vec![(input, prefix.clone())]
-        };
-        for (mut file, folder) in files {
-            let key = bucket::available_key(&storage, &file.original_filename, &folder, &claimed)
-                .await
-                .map_err(|error| error.to_string())?;
-            claimed.push(key.clone());
-            file.object_key = Some(key);
-            // Taken by something else in the meantime: another free name.
-            file.keep_existing = true;
+        if !input.path.is_dir() {
+            names.push((input.original_filename.clone(), prefix.clone()));
+            inputs.push(input);
+            continue;
+        }
+        let root = format!("{prefix}{}/", crate::folder_upload::name(&input.path));
+        let files = crate::folder_upload::files(&input.path, Some(crate::folder_upload::MAX_FILES)).map_err(|error| error.to_string())?;
+        for entry in files {
+            let folder = match entry.relative_path.rfind('/') {
+                Some(slash) => format!("{root}{}", &entry.relative_path[..=slash]),
+                None => root.clone(),
+            };
+            let file = UploadInput::from_path(entry.path);
+            names.push((file.original_filename.clone(), folder));
             inputs.push(file);
         }
+    }
+    let keys = bucket::available_keys(&std::sync::Arc::new(storage), &names).await.map_err(|error| error.to_string())?;
+    for (file, key) in inputs.iter_mut().zip(keys) {
+        file.object_key = Some(key);
+        // Taken by something else in the meantime: another free name.
+        file.keep_existing = true;
     }
     let count = inputs.len();
     uploads::enqueue(&core, inputs, Some(destination));
@@ -1763,18 +1780,23 @@ pub async fn fetch_remote(core: Core<'_>, url: String) -> Result<tauri::ipc::Res
     if !is_preview_source(&core, &parsed) {
         return Err(t!("Preview unavailable"));
     }
-    let client = crate::http::client_builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            let same_host = attempt.previous().first().is_some_and(|first| first.host_str() == attempt.url().host_str());
-            if attempt.previous().len() > 5 || !same_host {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
-        .build()
-        .map_err(|error| error.to_string())?;
+    // One for all of them: the previews of files on one server share its
+    // connections.
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| {
+        crate::http::client_builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let same_host = attempt.previous().first().is_some_and(|first| first.host_str() == attempt.url().host_str());
+                if attempt.previous().len() > 5 || !same_host {
+                    attempt.stop()
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .unwrap_or_default()
+    });
     let mut response = client.get(&url).send().await.map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(response.status().to_string());

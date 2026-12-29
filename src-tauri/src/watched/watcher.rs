@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use notify::event::EventKind;
+use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::engine::WatchTarget;
@@ -74,8 +74,15 @@ fn start(core: &SharedCore, target: &WatchTarget) -> notify::Result<RecommendedW
                 if !matters(&event.kind) {
                     return;
                 }
+                // What Windows calls "modified": the contents or the times,
+                // of a file or a folder.
+                let only_written = matches!(event.kind, EventKind::Modify(ModifyKind::Any));
                 for path in event.paths {
-                    core.watched.engine.hint(&folder_id, Some(path));
+                    if only_written {
+                        core.watched.engine.hint_written(&folder_id, path);
+                    } else {
+                        core.watched.engine.hint(&folder_id, Some(path));
+                    }
                 }
             }
             // The folder went away, or the watch broke: walking it again

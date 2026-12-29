@@ -75,14 +75,16 @@ pub async fn video_editor_frames(core: Core<'_>, capture_id: String, times: Vec<
         let info = crate::media_processing::media_info(&source)?;
         let width = ((f64::from(info.width) * f64::from(height) / f64::from(info.height.max(1))).round() as u32).max(2) & !1;
         let height = height & !1;
-        Ok(times.iter().take(64).map(|&at| frame_url(&source, width, height, at, info.frame_rate).unwrap_or_default()).collect())
+        let times: Vec<f64> = times.iter().take(64).map(|at| at.max(0.0)).collect();
+        let mut urls = Vec::with_capacity(times.len());
+        crate::media_processing::frames_at(&source, width, height, &times, info.frame_rate, &mut |frame| urls.push(frame.ok().and_then(|frame| frame_url(frame).ok()).unwrap_or_default()));
+        Ok(urls)
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-fn frame_url(source: &Path, width: u32, height: u32, at: f64, frame_rate: f64) -> Result<String, String> {
-    let frame = crate::media_processing::frame_at(source, width, height, at.max(0.0), frame_rate)?;
+fn frame_url(frame: image::RgbaImage) -> Result<String, String> {
     let rgb = image::DynamicImage::ImageRgba8(frame).to_rgb8();
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 70).encode_image(&rgb).map_err(|error| error.to_string())?;
@@ -97,13 +99,53 @@ pub async fn video_editor_waveform(core: Core<'_>, capture_id: String, buckets: 
     let buckets = buckets.clamp(1, 4000) as usize;
     tauri::async_runtime::spawn_blocking(move || {
         let never = AtomicBool::new(false);
-        match crate::transcripts::audio::decode(&source, &never) {
-            Ok(samples) => Ok(peaks(&samples, buckets)),
+        match crate::transcripts::audio::decode_into::<Loudness>(&source, &never) {
+            Ok(loudness) => Ok(peaks(&loudness.blocks, buckets)),
             Err(_) => Ok(Vec::new()),
         }
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// The most blocks `Loudness` keeps: many more than the waveform has
+/// buckets, so where a block ends doesn't show.
+const MAX_BLOCKS: usize = 1 << 18;
+
+/// The sound's loudest sample per block of `size`, all the waveform needs
+/// of it. Blocks start at one sample (a short clip's waveform is exact)
+/// and double whenever there are too many.
+struct Loudness {
+    blocks: Vec<f32>,
+    size: usize,
+    /// How many samples the last block has.
+    filled: usize,
+}
+
+impl Default for Loudness {
+    fn default() -> Self {
+        Self { blocks: Vec::new(), size: 1, filled: 1 }
+    }
+}
+
+impl crate::transcripts::audio::Sink for Loudness {
+    fn take(&mut self, samples: &[f32]) {
+        for sample in samples {
+            if self.filled < self.size {
+                if let Some(last) = self.blocks.last_mut() {
+                    *last = last.max(sample.abs());
+                }
+                self.filled += 1;
+                continue;
+            }
+            if self.blocks.len() == MAX_BLOCKS {
+                self.blocks = self.blocks.as_chunks::<2>().0.iter().map(|[a, b]| a.max(*b)).collect();
+                self.size *= 2;
+            }
+            self.blocks.push(sample.abs());
+            self.filled = 1;
+        }
+    }
 }
 
 /// The loudest absolute sample in each of `buckets` slices.
@@ -253,6 +295,26 @@ async fn render(core: &SharedCore, window: &WebviewWindow, capture_id: &str, sou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loudness_keeps_the_peaks_in_little_memory() {
+        use crate::transcripts::audio::Sink;
+        // Two minutes, in pieces, quiet but for one loud sample in each
+        // twentieth.
+        let mut samples = vec![0.01f32; 120 * 16_000];
+        for bucket in 0..20 {
+            samples[bucket * 96_000 + 48_000] = -(bucket as f32 + 1.0) / 20.0;
+        }
+        let mut loudness = Loudness::default();
+        samples.chunks(1111).for_each(|piece| loudness.take(piece));
+        assert_eq!(loudness.size, 8);
+        assert!(loudness.blocks.len() <= MAX_BLOCKS);
+        assert_eq!(peaks(&loudness.blocks, 20), peaks(&samples, 20));
+        // A short clip's is exact.
+        let mut short = Loudness::default();
+        short.take(&samples[..100_000]);
+        assert_eq!(peaks(&short.blocks, 4000), peaks(&samples[..100_000], 4000));
+    }
 
     #[test]
     fn peaks_take_the_loudest_sample_per_bucket() {

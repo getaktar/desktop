@@ -13,11 +13,11 @@ import {
   Text,
 } from "@fluentui/react-components";
 import { AddRegular, ArrowLeftRegular, ArrowRightRegular, DismissRegular, StarRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 
 import { errorMessage, type UploadRecord } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { useHistory } from "../lib/hooks";
+import { useGrowingCount, useHistory } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import { libraryApi, type GalleryTarget } from "../lib/library";
 import { Thumbnail } from "./FileVisuals";
@@ -34,12 +34,29 @@ export function moved<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
+/** An upload in Add Uploads. */
+const AddableRow = memo(function AddableRow({ record, picked, onPick }: { record: UploadRecord; picked: boolean; onPick: (id: string, on: boolean) => void }) {
+  const { locale } = useI18n();
+  return (
+    <div className="row record-row gallery-edit-row">
+      <Checkbox checked={picked} onChange={(_, data) => onPick(record.id, data.checked === true)} />
+      <Thumbnail record={record} size={36} />
+      <span className="row-text">
+        <Text className="ellipsis">{record.localFilename}</Text>
+        <Text size={200} className="secondary ellipsis">
+          {formatBytes(record.byteSize, locale)}
+        </Text>
+      </span>
+    </div>
+  );
+});
+
 /** Edit Gallery… (docs/share-pages.md, part 7, "Edit a gallery"): the
  * gallery's files in order, Move Up/Down or drag, Remove, Add Uploads… of
  * the same destination, and Set as Cover (first: the page's image and
  * first tile). Save writes the page again at the same link. */
 export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget | null; onClose: () => void }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [records] = useHistory();
   const [ids, setIds] = useState<string[] | null>(null);
   const [candidates, setCandidates] = useState<string[]>([]);
@@ -69,9 +86,23 @@ export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget |
     };
   }, [target]);
 
-  const recordOf = (id: string) => records.find((record) => record.id === id);
-  const members = (ids ?? []).map((id) => ({ id, record: recordOf(id) }));
-  const addable = candidates.filter((id) => !(ids ?? []).includes(id)).map(recordOf).filter((record): record is UploadRecord => record !== undefined);
+  const isOpen = target !== null;
+  const recordsById = useMemo(() => new Map(isOpen ? records.map((record) => [record.id, record]) : []), [isOpen, records]);
+  const members = (ids ?? []).map((id) => ({ id, record: recordsById.get(id) }));
+  const addable = useMemo(() => {
+    if (!adding) return [];
+    const there = new Set(ids);
+    return candidates
+      .filter((id) => !there.has(id))
+      .map((id) => recordsById.get(id))
+      .filter((record): record is UploadRecord => record !== undefined);
+  }, [adding, ids, candidates, recordsById]);
+  const { count, hasMore, end } = useGrowingCount(addable.length, 200, ".gallery-edit-list");
+  const isPicked = useMemo(() => new Set(picked), [picked]);
+  const pick = useCallback(
+    (id: string, on: boolean) => setPicked((current) => (on ? [...current, id] : current.filter((other) => other !== id))),
+    [],
+  );
 
   const save = async () => {
     if (!target || !ids) return;
@@ -157,21 +188,10 @@ export function EditGalleryDialog({ target, onClose }: { target: GalleryTarget |
             ) : adding ? (
               <div className="list gallery-edit-list">
                 {addable.length === 0 && <Text className="secondary">{t("No other uploads of this destination can be added.")}</Text>}
-                {addable.map((record) => (
-                  <div key={record.id} className="row record-row gallery-edit-row">
-                    <Checkbox
-                      checked={picked.includes(record.id)}
-                      onChange={(_, data) => setPicked((current) => (data.checked ? [...current, record.id] : current.filter((id) => id !== record.id)))}
-                    />
-                    <Thumbnail record={record} size={36} />
-                    <span className="row-text">
-                      <Text className="ellipsis">{record.localFilename}</Text>
-                      <Text size={200} className="secondary ellipsis">
-                        {formatBytes(record.byteSize, locale)}
-                      </Text>
-                    </span>
-                  </div>
+                {addable.slice(0, count).map((record) => (
+                  <AddableRow key={record.id} record={record} picked={isPicked.has(record.id)} onPick={pick} />
                 ))}
+                {hasMore && <div ref={end} aria-hidden />}
               </div>
             ) : (
               <>

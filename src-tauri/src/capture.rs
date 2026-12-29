@@ -26,6 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tauri::Manager;
+
 use crate::capture_tools::{CaptureTool, FolderWatch, Kind, MAX_TOOL_WAIT};
 use crate::core::SharedCore;
 use crate::quick_share::{Origin, PasteTarget, PASTE_WINDOW_MS};
@@ -36,6 +38,9 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// Asked for again while one waits: the snipping bar (or the tool) opens
 /// again.
 static AGAIN: AtomicBool = AtomicBool::new(false);
+/// Whether something of Aktar's (the panel, the tray's menu) may still be
+/// closing as this capture starts, and has to be gone first.
+static SETTLES: AtomicBool = AtomicBool::new(true);
 /// "Stop Waiting" in the tray menu, for a tool Aktar waits for.
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The tool Aktar is waiting for right now, for the tray menu.
@@ -61,14 +66,25 @@ const FOLDER_POLL: Duration = Duration::from_millis(300);
 /// tool) again. With `paste`, the link is pasted into the window that was
 /// in front.
 pub fn start(core: &SharedCore, paste: bool) {
+    begin(core, paste, false);
+}
+
+/// `start`, by a shortcut: no menu was open for it, so it doesn't wait
+/// for one to close.
+pub fn start_from_shortcut(core: &SharedCore, paste: bool) {
+    begin(core, paste, true);
+}
+
+fn begin(core: &SharedCore, paste: bool, shortcut: bool) {
     if RUNNING.swap(true, Ordering::SeqCst) {
+        SETTLES.store(true, Ordering::SeqCst);
         AGAIN.store(true, Ordering::SeqCst);
         return;
     }
     AGAIN.store(false, Ordering::SeqCst);
     STOP.store(false, Ordering::SeqCst);
     let target = if paste { win32::foreground_window() } else { None };
-    crate::panel::hide(&core.app);
+    hide_panel(core, shortcut);
     let core = core.clone();
     tauri::async_runtime::spawn(async move {
         let tool = tool_to_use(&core);
@@ -93,7 +109,7 @@ pub fn start_scrolling(core: &SharedCore) {
     }
     AGAIN.store(false, Ordering::SeqCst);
     STOP.store(false, Ordering::SeqCst);
-    crate::panel::hide(&core.app);
+    hide_panel(core, false);
     let core = core.clone();
     tauri::async_runtime::spawn(async move {
         aktar_capture(&core, None, true, false).await;
@@ -109,7 +125,7 @@ pub fn start_own(core: &SharedCore) {
     }
     AGAIN.store(false, Ordering::SeqCst);
     STOP.store(false, Ordering::SeqCst);
-    crate::panel::hide(&core.app);
+    hide_panel(core, false);
     let core = core.clone();
     tauri::async_runtime::spawn(async move {
         aktar_capture(&core, None, false, false).await;
@@ -126,7 +142,7 @@ pub fn start_recording(core: &SharedCore) {
     }
     AGAIN.store(false, Ordering::SeqCst);
     STOP.store(false, Ordering::SeqCst);
-    crate::panel::hide(&core.app);
+    hide_panel(core, false);
     let core = core.clone();
     tauri::async_runtime::spawn(async move {
         aktar_capture(&core, None, false, true).await;
@@ -180,6 +196,22 @@ fn tool_to_use(core: &SharedCore) -> Option<(CaptureTool, PathBuf)> {
             );
             None
         }
+    }
+}
+
+/// Hides the panel for a capture. Only a shortcut pressed while it was
+/// already hidden can go ahead without `settle`'s wait.
+fn hide_panel(core: &SharedCore, shortcut: bool) {
+    let visible = core.app.get_webview_window(crate::panel::LABEL).is_some_and(|panel| panel.is_visible().unwrap_or(true));
+    SETTLES.store(visible || !shortcut, Ordering::SeqCst);
+    crate::panel::hide(&core.app);
+}
+
+/// Waits until what `hide_panel` hid is off the screen and the window
+/// behind it is in front again.
+async fn settle() {
+    if SETTLES.load(Ordering::SeqCst) {
+        tokio::time::sleep(PANEL_SETTLE).await;
     }
 }
 
@@ -239,7 +271,7 @@ fn written(path: &Path) -> bool {
 /// was given and ends the process. Closing it without Accept is a cancel.
 async fn run_tool(core: &SharedCore, target: Option<isize>, tool: CaptureTool, program: &Path) {
     let snapshot = take_snapshot().await;
-    tokio::time::sleep(PANEL_SETTLE).await;
+    settle().await;
     let Some((output, filename)) = crate::clipboard::new_capture_file("png") else { return };
     loop {
         AGAIN.store(false, Ordering::SeqCst);
@@ -264,7 +296,7 @@ async fn run_tool(core: &SharedCore, target: Option<isize>, tool: CaptureTool, p
 /// closing Satty without saving is a cancel. (Swappy writes on close.)
 async fn edit_after(core: &SharedCore, target: Option<isize>, tool: CaptureTool, program: &Path) {
     let snapshot = take_snapshot().await;
-    tokio::time::sleep(PANEL_SETTLE).await;
+    settle().await;
     let Some(screenshot) = system_screenshot_file(core).await else { return };
     let Some(input) = crate::clipboard::copy_to_temporary(&screenshot) else { return };
     let Some((output, filename)) = crate::clipboard::new_capture_file("png") else { return };
@@ -287,7 +319,7 @@ async fn edit_after(core: &SharedCore, target: Option<isize>, tool: CaptureTool,
 /// new capture starts the tool again; "Stop Waiting" ends the wait.
 async fn wait_for_tool(core: &SharedCore, target: Option<isize>, tool: CaptureTool, program: &Path) {
     let snapshot = take_snapshot().await;
-    tokio::time::sleep(PANEL_SETTLE).await;
+    settle().await;
     *DELIVERED.lock().unwrap() = None;
     let folder = (tool.kind() == Kind::Wait).then(|| save_folder(core, tool)).flatten();
     let watches_clipboard = tool.kind() == Kind::Wait;
@@ -399,7 +431,7 @@ async fn system_screenshot_file(_core: &SharedCore) -> Option<PathBuf> {
 /// of the screens, the system's tool takes this capture.
 async fn aktar_capture(core: &SharedCore, target: Option<isize>, scrolling: bool, record: bool) {
     let snapshot = take_snapshot().await;
-    tokio::time::sleep(PANEL_SETTLE).await;
+    settle().await;
     let delay = core.settings.get().capture_delay;
     if delay > 0 {
         crate::captures::ui::countdown(&core.app, delay).await;
@@ -411,6 +443,7 @@ async fn aktar_capture(core: &SharedCore, target: Option<isize>, scrolling: bool
             crate::uploads::show_notification(core, &crate::t!("Capture couldn’t start"), &error);
             return;
         }
+        SETTLES.store(true, Ordering::SeqCst);
         if let Some(input) = system_screenshot(core).await {
             enqueue_capture(core, input, target, snapshot);
         }
@@ -433,7 +466,7 @@ pub async fn screenshot_for_reading(core: &SharedCore) -> Option<(UploadInput, w
         return None;
     }
     AGAIN.store(false, Ordering::SeqCst);
-    crate::panel::hide(&core.app);
+    hide_panel(core, false);
     let snapshot = take_snapshot().await;
     let input = system_screenshot(core).await;
     RUNNING.store(false, Ordering::SeqCst);
@@ -444,7 +477,7 @@ pub async fn screenshot_for_reading(core: &SharedCore) -> Option<(UploadInput, w
 /// cancelled or failed (the user is told).
 #[cfg(target_os = "linux")]
 async fn system_screenshot(core: &SharedCore) -> Option<UploadInput> {
-    tokio::time::sleep(PANEL_SETTLE).await;
+    settle().await;
     let path = system_screenshot_file(core).await?;
     let input = tauri::async_runtime::spawn_blocking(move || crate::clipboard::read_screenshot_file(&path)).await.ok().flatten();
     if input.is_none() {
@@ -500,7 +533,7 @@ async fn system_screenshot(core: &SharedCore) -> Option<UploadInput> {
 /// before the bar opened, or None when the keys couldn't be pressed.
 #[cfg(not(target_os = "linux"))]
 async fn open_snipping_bar(core: &SharedCore) -> Option<isize> {
-    tokio::time::sleep(PANEL_SETTLE).await;
+    settle().await;
     for _ in 0..30 {
         if !win32::modifiers_down() {
             break;

@@ -365,8 +365,8 @@ fn apply_report(core: &Core, report: &Report) {
     }
     if report.changed {
         // Not `notify`: that would be taken for a local change.
-        core.emit(events::HISTORY_CHANGED, ());
-        core.emit(crate::library::events::LIBRARY_CHANGED, ());
+        core.tell(events::HISTORY_CHANGED);
+        core.tell(crate::library::events::LIBRARY_CHANGED);
     }
 }
 
@@ -430,7 +430,7 @@ pub fn destinations_changed(core: &Core) {
     }
     match store.reresolve(&resolver(core)) {
         Ok(0) => {}
-        Ok(_) => core.emit(events::HISTORY_CHANGED, ()),
+        Ok(_) => core.tell(events::HISTORY_CHANGED),
         Err(error) => log::error!("Could not resolve synced destinations: {error}"),
     }
 }

@@ -3,9 +3,10 @@
 // style inline bold, italics, code, and links. Output is React elements,
 // never raw HTML, so a previewed file can't inject markup.
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 
 import { api } from "../lib/api";
+import { useGrowingCount } from "../lib/hooks";
 
 type Block =
   | { type: "heading"; level: number; text: string }
@@ -109,10 +110,12 @@ function inline(text: string): ReactNode[] {
   return nodes;
 }
 
-export function Markdown({ source }: { source: string }) {
+export const Markdown = memo(function Markdown({ source }: { source: string }) {
+  const blocks = useMemo(() => parseMarkdown(source), [source]);
+  const { count, hasMore, end } = useGrowingCount(blocks.length, 300, ".preview-text", source);
   return (
     <div className="markdown">
-      {parseMarkdown(source).map((block, index) => {
+      {blocks.slice(0, count).map((block, index) => {
         switch (block.type) {
           case "heading": {
             const Tag = `h${Math.min(block.level, 4)}` as "h1";
@@ -135,6 +138,7 @@ export function Markdown({ source }: { source: string }) {
             return <Fragment key={index} />;
         }
       })}
+      {hasMore && <div ref={end} aria-hidden />}
     </div>
   );
-}
+});

@@ -1765,7 +1765,8 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         Some(ContentHashes { md5: String::new(), sha256 })
     } else if reuse_links || (generated_key && pinned_key.is_none() && output::uses_hashes(&destination.object_path_template)) {
         let hashed = path.clone();
-        let hashes = tauri::async_runtime::spawn_blocking(move || crate::util::content_hashes(&hashed))
+        let md5 = destination.object_path_template.contains("{md5}");
+        let hashes = tauri::async_runtime::spawn_blocking(move || crate::util::content_hashes(&hashed, md5))
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())?;

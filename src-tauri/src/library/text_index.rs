@@ -38,6 +38,7 @@ pub fn prepare(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS upload_text (upload_id TEXT PRIMARY KEY NOT NULL, status TEXT NOT NULL,
              text TEXT, folded TEXT, engine TEXT, indexed_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS upload_text_status ON upload_text (status, engine);
          CREATE VIRTUAL TABLE IF NOT EXISTS upload_text_fts USING fts5(folded,
              content='upload_text', content_rowid='rowid', tokenize='trigram');
          CREATE TRIGGER IF NOT EXISTS upload_text_ai AFTER INSERT ON upload_text BEGIN
@@ -130,8 +131,8 @@ impl TextIndex {
     pub fn next_pending(&self, skip: &HashSet<String>) -> Option<String> {
         let connection = self.lock();
         let mut statement = connection.prepare("SELECT upload_id FROM upload_text WHERE status = 'pending' ORDER BY rowid").ok()?;
-        let ids: Vec<String> = statement.query_map([], |row| row.get::<_, String>(0)).ok()?.filter_map(Result::ok).collect();
-        ids.into_iter().find(|id| !skip.contains(id))
+        let mut ids = statement.query_map([], |row| row.get::<_, String>(0)).ok()?.filter_map(Result::ok);
+        ids.find(|id| !skip.contains(id))
     }
 
     /// The text read from an image (none found: `text` empty), by `engine`.

@@ -120,6 +120,28 @@ pub async fn available_key(
     Err(StorageError::Unknown(t!("An object named “{0}” already exists.", format!("{folder}{filename}"))))
 }
 
+/// `available_key` for many files, (name, folder) each: a key of its own
+/// for every one, in their order. Most names are free, so each file's own
+/// one is looked up first, a few at a time.
+pub async fn available_keys(storage: &std::sync::Arc<Backend>, files: &[(String, String)]) -> Result<Vec<String>, StorageError> {
+    let taken = crate::util::run_ordered(4, files.iter().map(|(name, folder)| numbered_key(folder, name, 1)), |key| {
+        let storage = storage.clone();
+        async move { storage.object_exists(&key).await }
+    })
+    .await;
+    let mut keys = Vec::with_capacity(files.len());
+    let mut claimed = std::collections::HashSet::new();
+    for ((name, folder), taken) in files.iter().zip(taken) {
+        let mut key = numbered_key(folder, name, 1);
+        if taken? || claimed.contains(&key) {
+            key = available_key(storage, name, folder, &keys).await?;
+        }
+        claimed.insert(key.clone());
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
 /// "a.png" in `folder` for 1, "a 2.png" for 2, and so on.
 fn numbered_key(folder: &str, filename: &str, counter: u32) -> String {
     if counter <= 1 {
@@ -273,6 +295,25 @@ mod tests {
         assert_eq!(suffixed_key("", "a.tar.gz", "1a2b"), "a.tar 1a2b.gz");
         assert_eq!(split_key("a/b/c.png"), ("a/b/", "c.png"));
         assert_eq!(split_key("c.png"), ("", "c.png"));
+    }
+
+    #[tokio::test]
+    async fn names_a_batch() {
+        let folder = std::env::temp_dir().join(format!("aktar-names-{}", crate::util::new_id()));
+        std::fs::create_dir_all(folder.join("shots")).unwrap();
+        for taken in ["shots/a.png", "shots/a 2.png"] {
+            std::fs::write(folder.join(taken), b"x").unwrap();
+        }
+        let config: crate::destinations::DestinationConfig = serde_json::from_value(serde_json::json!({
+            "id": "L", "name": "Folder", "preset": "localFolder", "endpoint": folder.to_string_lossy(), "region": "", "bucket": "",
+            "publicBaseURL": "https://files.example.com", "objectPathTemplate": "{filename}.{ext}", "forcePathStyle": false,
+        }))
+        .unwrap();
+        let storage = std::sync::Arc::new(crate::storage::backend(&config, &Default::default()).unwrap());
+        let files = ["a.png", "b.png", "b.png", "a.png", "b 2.png"].map(|name| (name.to_string(), "shots/".to_string()));
+        let keys = available_keys(&storage, &files).await.unwrap();
+        assert_eq!(keys, ["shots/a 3.png", "shots/b.png", "shots/b 2.png", "shots/a 4.png", "shots/b 2 2.png"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

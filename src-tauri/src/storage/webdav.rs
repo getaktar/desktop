@@ -12,7 +12,7 @@
 //! (but 507) or 429, or a dropped connection, is tried again as the S3
 //! SDK does: three tries in all.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -68,9 +68,21 @@ pub struct WebdavProvider {
     base_path: String,
     user: String,
     password: String,
-    /// Folders made (or found there) with `MKCOL` by this backend, so each
-    /// is only asked for once.
-    made_folders: Mutex<HashSet<String>>,
+    /// Folders made (or found there) with `MKCOL`, so each is only asked
+    /// for once. Shared by all backends of an account: every upload has a
+    /// backend of its own.
+    made_folders: MadeFolders,
+}
+
+type MadeFolders = Arc<Mutex<HashSet<String>>>;
+
+fn made_folders(base: &url::Url, user: &str) -> MadeFolders {
+    static ACCOUNTS: OnceLock<Mutex<HashMap<String, MadeFolders>>> = OnceLock::new();
+    // The tests' servers may get the same port one after the other.
+    if cfg!(test) {
+        return MadeFolders::default();
+    }
+    ACCOUNTS.get_or_init(Default::default).lock().unwrap().entry(format!("{user}\n{base}")).or_default().clone()
 }
 
 impl WebdavProvider {
@@ -79,13 +91,14 @@ impl WebdavProvider {
     pub fn new(config: DestinationConfig, credentials: StorageCredentials) -> Result<Self, StorageError> {
         let base = base_url(&config.endpoint)?;
         let base_path = decoded(base.path());
+        let made_folders = made_folders(&base, &credentials.access_key_id);
         Ok(Self {
             config,
             base,
             base_path,
             user: credentials.access_key_id,
             password: credentials.secret_access_key,
-            made_folders: Mutex::new(HashSet::new()),
+            made_folders,
         })
     }
 
@@ -202,28 +215,30 @@ impl WebdavProvider {
     ) -> Result<UploadResult, StorageError> {
         let byte_size = tokio::fs::metadata(path).await.map_err(|error| StorageError::Unknown(error.to_string()))?.len();
         progress.start(byte_size, 0);
-        self.create_parents(object_key).await.map_err(as_upload_error)?;
         let file = ByteStream::from_path(path).await.map_err(|error| StorageError::Unknown(error.to_string()))?.into_inner();
         let cache_control = self.cache_control();
         // The body is made again from the file for every try, with the
         // count starting over, as for S3. No overall timeout: a big file
         // takes as long as it takes, and the upload's stall watchdog stops
         // one that stopped moving.
+        let url = self.url(object_key)?;
         let response = self
-            .send(Method::PUT, &self.url(object_key)?, false, |request| {
-                progress.sent.store(0, Ordering::Relaxed);
-                let inner = file.try_clone().unwrap_or_else(SdkBody::taken);
-                let mut request = request
-                    .header(CONTENT_TYPE, content_type)
-                    .header(CONTENT_LENGTH, byte_size)
-                    .body(reqwest::Body::wrap(CountingBody { inner, progress: progress.clone(), attempt: None }));
-                if let Some(cache_control) = cache_control {
-                    request = request.header(CACHE_CONTROL, cache_control);
-                }
-                if only_if_new {
-                    request = request.header("If-None-Match", "*");
-                }
-                request
+            .in_folder_of(object_key, || {
+                self.send(Method::PUT, &url, false, |request| {
+                    progress.sent.store(0, Ordering::Relaxed);
+                    let inner = file.try_clone().unwrap_or_else(SdkBody::taken);
+                    let mut request = request
+                        .header(CONTENT_TYPE, content_type)
+                        .header(CONTENT_LENGTH, byte_size)
+                        .body(reqwest::Body::wrap(CountingBody { inner, progress: progress.clone(), attempt: None }));
+                    if let Some(cache_control) = cache_control {
+                        request = request.header(CACHE_CONTROL, cache_control);
+                    }
+                    if only_if_new {
+                        request = request.header("If-None-Match", "*");
+                    }
+                    request
+                })
             })
             .await
             .map_err(as_upload_error)?;
@@ -260,13 +275,15 @@ impl WebdavProvider {
     /// The folders `key` goes in, then the `PUT`, with the server's answer
     /// whatever its status.
     async fn put_response(&self, key: &str, data: Vec<u8>, content_type: &str, cache_control: Option<&str>) -> Result<reqwest::Response, StorageError> {
-        self.create_parents(key).await?;
-        self.send(Method::PUT, &self.url(key)?, true, |request| {
-            let request = request.header(CONTENT_TYPE, content_type).header(CONTENT_LENGTH, data.len()).body(data.clone());
-            match cache_control {
-                Some(cache_control) => request.header(CACHE_CONTROL, cache_control),
-                None => request,
-            }
+        let url = self.url(key)?;
+        self.in_folder_of(key, || {
+            self.send(Method::PUT, &url, true, |request| {
+                let request = request.header(CONTENT_TYPE, content_type).header(CONTENT_LENGTH, data.len()).body(data.clone());
+                match cache_control {
+                    Some(cache_control) => request.header(CACHE_CONTROL, cache_control),
+                    None => request,
+                }
+            })
         })
         .await
     }
@@ -290,7 +307,41 @@ impl WebdavProvider {
         Ok(())
     }
 
-    /// One `MKCOL`, unless this backend made the folder already.
+    /// `write` after creating the folders `key` is in. When they were only
+    /// known to be there and the server says they aren't (deleted since:
+    /// 409, or 404 from some), they're made again and it's tried once more.
+    async fn in_folder_of<F: std::future::Future<Output = Result<reqwest::Response, StorageError>>>(
+        &self,
+        key: &str,
+        write: impl Fn() -> F,
+    ) -> Result<reqwest::Response, StorageError> {
+        let mut assumed = {
+            let made = self.made_folders.lock().unwrap();
+            parent_folders(key).iter().any(|folder| made.contains(folder))
+        };
+        loop {
+            // Making a new folder in one that's gone fails too.
+            if let Err(error) = self.create_parents(key).await {
+                self.made_folders.lock().unwrap().clear();
+                if std::mem::take(&mut assumed) {
+                    continue;
+                }
+                return Err(error);
+            }
+            let result = write().await;
+            if matches!(&result, Ok(response) if response.status().is_success()) {
+                return result;
+            }
+            // Not every server says it clearly: ask again the next time.
+            self.made_folders.lock().unwrap().clear();
+            let missing = matches!(&result, Ok(response) if matches!(response.status().as_u16(), 404 | 409));
+            if !(missing && std::mem::take(&mut assumed)) {
+                return result;
+            }
+        }
+    }
+
+    /// One `MKCOL`, unless the folder is known to be there.
     async fn make_folder(&self, folder: &str) -> Result<(), StorageError> {
         if self.made_folders.lock().unwrap().contains(folder) {
             return Ok(());
@@ -500,11 +551,13 @@ impl WebdavProvider {
     /// `COPY` to the absolute URL of `destination_key`, replacing what's
     /// there, after creating its folders.
     pub async fn copy(&self, source_key: &str, destination_key: &str) -> Result<(), StorageError> {
-        self.create_parents(destination_key).await?;
         let destination = self.url(destination_key)?;
+        let source = self.url(source_key)?;
         let response = self
-            .send(Self::method("COPY"), &self.url(source_key)?, true, |request| {
-                request.header("Destination", destination.as_str()).header("Overwrite", "T")
+            .in_folder_of(destination_key, || {
+                self.send(Self::method("COPY"), &source, true, |request| {
+                    request.header("Destination", destination.as_str()).header("Overwrite", "T")
+                })
             })
             .await?;
         if response.status().is_success() {
@@ -537,6 +590,8 @@ impl WebdavProvider {
         if prefix.is_empty() {
             return Ok(());
         }
+        // Asked for by hand: it may have been deleted on the server.
+        self.made_folders.lock().unwrap().clear();
         self.create_parents(&prefix).await?;
         self.make_folder(&prefix).await
     }
@@ -1134,6 +1189,47 @@ mod tests {
         assert!(lower.contains("content-type: text/plain"), "{put}");
         // "me:secret"
         assert!(put.contains("authorization: Basic bWU6c2VjcmV0") || put.contains("Authorization: Basic bWU6c2VjcmV0"), "{put}");
+    }
+
+    #[tokio::test]
+    async fn a_known_folder_is_made_once_and_again_when_its_gone() {
+        // The next so many PUTs find their folder gone.
+        static GONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        static NO_PARENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let (endpoint, mut requests) = fake_server_with(|head| {
+            let conflict = head.starts_with("PUT ") && GONE.load(Ordering::SeqCst) > 0;
+            if head.starts_with("MKCOL ") && NO_PARENT.swap(false, Ordering::SeqCst) {
+                "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n"
+            } else if conflict {
+                GONE.fetch_sub(1, Ordering::SeqCst);
+                "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n"
+            } else {
+                "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n"
+            }
+        })
+        .await;
+        let storage = provider(&endpoint);
+        let mut methods = || {
+            let mut methods = Vec::new();
+            while let Ok(head) = requests.try_recv() {
+                methods.push(head.split(' ').next().unwrap_or_default().to_string());
+            }
+            methods.join(" ")
+        };
+        for name in ["a", "b"] {
+            storage.put_bytes(&format!("2026/12/{name}.txt"), b"x".to_vec(), "text/plain").await.unwrap();
+        }
+        assert_eq!(methods(), "MKCOL MKCOL PUT PUT");
+        GONE.store(1, Ordering::SeqCst);
+        storage.put_bytes("2026/12/c.txt", b"x".to_vec(), "text/plain").await.unwrap();
+        assert_eq!(methods(), "PUT MKCOL MKCOL PUT");
+        // A new folder in one that's gone.
+        NO_PARENT.store(true, Ordering::SeqCst);
+        storage.put_bytes("2026/12/new/a.txt", b"x".to_vec(), "text/plain").await.unwrap();
+        assert_eq!(methods(), "MKCOL MKCOL MKCOL MKCOL PUT");
+        GONE.store(2, Ordering::SeqCst);
+        let error = storage.put_bytes("2026/12/d.txt", b"x".to_vec(), "text/plain").await.unwrap_err();
+        assert!(matches!(&error, StorageError::Unknown(message) if message.contains("409")), "{error:?}");
     }
 
     #[tokio::test]

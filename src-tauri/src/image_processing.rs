@@ -154,17 +154,24 @@ pub fn process(
         return Ok(None);
     }
     let Some(source) = sniff_file(path) else { return Ok(None) };
-    let decoded = decode(path, source)?;
-    let Some(decoded) = decoded else { return Ok(None) };
-    let (width, height) = (decoded.image.width(), decoded.image.height());
-    let resizing = settings.max_long_edge.is_some_and(|max| width.max(height) > max);
+    let is_big = |width: u32, height: u32| settings.max_long_edge.is_some_and(|max| width.max(height) > max);
     // A logo whose file is gone falls back to the text, or to none: the
     // rest of the processing still applies then (as on the Mac).
     let watermarking = settings
         .watermark
         .as_ref()
         .is_some_and(|w| (w.logo == Some(true) && logo.is_some()) || w.clean_text().is_some());
-    let Some(target) = plan(source, decoded.image.color().has_alpha(), settings, resizing || watermarking) else { return Ok(None) };
+    // Decided from the header: a photo that stays as it is isn't decoded.
+    let planned = |width, height, has_alpha| plan(source, has_alpha, settings, is_big(width, height) || watermarking);
+    // A HEIC's size is only known once it's decoded: it matters only when
+    // there's a limit.
+    if source == Source::Heif && settings.max_long_edge.is_none() && planned(0, 0, false).is_none() {
+        return Ok(None);
+    }
+    let Some(decoded) = decode(path, source, &|width, height, has_alpha| planned(width, height, has_alpha).is_some())? else { return Ok(None) };
+    let (width, height) = (decoded.image.width(), decoded.image.height());
+    let resizing = is_big(width, height);
+    let Some(target) = planned(width, height, decoded.image.color().has_alpha()) else { return Ok(None) };
 
     let mut image = decoded.image;
     if let Some(max) = settings.max_long_edge.filter(|_| resizing) {
@@ -265,7 +272,10 @@ struct Decoded {
     exif: Option<Vec<u8>>,
 }
 
-fn decode(path: &Path, source: Source) -> Result<Option<Decoded>, String> {
+/// The photo, unless `wanted` says no to its width, height and whether it
+/// has an alpha channel, asked before the pixels are decoded (a HEIC's are
+/// only known after that).
+fn decode(path: &Path, source: Source, wanted: &dyn Fn(u32, u32, bool) -> bool) -> Result<Option<Decoded>, String> {
     if source == Source::Heif {
         return Ok(decode_heif(path));
     }
@@ -277,7 +287,7 @@ fn decode(path: &Path, source: Source) -> Result<Option<Decoded>, String> {
         .into_decoder()
         .map_err(failed)?;
     let (width, height) = decoder.dimensions();
-    if !within_pixel_limit(width, height) {
+    if !within_pixel_limit(width, height) || !wanted(width, height, decoder.color_type().has_alpha()) {
         return Ok(None);
     }
     let icc = decoder.icc_profile().ok().flatten();
@@ -730,6 +740,20 @@ mod tests {
         let result = process(&bomb, &settings(ImageFormat::Webp, Some(80), Some(1024)), ImageMetadataPolicy::RemoveAll, None);
         assert!(matches!(result, Ok(None)), "{result:?}");
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_photo_that_stays_as_it_is_isnt_decoded() {
+        // Its header is fine, its pixels are cut off: decoding it fails.
+        let path = sample("cut.png", 400, 300, true);
+        let data = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &data[..data.len() / 2]).unwrap();
+        let run = |settings: &ImageProcessing| process(&path, settings, ImageMetadataPolicy::KeepAll, None);
+        assert!(run(&settings(ImageFormat::Original, None, None)).unwrap().is_none());
+        assert!(run(&settings(ImageFormat::Png, Some(80), Some(400))).unwrap().is_none());
+        assert!(run(&settings(ImageFormat::Png, None, Some(399))).is_err());
+        assert!(run(&settings(ImageFormat::Webp, None, None)).is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

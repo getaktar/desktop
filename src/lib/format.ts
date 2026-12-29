@@ -107,6 +107,9 @@ export function formatOutput(
   }
 }
 
+/** `formatBytes`' formatters, made once each like `dateFormats`. */
+const byteFormats = new Map<string, Intl.NumberFormat>();
+
 /** Binary units labeled KB, MB..., the way File Explorer shows sizes, so a
  * file reads the same here as in its Properties. */
 export function formatBytes(bytes: number, locale: string) {
@@ -117,12 +120,19 @@ export function formatBytes(bytes: number, locale: string) {
     value /= 1024;
     unit += 1;
   }
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: units[unit],
-    unitDisplay: unit === 0 ? "long" : "short",
-    maximumFractionDigits: unit === 0 || value >= 100 ? 0 : 1,
-  }).format(value);
+  const digits = unit === 0 || value >= 100 ? 0 : 1;
+  const key = `${locale} ${unit} ${digits}`;
+  let format = byteFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit: units[unit],
+      unitDisplay: unit === 0 ? "long" : "short",
+      maximumFractionDigits: digits,
+    });
+    byteFormats.set(key, format);
+  }
+  return format.format(value);
 }
 
 const dateFormats = new Map<string, Intl.DateTimeFormat>();

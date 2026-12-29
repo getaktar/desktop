@@ -141,10 +141,10 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                     crate::win32::mask_menu_key();
                     crate::uploads::upload_clipboard_and_paste(&core, false, PasteTarget::foreground(PASTE_WINDOW_MS));
                 }
-                Some(AppShortcut::Capture) => crate::capture::start(&core, false),
+                Some(AppShortcut::Capture) => crate::capture::start_from_shortcut(&core, false),
                 Some(AppShortcut::CaptureAndPaste) => {
                     crate::win32::mask_menu_key();
-                    crate::capture::start(&core, true);
+                    crate::capture::start_from_shortcut(&core, true);
                 }
                 Some(AppShortcut::Undo) => {
                     if !crate::quick_share::undo_latest(&core) {
