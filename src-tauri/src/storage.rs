@@ -268,6 +268,28 @@ const MIB: u64 = 1024 * 1024;
 pub const SHORT_CACHE_CONTROL: &str = "public, max-age=60";
 /// Files up to this size go up in one request; bigger ones in parts.
 pub const SINGLE_UPLOAD_LIMIT: u64 = 64 * MIB;
+/// How many requests `a_few_at_once` has going.
+const REQUESTS_AT_ONCE: usize = 4;
+
+/// Waits for `requests`, a few at once, for storage without a batch delete.
+/// Stops at the first failure.
+async fn a_few_at_once(requests: Vec<impl std::future::Future<Output = Result<(), StorageError>>>) -> Result<(), StorageError> {
+    use futures_util::StreamExt;
+    let mut requests = futures_util::stream::iter(requests).buffer_unordered(REQUESTS_AT_ONCE);
+    while let Some(result) = requests.next().await {
+        result?;
+    }
+    Ok(())
+}
+
+/// `keys` as `a_few_at_once` can delete them: the files a batch at a time,
+/// and the folders apart. A folder goes only when it's empty, so after the
+/// files, one by one and in order.
+fn delete_batches(keys: &[String]) -> (Vec<Vec<&str>>, Vec<&str>) {
+    let (folders, files): (Vec<&str>, Vec<&str>) = keys.iter().map(String::as_str).partition(|key| key.ends_with('/'));
+    (files.chunks(200).map(<[&str]>::to_vec).collect(), folders)
+}
+
 /// How long to wait before each new try of a part that failed on the way.
 const PART_RETRY_DELAYS: [u64; 5] = [1, 2, 4, 8, 16];
 
@@ -1576,6 +1598,32 @@ fn readable<E: std::error::Error + 'static, R: std::fmt::Debug>(error: &SdkError
 mod tests {
     use super::*;
     use crate::destinations::ProviderPreset;
+
+    #[tokio::test]
+    async fn deletes_a_few_at_once_and_folders_last() {
+        use std::sync::atomic::AtomicUsize;
+        let keys: Vec<String> = ["a/", "a/1.png", "b.png", "a/b/", "a/b/2.png"].map(String::from).into();
+        let (files, folders) = delete_batches(&keys);
+        assert_eq!(files, vec![vec!["a/1.png", "b.png", "a/b/2.png"]]);
+        assert_eq!(folders, vec!["a/", "a/b/"]);
+
+        let (running, most, done) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let request = |fails: bool| {
+            let (running, most, done) = (&running, &most, &done);
+            async move {
+                most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                running.fetch_sub(1, Ordering::SeqCst);
+                done.fetch_add(1, Ordering::SeqCst);
+                if fails { Err(StorageError::AccessDenied) } else { Ok(()) }
+            }
+        };
+        a_few_at_once((0..20).map(|_| request(false)).collect()).await.unwrap();
+        assert_eq!((most.load(Ordering::SeqCst), done.load(Ordering::SeqCst)), (REQUESTS_AT_ONCE, 20));
+        // The first failure stops the rest.
+        assert!(a_few_at_once((0..20).map(|index| request(index == 0)).collect()).await.is_err());
+        assert!(done.load(Ordering::SeqCst) < 30);
+    }
 
     fn config(endpoint: &str, bucket: &str, force_path_style: bool) -> DestinationConfig {
         DestinationConfig {

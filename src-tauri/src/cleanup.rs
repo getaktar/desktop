@@ -20,6 +20,8 @@ use crate::t;
 pub const LARGEST: usize = 100;
 /// Check downloads a file only up to this size.
 pub const MAX_CHECK_BYTES: u64 = 200 * 1024 * 1024;
+/// How many files Check downloads at once.
+const CHECKED_AT_ONCE: usize = 4;
 
 /// Whether a destination gets Clean Up…: only a backend that can list, and
 /// not the ones whose files are someone else's to name (custom uploaders,
@@ -376,23 +378,25 @@ pub async fn check(core: &SharedCore, destination_id: &str, keys: Vec<String>) -
     let known = Known::new(&destination.id, &all_records(core));
     let folder = std::env::temp_dir().join(format!("aktar-cleanup-{}", crate::util::new_id()));
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let mut hashes = Vec::new();
-    for key in keys {
-        if let Some(hash) = known.hashes.get(&key) {
-            hashes.push((key, Some(hash.clone())));
-            continue;
-        }
-        let target = folder.join(crate::util::new_id());
-        let hash = match storage.download(&key, &target, MAX_CHECK_BYTES).await {
-            Ok(true) => {
-                let hashed = target.clone();
-                tauri::async_runtime::spawn_blocking(move || crate::util::sha256_file(&hashed).ok()).await.ok().flatten()
+    let storage = std::sync::Arc::new(storage);
+    let hashes = crate::util::run_ordered(CHECKED_AT_ONCE, keys, |key| {
+        let (known, storage, target) = (known.hashes.get(&key).cloned(), storage.clone(), folder.join(crate::util::new_id()));
+        async move {
+            if known.is_some() {
+                return (key, known);
             }
-            _ => None,
-        };
-        let _ = std::fs::remove_file(&target);
-        hashes.push((key, hash));
-    }
+            let hash = match storage.download(&key, &target, MAX_CHECK_BYTES).await {
+                Ok(true) => {
+                    let hashed = target.clone();
+                    tauri::async_runtime::spawn_blocking(move || crate::util::sha256_file(&hashed).ok()).await.ok().flatten()
+                }
+                _ => None,
+            };
+            let _ = std::fs::remove_file(&target);
+            (key, hash)
+        }
+    })
+    .await;
     let _ = std::fs::remove_dir_all(&folder);
     Ok(regrouped(&hashes))
 }

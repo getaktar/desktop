@@ -31,12 +31,20 @@ pub fn write_json_atomically(path: &Path, value: &impl Serialize) {
 /// copied right away waits for this. Read a piece at a time, so a big file
 /// is never in memory whole.
 pub fn content_hashes(path: &Path, md5: bool) -> std::io::Result<crate::output::ContentHashes> {
+    content_hashes_until(path, md5, &std::sync::atomic::AtomicBool::new(false))
+}
+
+/// `content_hashes`, given up with an error once `stop` is set.
+pub fn content_hashes_until(path: &Path, md5: bool, stop: &std::sync::atomic::AtomicBool) -> std::io::Result<crate::output::ContentHashes> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
     let mut sha256 = <sha2::Sha256 as sha2::Digest>::new();
     let mut other = md5.then(<md5::Md5 as md5::Digest>::new);
     let mut buffer = vec![0u8; 1024 * 1024];
     loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;

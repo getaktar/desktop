@@ -70,7 +70,7 @@ export function AlertDialog(props: { open: boolean; title: string; message: stri
       <DialogSurface>
         <DialogBody>
           <DialogTitle>{props.title}</DialogTitle>
-          <DialogContent className="selectable">{props.message}</DialogContent>
+          <DialogContent className="selectable pre-line">{props.message}</DialogContent>
           <DialogActions>
             <Button appearance="primary" onClick={props.onClose}>
               {t("OK")}

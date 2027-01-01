@@ -242,10 +242,15 @@ impl SftpProvider {
         self.client.delete(object_key).await.map_err(storage_error)
     }
 
-    /// One by one: SFTP has no batch delete.
+    /// SFTP has no batch delete: a few requests at once, on the one
+    /// connection.
     pub async fn delete_many(&self, keys: &[String]) -> Result<(), StorageError> {
-        for key in keys {
-            self.delete(key).await?;
+        let (files, folders) = super::delete_batches(keys);
+        for batch in files {
+            super::a_few_at_once(batch.into_iter().map(|key| self.delete(key)).collect()).await?;
+        }
+        for folder in folders {
+            self.delete(folder).await?;
         }
         Ok(())
     }

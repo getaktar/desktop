@@ -67,7 +67,7 @@ import {
 } from "../../lib/api";
 import { dayBucket, deleteMessage, durationLabel, formatBytes, formatDateTime, formatRecord, formatTime, recordLink, shortDay, temporaryLinkTitle } from "../../lib/format";
 import { hasTextSelection, useDestinations, useActiveJobs, useFlag, useGrowingCount, useHasActiveJobs, useHistory, useSelection, useSettings } from "../../lib/hooks";
-import { sameValue } from "../../lib/sharedValue";
+import { samePropsBut } from "../../lib/sharedValue";
 import { useI18n, type Translate } from "../../lib/i18n";
 import { complete, completionAt, foldName, libraryApi, type GalleryTarget, type Group, type LibraryOverview, type SearchResult, type Snippet } from "../../lib/library";
 import { DetailRow, LinkSection } from "./BucketView";
@@ -278,13 +278,14 @@ export function HistoryView({
   }, []);
 
   // Select the newest upload when nothing is selected yet, where the
-  // layout has a details pane to fill.
+  // layout has a details pane to fill. Not while the History is hidden
+  // behind another view: the details would load the newest file for no one.
   const selectionIsEmpty = selection.selected.size === 0;
   const selectRecords = selection.set;
   const fillsDetails = layout === "standard" || layout === "grid" || layout === "viewer";
   useEffect(() => {
-    if (fillsDetails && selectionIsEmpty && ids.length > 0) selectRecords([ids[0]]);
-  }, [ids, selectionIsEmpty, selectRecords, fillsDetails]);
+    if (active && fillsDetails && selectionIsEmpty && ids.length > 0) selectRecords([ids[0]]);
+  }, [active, ids, selectionIsEmpty, selectRecords, fillsDetails]);
 
   // Asked from elsewhere (a gallery, Statistics): those uploads selected.
   useEffect(() => {
@@ -629,6 +630,7 @@ export function HistoryView({
         />
       ) : layout !== "standard" ? (
         <HistoryLayouts
+          active={active}
           layout={layout}
           onLayout={onLayout}
           title={filterLabelText ?? t("History")}
@@ -1150,20 +1152,21 @@ const RecordRow = memo(function RecordRow(props: RecordRowProps) {
       {props.deleting && <Spinner size="extra-tiny" />}
     </div>
   );
-}, sameRow);
-
-/** Each change to the history reads all of it again, as new records: a row
- * whose record says the same isn't rendered. */
-function sameRow(before: RecordRowProps, after: RecordRowProps) {
-  const { record: oldRecord, ...oldRest } = before;
-  const { record, ...rest } = after;
-  return (Object.keys(rest) as (keyof typeof rest)[]).every((name) => Object.is(rest[name], oldRest[name])) && sameValue(oldRecord, record);
-}
+}, samePropsBut<RecordRowProps>("record"));
 
 /** The uploads going on, above the history: on their own, so the view
  * around them doesn't render with every step of an upload. */
 function ActiveUploads() {
-  return useActiveJobs().map((job) => <ActiveUploadRow key={job.id} job={job} />);
+  const jobs = useActiveJobs();
+  const { count, hasMore, end } = useGrowingCount(jobs.length, 50, ".list-scroll");
+  return (
+    <>
+      {jobs.slice(0, count).map((job) => (
+        <ActiveUploadRow key={job.id} job={job} />
+      ))}
+      {hasMore && <div ref={end} aria-hidden />}
+    </>
+  );
 }
 
 const ActiveUploadRow = memo(function ActiveUploadRow({ job }: { job: Job }) {

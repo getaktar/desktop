@@ -67,6 +67,7 @@ import {
   storageLocation,
   temporaryLinkTitle,
 } from "../../lib/format";
+import { MAX_SEARCH_RESULTS } from "../../lib/bucketSearch";
 import { hasTextSelection, useFlag, useGrowingCount, useHistory, useSelection } from "../../lib/hooks";
 import { libraryApi, type SearchResult } from "../../lib/library";
 import { useI18n, type Translate } from "../../lib/i18n";
@@ -74,7 +75,7 @@ import { sameValue } from "../../lib/sharedValue";
 import type { BucketUpload } from "../Library";
 import { useBulkActions, type BulkActions } from "./BulkActions";
 import { SnippetLine } from "./LibraryBits";
-import { MAX_SEARCH_RESULTS, useBucketBrowser, type BucketBrowser } from "./useBucketBrowser";
+import { useBucketBrowser, type BucketBrowser } from "./useBucketBrowser";
 
 /** Copy, open, rename, and delete actions for one object, shared by the
  * list's context menu and the detail pane's menu. */

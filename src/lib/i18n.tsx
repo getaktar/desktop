@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api, events, type AppInfo } from "./api";
+import { sameValue } from "./sharedValue";
 // Only the UI language's table is loaded (each is its own chunk): all
 // seventeen in every window cost each renderer memory for nothing
 // (docs/memory-usage.md).
@@ -68,8 +69,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     api
       .appInfo()
       .then(async (next) => {
+        const hadTable = !!tables[next.language ?? "en"];
         await loadTable(next.language ?? "en").catch(() => {});
-        setInfo(next);
+        // The same answer again (every window asks once more when it opens)
+        // isn't a render of everything with text in it.
+        setInfo((current) => (hadTable && sameValue(current, next) ? current : next));
       })
       .catch(() => {});
   }, []);

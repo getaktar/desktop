@@ -18,7 +18,7 @@ import {
   ZoomInRegular,
   ZoomOutRegular,
 } from "@fluentui/react-icons";
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { FileIcon, useThumbnailURL } from "../../components/FileVisuals";
 import { RecordPreview } from "../../components/Preview";
@@ -48,12 +48,17 @@ import {
   whenText,
   type KindGroup,
 } from "./LayoutBits";
-import { useOwnLinkUsedUp } from "../../lib/ownLink";
+import { ownLinkSeenUsedUp, useOwnLinkUsedUp } from "../../lib/ownLink";
+import { samePropsBut, sameValue } from "../../lib/sharedValue";
+import { ownLinkLimited } from "../../lib/usedUp";
 import { tagColorValue } from "./LibraryBits";
 import type { LibraryLayout } from "./layouts";
 import { MiddleText } from "../../components/MiddleText";
 
 export interface HistoryLayoutProps {
+  /** History is what the Library shows: hidden, nothing is selected or
+   * loaded on its own. */
+  active: boolean;
   layout: LibraryLayout;
   onLayout: (layout: LibraryLayout) => void;
   title: string;
@@ -242,11 +247,99 @@ function SideInspector(props: HistoryLayoutProps & { showPreview?: boolean; foot
   );
 }
 
+// MARK: - Tiles
+
+/** What a tile, card or row calls. */
+interface TileActions {
+  click: (id: string, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void;
+  contextMenu: (record: UploadRecord, event: ReactMouseEvent) => void;
+  zoom: (record: UploadRecord) => void;
+  copy: (record: UploadRecord) => void;
+  /** Photos: a double click opens it in the Viewer. */
+  view: (record: UploadRecord) => void;
+}
+
+/** Always this render's actions, behind functions that stay the same, so a
+ * render of the layout isn't one of every tile. */
+function useTileActions(props: HistoryLayoutProps): TileActions {
+  const latest = useRef<TileActions | null>(null);
+  latest.current = {
+    click: props.selection.click,
+    contextMenu: props.onContextMenu,
+    zoom: props.zoom,
+    copy: (record) => props.copy([record]),
+    view: (record) => {
+      props.selection.set([record.id]);
+      props.onLayout("viewer");
+    },
+  };
+  return useMemo<TileActions>(
+    () => ({
+      click: (id, event) => latest.current?.click(id, event),
+      contextMenu: (record, event) => latest.current?.contextMenu(record, event),
+      zoom: (record) => latest.current?.zoom(record),
+      copy: (record) => latest.current?.copy(record),
+      view: (record) => latest.current?.view(record),
+    }),
+    [],
+  );
+}
+
+/** The value given before while the new one says the same. */
+function useSame<T>(value: T): T {
+  const kept = useRef(value);
+  if (!sameValue(kept.current, value)) kept.current = value;
+  return kept.current;
+}
+
+/** Whether a tile's own limited link was seen used up, in the details or in
+ * another window: a tile that isn't rendered wouldn't find out. */
+const seenUsedUp = (record: UploadRecord, destinations: DestinationConfig[]) => ownLinkLimited(record, destinations) && ownLinkSeenUsedUp(record.id);
+
 // MARK: - Grid
 
-function GridLayout(props: HistoryLayoutProps) {
+interface GridTileProps {
+  record: UploadRecord;
+  selected: boolean;
+  broken: boolean;
+  /** Its first tag's colour. */
+  dot: string | null;
+  actions: TileActions;
+}
+
+const GridTile = memo(function GridTile({ record, selected, broken, dot, actions }: GridTileProps) {
   const { t, locale } = useI18n();
+  return (
+    <button
+      type="button"
+      id={`record-${record.id}`}
+      className={`grid-tile ${selected ? "grid-tile-selected" : ""}`}
+      onClick={(event) => actions.click(record.id, event)}
+      onDoubleClick={() => actions.zoom(record)}
+      onContextMenu={(event) => actions.contextMenu(record, event)}
+    >
+      <div className="grid-tile-visual">
+        <Visual record={record} />
+        {record.starredAt ? <StarFilled className="tile-star" /> : null}
+        {broken && <span className="tile-badge tile-badge-error">{t("Link broken")}</span>}
+      </div>
+      <span className="grid-tile-name ellipsis" title={record.localFilename}>
+        {record.localFilename}
+      </span>
+      <span className="grid-tile-meta secondary">
+        <span className="ellipsis">
+          {record.destinationName} · {formatBytes(record.byteSize, locale)}
+        </span>
+        {dot && <span className="tag-dot" style={{ background: dot }} />}
+      </span>
+    </button>
+  );
+}, samePropsBut<GridTileProps>("record"));
+
+function GridLayout(props: HistoryLayoutProps) {
+  const { t } = useI18n();
   const dayTitle = useDayTitle();
+  const actions = useTileActions(props);
   const [shown, more, hasMore] = useIncremental(props.records, 240);
   const sections = useMemo(() => byDay(shown), [shown]);
   return (
@@ -270,36 +363,16 @@ function GridLayout(props: HistoryLayoutProps) {
                     {dayTitle(section.day)}
                   </Text>
                   <div className="grid-tiles">
-                    {section.records.map((record) => {
-                      const dot = firstTagColor(record, props.tags);
-                      const broken = props.linkHealth.entries[record.id]?.broken;
-                      return (
-                        <button
-                          type="button"
-                          key={record.id}
-                          id={`record-${record.id}`}
-                          className={`grid-tile ${props.selection.selected.has(record.id) ? "grid-tile-selected" : ""}`}
-                          onClick={(event) => props.selection.click(record.id, event)}
-                          onDoubleClick={() => props.zoom(record)}
-                          onContextMenu={(event) => props.onContextMenu(record, event)}
-                        >
-                          <div className="grid-tile-visual">
-                            <Visual record={record} />
-                            {record.starredAt ? <StarFilled className="tile-star" /> : null}
-                            {broken && <span className="tile-badge tile-badge-error">{t("Link broken")}</span>}
-                          </div>
-                          <span className="grid-tile-name ellipsis" title={record.localFilename}>
-                            {record.localFilename}
-                          </span>
-                          <span className="grid-tile-meta secondary">
-                            <span className="ellipsis">
-                              {record.destinationName} · {formatBytes(record.byteSize, locale)}
-                            </span>
-                            {dot && <span className="tag-dot" style={{ background: dot }} />}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    {section.records.map((record) => (
+                      <GridTile
+                        key={record.id}
+                        record={record}
+                        selected={props.selection.selected.has(record.id)}
+                        broken={!!props.linkHealth.entries[record.id]?.broken}
+                        dot={firstTagColor(record, props.tags) ?? null}
+                        actions={actions}
+                      />
+                    ))}
                   </div>
                 </section>
               ))}
@@ -320,6 +393,66 @@ function GridLayout(props: HistoryLayoutProps) {
 type DateRange = "any" | "today" | "week" | "month";
 type Status = "all" | "starred" | "broken";
 type SortKey = "name" | "size" | "uploaded";
+
+interface TableRowProps {
+  record: UploadRecord;
+  selected: boolean;
+  broken: boolean;
+  /** Not read: the Link cell finds it out when the row renders. */
+  usedUp: boolean;
+  tags: Pick<Group, "id" | "name" | "color">[];
+  destinations: DestinationConfig[];
+  edgeShown: boolean;
+  views: EdgeRecordViews | undefined;
+  /** Not read: "Today" is out of date when it changes. */
+  today: string;
+  actions: TileActions;
+}
+
+const TableRow = memo(function TableRow({ record, selected, broken, tags, destinations, edgeShown, views, actions }: TableRowProps) {
+  const { t, locale } = useI18n();
+  return (
+    <tr
+      id={`record-${record.id}`}
+      className={selected ? "table-selected" : ""}
+      onClick={(event) => actions.click(record.id, event)}
+      onDoubleClick={() => actions.zoom(record)}
+      onContextMenu={(event) => actions.contextMenu(record, event)}
+    >
+      <td className="table-check" onClick={(event) => event.stopPropagation()}>
+        <Checkbox
+          checked={selected}
+          aria-label={record.localFilename}
+          onChange={() => actions.click(record.id, { ctrlKey: true, metaKey: false, shiftKey: false })}
+        />
+      </td>
+      <td className="table-name">
+        <span className="table-name-cell">
+          <span className="table-thumb">
+            <Visual record={record} showPlay={false} />
+          </span>
+          <MiddleText text={record.localFilename} />
+          {record.starredAt ? <StarFilled className="star-glyph" /> : null}
+        </span>
+      </td>
+      <td className="secondary">{record.destinationName}</td>
+      <td className="table-size">{formatBytes(record.byteSize, locale)}</td>
+      <td className="nowrap">{whenText(record.createdAt, locale, t)}</td>
+      {edgeShown && <EdgeViewsCell views={views} />}
+      <TableLinkCell record={record} broken={broken} destinations={destinations} onCopy={() => actions.copy(record)} />
+      <td>
+        <span className="table-tags">
+          {tags
+            .filter((candidate) => record.tagIds?.includes(candidate.id))
+            .slice(0, 4)
+            .map((candidate) => (
+              <span key={candidate.id} className="tag-dot" title={candidate.name} style={{ background: tagColorValue(candidate.color) }} />
+            ))}
+        </span>
+      </td>
+    </tr>
+  );
+}, samePropsBut<TableRowProps>("record", "views"));
 
 function TableLayout(props: HistoryLayoutProps) {
   const { t, locale } = useI18n();
@@ -366,6 +499,11 @@ function TableLayout(props: HistoryLayoutProps) {
   const edgeShown = anyEdge(props.destinations);
   const { views: edgeViews } = useEdgeViews(edgeShown ? shown : [], props.destinations);
   const failed = useFailedJobs();
+  const actions = useTileActions(props);
+  // Only what a row shows of a tag: its count changes with every upload.
+  const tags = useSame(props.tags.map(({ id, name, color }) => ({ id, name, color })));
+  const destinations = useSame(props.destinations);
+  const today = new Date().toDateString();
   const filtered = type !== "all" || destination || range !== "any" || tag || status !== "all";
   const clearFilters = () => {
     setType("all");
@@ -514,52 +652,21 @@ function TableLayout(props: HistoryLayoutProps) {
                   <td />
                 </tr>
               ))}
-              {shown.map((record) => {
-                const isSelected = props.selection.selected.has(record.id);
-                const broken = props.linkHealth.entries[record.id]?.broken;
-                return (
-                  <tr
-                    key={record.id}
-                    id={`record-${record.id}`}
-                    className={isSelected ? "table-selected" : ""}
-                    onClick={(event) => props.selection.click(record.id, event)}
-                    onDoubleClick={() => props.zoom(record)}
-                    onContextMenu={(event) => props.onContextMenu(record, event)}
-                  >
-                    <td className="table-check" onClick={(event) => event.stopPropagation()}>
-                      <Checkbox
-                        checked={isSelected}
-                        aria-label={record.localFilename}
-                        onChange={() => props.selection.click(record.id, { ctrlKey: true, metaKey: false, shiftKey: false })}
-                      />
-                    </td>
-                    <td className="table-name">
-                      <span className="table-name-cell">
-                        <span className="table-thumb">
-                          <Visual record={record} showPlay={false} />
-                        </span>
-                        <MiddleText text={record.localFilename} />
-                        {record.starredAt ? <StarFilled className="star-glyph" /> : null}
-                      </span>
-                    </td>
-                    <td className="secondary">{record.destinationName}</td>
-                    <td className="table-size">{formatBytes(record.byteSize, locale)}</td>
-                    <td className="nowrap">{whenText(record.createdAt, locale, t)}</td>
-                    {edgeShown && <EdgeViewsCell views={edgeViews[record.id]} />}
-                    <TableLinkCell record={record} broken={!!broken} destinations={props.destinations} onCopy={() => props.copy([record])} />
-                    <td>
-                      <span className="table-tags">
-                        {props.tags
-                          .filter((candidate) => record.tagIds?.includes(candidate.id))
-                          .slice(0, 4)
-                          .map((candidate) => (
-                            <span key={candidate.id} className="tag-dot" title={candidate.name} style={{ background: tagColorValue(candidate.color) }} />
-                          ))}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+              {shown.map((record) => (
+                <TableRow
+                  key={record.id}
+                  record={record}
+                  selected={props.selection.selected.has(record.id)}
+                  broken={!!props.linkHealth.entries[record.id]?.broken}
+                  usedUp={seenUsedUp(record, props.destinations)}
+                  tags={tags}
+                  destinations={destinations}
+                  edgeShown={edgeShown}
+                  views={edgeViews[record.id]}
+                  today={today}
+                  actions={actions}
+                />
+              ))}
             </tbody>
           </table>
         )}
@@ -649,11 +756,44 @@ function EdgeViewsCell({ views }: { views: EdgeRecordViews | undefined }) {
 
 type WallTab = "all" | "images" | "videos" | "docs" | "starred";
 
+interface WallItemProps {
+  record: UploadRecord;
+  selected: boolean;
+  /** Not read: Copy link finds it out when the item renders. */
+  usedUp: boolean;
+  destinations: DestinationConfig[];
+  actions: TileActions;
+}
+
+const WallItem = memo(function WallItem({ record, selected, destinations, actions }: WallItemProps) {
+  return (
+    <div
+      id={`record-${record.id}`}
+      role="button"
+      tabIndex={0}
+      className={`wall-item wall-${kindGroup(record)} ${selected ? "wall-item-selected" : ""}`}
+      onClick={(event) => actions.click(record.id, event)}
+      onDoubleClick={() => actions.zoom(record)}
+      onContextMenu={(event) => actions.contextMenu(record, event)}
+    >
+      <Visual record={record} />
+      <span className="wall-name ellipsis">{record.localFilename}</span>
+      <WallCopyButton record={record} destinations={destinations} onCopy={() => actions.copy(record)} />
+    </div>
+  );
+}, samePropsBut<WallItemProps>("record"));
+
 function WallLayout(props: HistoryLayoutProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<WallTab>("all");
-  const records = props.records.filter((record) =>
-    tab === "all" ? true : tab === "starred" ? !!record.starredAt : tab === "docs" ? ["docs", "archives", "other"].includes(kindGroup(record)) : kindGroup(record) === tab,
+  const actions = useTileActions(props);
+  const destinations = useSame(props.destinations);
+  const records = useMemo(
+    () =>
+      props.records.filter((record) =>
+        tab === "all" ? true : tab === "starred" ? !!record.starredAt : tab === "docs" ? ["docs", "archives", "other"].includes(kindGroup(record)) : kindGroup(record) === tab,
+      ),
+    [props.records, tab],
   );
   const [shown, more, hasMore] = useIncremental(records, 200);
   return (
@@ -685,26 +825,16 @@ function WallLayout(props: HistoryLayoutProps) {
           />
         ) : (
           <div className="wall">
-            {shown.map((record) => {
-              const selected = props.selection.selected.has(record.id);
-              const group = kindGroup(record);
-              return (
-                <div
-                  key={record.id}
-                  id={`record-${record.id}`}
-                  role="button"
-                  tabIndex={0}
-                  className={`wall-item wall-${group} ${selected ? "wall-item-selected" : ""}`}
-                  onClick={(event) => props.selection.click(record.id, event)}
-                  onDoubleClick={() => props.zoom(record)}
-                  onContextMenu={(event) => props.onContextMenu(record, event)}
-                >
-                  <Visual record={record} />
-                  <span className="wall-name ellipsis">{record.localFilename}</span>
-                  <WallCopyButton record={record} destinations={props.destinations} onCopy={() => props.copy([record])} />
-                </div>
-              );
-            })}
+            {shown.map((record) => (
+              <WallItem
+                key={record.id}
+                record={record}
+                selected={props.selection.selected.has(record.id)}
+                usedUp={seenUsedUp(record, props.destinations)}
+                destinations={destinations}
+                actions={actions}
+              />
+            ))}
           </div>
         )}
         {hasMore && <ShowMore onClick={more} />}
@@ -751,9 +881,63 @@ function ActivityStrip({ records, locale }: { records: UploadRecord[]; locale: s
   return <div className="activity-grid">{cells}</div>;
 }
 
+interface TimelineRowProps {
+  record: UploadRecord;
+  selected: boolean;
+  /** What's wrong with its link, when it stopped working. */
+  brokenLabel: string | null;
+  actions: TileActions;
+}
+
+const TimelineRow = memo(function TimelineRow({ record, selected, brokenLabel, actions }: TimelineRowProps) {
+  const { t, locale } = useI18n();
+  const broken = brokenLabel !== null;
+  return (
+    <div className="timeline-row">
+      <span className="timeline-time secondary">{formatTime(record.createdAt, locale)}</span>
+      <span className={`timeline-dot ${broken ? "timeline-dot-warning" : ""}`} />
+      <div
+        id={`record-${record.id}`}
+        className={`timeline-card ${selected ? "timeline-card-selected" : ""}`}
+        onClick={(event) => actions.click(record.id, event)}
+        onDoubleClick={() => actions.zoom(record)}
+        onContextMenu={(event) => actions.contextMenu(record, event)}
+      >
+        <span className="timeline-thumb">
+          <Visual record={record} />
+        </span>
+        <div className="timeline-card-text">
+          <Text weight="semibold" className="ellipsis" title={record.localFilename}>
+            {record.localFilename}
+          </Text>
+          {broken ? (
+            <Text size={200} className="text-warning ellipsis">
+              {brokenLabel}
+            </Text>
+          ) : (
+            <Text size={200} className="secondary mono ellipsis">
+              {recordLink(record).replace(/^https?:\/\//, "")}
+            </Text>
+          )}
+        </div>
+        <Button
+          icon={<CopyRegular />}
+          onClick={(event) => {
+            event.stopPropagation();
+            actions.copy(record);
+          }}
+        >
+          {t("Copy")}
+        </Button>
+      </div>
+    </div>
+  );
+}, samePropsBut<TimelineRowProps>("record"));
+
 function TimelineLayout(props: HistoryLayoutProps) {
   const { t, locale } = useI18n();
   const weekStart = startOfWeek(Date.now());
+  const actions = useTileActions(props);
   const thisWeek = props.records.filter((record) => record.createdAt >= weekStart);
   const destinationCount = new Set(thisWeek.map((record) => record.destinationId)).size;
   const [shown, more, hasMore] = useIncremental(props.records, 150);
@@ -831,46 +1015,15 @@ function TimelineLayout(props: HistoryLayoutProps) {
                   {dayHeading(section.day).toLocaleUpperCase(locale)}
                 </Text>
                 {section.records.map((record) => {
-                  const broken = props.linkHealth.entries[record.id]?.broken;
+                  const health = props.linkHealth.entries[record.id];
                   return (
-                    <div key={record.id} className="timeline-row">
-                      <span className="timeline-time secondary">{formatTime(record.createdAt, locale)}</span>
-                      <span className={`timeline-dot ${broken ? "timeline-dot-warning" : ""}`} />
-                      <div
-                        id={`record-${record.id}`}
-                        className={`timeline-card ${props.selection.selected.has(record.id) ? "timeline-card-selected" : ""}`}
-                        onClick={(event) => props.selection.click(record.id, event)}
-                        onDoubleClick={() => props.zoom(record)}
-                        onContextMenu={(event) => props.onContextMenu(record, event)}
-                      >
-                        <span className="timeline-thumb">
-                          <Visual record={record} />
-                        </span>
-                        <div className="timeline-card-text">
-                          <Text weight="semibold" className="ellipsis" title={record.localFilename}>
-                            {record.localFilename}
-                          </Text>
-                          {broken ? (
-                            <Text size={200} className="text-warning ellipsis">
-                              {props.linkHealth.entries[record.id]?.label}
-                            </Text>
-                          ) : (
-                            <Text size={200} className="secondary mono ellipsis">
-                              {recordLink(record).replace(/^https?:\/\//, "")}
-                            </Text>
-                          )}
-                        </div>
-                        <Button
-                          icon={<CopyRegular />}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            props.copy([record]);
-                          }}
-                        >
-                          {t("Copy")}
-                        </Button>
-                      </div>
-                    </div>
+                    <TimelineRow
+                      key={record.id}
+                      record={record}
+                      selected={props.selection.selected.has(record.id)}
+                      brokenLabel={health?.broken ? health.label : null}
+                      actions={actions}
+                    />
                   );
                 })}
               </section>
@@ -1047,8 +1200,8 @@ function ViewerLayout(props: HistoryLayoutProps) {
   const usedUp = useOwnLinkUsedUp(current, props.destinations);
   const index = current ? props.records.findIndex((record) => record.id === current.id) : -1;
   useEffect(() => {
-    if (!current && props.records.length > 0) props.selection.set([props.records[0].id]);
-  }, [current, props.records]);
+    if (props.active && !current && props.records.length > 0) props.selection.set([props.records[0].id]);
+  }, [props.active, current, props.records]);
   useEffect(() => {
     if (current) strip.current?.querySelector(`[data-id="${current.id}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [current?.id]);
@@ -1146,11 +1299,35 @@ function ViewerLayout(props: HistoryLayoutProps) {
 
 type PhotoGrouping = "years" | "months" | "all";
 
+interface PhotoProps {
+  record: UploadRecord;
+  selected: boolean;
+  actions: TileActions;
+}
+
+const Photo = memo(function Photo({ record, selected, actions }: PhotoProps) {
+  return (
+    <button
+      type="button"
+      id={`record-${record.id}`}
+      className={`photo ${selected ? "photo-selected" : ""}`}
+      onClick={(event) => actions.click(record.id, event)}
+      onDoubleClick={() => actions.view(record)}
+      onContextMenu={(event) => actions.contextMenu(record, event)}
+      title={record.localFilename}
+    >
+      <Visual record={record} />
+      {selected && <CheckmarkCircleFilled className="photo-check" />}
+    </button>
+  );
+}, samePropsBut<PhotoProps>("record"));
+
 function PhotosLayout(props: HistoryLayoutProps) {
   const { t, locale } = useI18n();
   const [grouping, setGrouping] = useState<PhotoGrouping>("months");
   const [size, setSize] = useState(140);
-  const photos = props.records.filter(isVisual);
+  const actions = useTileActions(props);
+  const photos = useMemo(() => props.records.filter(isVisual), [props.records]);
   const [shown, more, hasMore] = useIncremental(photos, 400);
   const groups = useMemo(() => {
     if (grouping === "all") return [{ key: "all", title: "", records: shown }];
@@ -1215,27 +1392,9 @@ function PhotosLayout(props: HistoryLayoutProps) {
                 </Text>
               )}
               <div className="photos-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
-                {group.records.map((record) => {
-                  const isSelected = props.selection.selected.has(record.id);
-                  return (
-                    <button
-                      type="button"
-                      key={record.id}
-                      id={`record-${record.id}`}
-                      className={`photo ${isSelected ? "photo-selected" : ""}`}
-                      onClick={(event) => props.selection.click(record.id, event)}
-                      onDoubleClick={() => {
-                        props.selection.set([record.id]);
-                        props.onLayout("viewer");
-                      }}
-                      onContextMenu={(event) => props.onContextMenu(record, event)}
-                      title={record.localFilename}
-                    >
-                      <Visual record={record} />
-                      {isSelected && <CheckmarkCircleFilled className="photo-check" />}
-                    </button>
-                  );
-                })}
+                {group.records.map((record) => (
+                  <Photo key={record.id} record={record} selected={props.selection.selected.has(record.id)} actions={actions} />
+                ))}
               </div>
             </section>
           ))

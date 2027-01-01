@@ -71,6 +71,19 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** For `memo`: the same props, those in `data` compared by what they say
+ * and not by being the same object. Each change to the history reads all of
+ * it again, as new records: a row whose record says the same isn't
+ * rendered. Never name a prop with functions in it. */
+export function samePropsBut<P extends object>(...data: (keyof P)[]): (before: Readonly<P>, after: Readonly<P>) => boolean {
+  return (before, after) => {
+    const names = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof P>;
+    // What's cheap to compare first: most often the record is what's left.
+    for (const name of names) if (!data.includes(name) && !Object.is(before[name], after[name])) return false;
+    return data.every((name) => sameValue(before[name], after[name]));
+  };
+}
+
 /** `next` with the items (and the list itself) that didn't change since
  * `previous` being the same objects, so only what changed renders again. */
 export function keepSameItems<T extends { id: string }>(previous: T[], next: T[]): T[] {

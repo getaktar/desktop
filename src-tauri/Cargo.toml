@@ -39,6 +39,9 @@ tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "sync", "time", "process"] }
+# Requests that run a few at once, and the Linux portal's change signals.
+# Already built for reqwest.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 thiserror = "2"
@@ -180,8 +183,6 @@ notify-rust = "4"
 arboard = { version = "3", features = ["wayland-data-control"] }
 # statvfs, for the free disk space check.
 libc = "0.2"
-# The portal's change signals are streams. Already built for zbus.
-futures-util = { version = "0.3", default-features = false }
 # The capture overlay (src/captures/grab_linux.rs): monitors, full-screen
 # windows on a given monitor and dragging a capture out of the quick
 # access card through GTK, and on X11 the screen and its windows through
@@ -251,4 +252,14 @@ opt-level = 3
 [profile.release.package.gif]
 opt-level = 3
 [profile.release.package.weezl]
+opt-level = 3
+
+# Pictures: a JPEG is read and a photo is made smaller 1.2 to 1.5 times
+# faster, a photo's PNG is read 1.4 times faster, for about 210 KB more.
+# WebP gains 5 percent and AVIF nothing, so they stay small.
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
 opt-level = 3

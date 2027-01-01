@@ -14,7 +14,6 @@ import {
   Text,
 } from "@fluentui/react-components";
 import { CameraRegular, CopyRegular, LockClosedRegular } from "@fluentui/react-icons";
-import jsQR from "jsqr";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
@@ -529,9 +528,12 @@ export function ImportDestinationDialog({
     let timer = 0;
     let checking = false;
     let rejected = "";
+    // Only a scan needs the QR reader: it's loaded with the first one.
+    let jsQR: typeof import("jsqr").default | null = null;
+    let stopped = false;
     const scan = () => {
       timer = window.setTimeout(scan, 150);
-      if (checking || !context || element.readyState < element.HAVE_ENOUGH_DATA || !element.videoWidth) return;
+      if (!jsQR || checking || !context || element.readyState < element.HAVE_ENOUGH_DATA || !element.videoWidth) return;
       // A transfer QR code is dense: keep enough pixels per module.
       const scale = Math.min(1, 1280 / element.videoWidth);
       canvas.width = Math.round(element.videoWidth * scale);
@@ -558,8 +560,21 @@ export function ImportDestinationDialog({
           checking = false;
         });
     };
-    scan();
-    return () => window.clearTimeout(timer);
+    import("jsqr")
+      .then((module) => {
+        if (stopped) return;
+        jsQR = module.default;
+        scan();
+      })
+      .catch((error) => {
+        if (stopped) return;
+        stopCamera();
+        setCameraError(cameraErrorMessage(error, t));
+      });
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
   }, [scanning]);
 
   const submitCode = async () => {

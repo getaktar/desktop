@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keepSameItems, sameValue, sharedValue } from "./sharedValue.ts";
+import { keepSameItems, samePropsBut, sameValue, sharedValue } from "./sharedValue.ts";
 
 const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
@@ -115,4 +115,22 @@ test("another order, or an item gone, is another list", () => {
   assert.deepEqual(keepSameItems(before, [{ id: "b" }]), [{ id: "b" }]);
   assert.ok(sameValue({ tags: ["x"] }, { tags: ["x"] }));
   assert.ok(!sameValue({ tags: ["x"] }, { tags: ["y"] }));
+});
+
+test("memo props: the data by what it says, the rest by being the same", () => {
+  const same = samePropsBut<{ record: object; selected: boolean; actions: object; views?: object }>("record", "views");
+  const actions = { click: () => {} };
+  const props = { record: { id: "1", tagIds: ["a"] }, selected: false, actions };
+  // The history read again: another object that says the same.
+  assert.ok(same(props, { ...props, record: { id: "1", tagIds: ["a"] } }));
+  // A star, a tag or a thumbnail is in the record.
+  assert.ok(!same(props, { ...props, record: { id: "1", tagIds: ["a", "b"] } }));
+  assert.ok(!same(props, { ...props, record: { id: "1", tagIds: ["a"], starredAt: 5 } }));
+  assert.ok(!same(props, { ...props, record: { id: "1", tagIds: ["a"], thumbnailPath: "x" } }));
+  assert.ok(!same(props, { ...props, selected: true }));
+  // Other functions look the same as data, so they never count as such.
+  assert.ok(!same(props, { ...props, actions: { click: () => {} } }));
+  assert.ok(!same(props, { ...props, views: { views: 1 } }));
+  assert.ok(!same({ ...props, views: { views: 1 } }, props));
+  assert.ok(same({ ...props, views: { views: 1 } }, { ...props, views: { views: 1 } }));
 });

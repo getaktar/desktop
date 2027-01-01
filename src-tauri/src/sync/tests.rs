@@ -666,3 +666,62 @@ fn hides_and_protects_the_sync_folder() {
         assert_eq!(format::is_sync_key(folder), hidden, "{folder}");
     }
 }
+
+/// Segments are fetched a few at once, but merged in order, and one that
+/// isn't ready stops the ones after it.
+#[tokio::test]
+async fn segments_read_ahead_are_merged_in_order() {
+    let remote = MemoryRemote::default();
+    let (a, b) = (Device::new("A"), Device::new("B"));
+    a.upload("R1", "a.png");
+    create(&a, &remote, T0).await;
+    join(&b, &remote, B, T0).await;
+    let first = a.store.state().next_seq;
+    for index in 0..10 {
+        a.library.set_note("R1", &format!("note {index}"), T0 + 1_000 + index).unwrap();
+        a.upload(&format!("N{index}"), &format!("{index}.png"));
+        remote.set_now(T0 + 1_000 + index);
+        a.sync(&remote, T0 + 1_000 + index).await.unwrap();
+    }
+    // The seventh was cut off a moment ago.
+    let key = format::key_of(&format::path(SYNC_ID, A, &FileName::Segment { epoch: 1, seq: first + 6 }.name()));
+    let whole = remote.read_raw(&key).unwrap();
+    remote.write_raw(&key, whole[..whole.len() / 2].to_vec(), T0 + 2_000);
+    let report = b.sync(&remote, T0 + 3_000).await.unwrap();
+    assert_eq!(report.files_read, 6);
+    assert_eq!(b.history.get("R1").unwrap().note.as_deref(), Some("note 5"));
+    assert_eq!(b.store.seen(1).get(A).map(|(seq, _)| *seq), Some(first + 5));
+    remote.write_raw(&key, whole, T0 + 2_000);
+    assert_eq!(b.sync(&remote, T0 + 4_000).await.unwrap().files_read, 4);
+    assert_eq!(b.history.get("R1").unwrap().note.as_deref(), Some("note 9"));
+    assert_eq!(b.ids(), a.ids());
+}
+
+/// An edit made between two idle syncs is written by the next one, and one
+/// made while a sync waits for the storage isn't lost either.
+#[tokio::test]
+async fn edits_between_idle_syncs_are_written() {
+    let remote = MemoryRemote::default();
+    let (a, b) = (Device::new("A"), Device::new("B"));
+    a.upload("R1", "a.png");
+    create(&a, &remote, T0).await;
+    join(&b, &remote, B, T0 + 1).await;
+    for round in 0..4 {
+        let now = T0 + 10_000 * (round + 1);
+        // Idle runs, which leave the marker where it is.
+        a.sync(&remote, now).await.unwrap();
+        assert_eq!(a.sync(&remote, now + 1).await.unwrap().segments_written, 0);
+        a.library.set_note("R1", &format!("round {round}"), now + 2).unwrap();
+        assert_eq!(a.sync(&remote, now + 3).await.unwrap().segments_written, 1, "round {round}");
+        // What came from A isn't written back by B.
+        assert_eq!(b.sync(&remote, now + 4).await.unwrap().segments_written, 0);
+        assert_eq!(b.history.get("R1").unwrap().note.as_deref(), Some(format!("round {round}").as_str()));
+    }
+    // Interrupted after collecting: the change is still waiting.
+    a.library.set_starred(&["R1".into()], true, T0 + 90_000).unwrap();
+    remote.cut_next_put.store(true, Ordering::SeqCst);
+    assert!(a.sync(&remote, T0 + 90_001).await.is_err());
+    assert_eq!(a.sync(&remote, T0 + 90_002).await.unwrap().segments_written, 1);
+    b.sync(&remote, T0 + 90_003).await.unwrap();
+    assert!(b.history.get("R1").unwrap().starred_at.is_some());
+}

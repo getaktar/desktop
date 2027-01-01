@@ -1,10 +1,10 @@
 {
   "comment": "Aktar Edge test vectors. Written by scripts/vectors.mjs in the edge repository; copy as is.",
   "worker": {
-    "version": "1.0.1",
+    "version": "1.1.0",
     "schema": 1,
-    "sha256": "166892259800219a2a7a4e33929c3097abb026a98b5a56bda680b7788bdbb354",
-    "bytes": 77050,
+    "sha256": "0c05929f8c05d0fb467a3a27add9f9226f0d2c31a8f137ab36f86da6835b005b",
+    "bytes": 82377,
     "compatibilityDate": "2026-12-01"
   },
   "edgeKey": "edge_test-vector-key-0000000000000000000000000000",

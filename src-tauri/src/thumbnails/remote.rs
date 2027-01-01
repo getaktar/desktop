@@ -193,8 +193,15 @@ async fn synced_record(core: &SharedCore, record: &crate::history::UploadRecord)
     }
 }
 
+/// One client for every public link: a Library full of synced uploads asks
+/// the same few hosts for image after image.
+fn public_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT.get_or_init(|| crate::http::client_builder().timeout(std::time::Duration::from_secs(60)).build().ok()).as_ref()
+}
+
 async fn download_public(url: &str, name: &str) -> Outcome {
-    let Ok(client) = crate::http::client_builder().timeout(std::time::Duration::from_secs(60)).build() else { return Outcome::Failed };
+    let Some(client) = public_client() else { return Outcome::Failed };
     let Ok(mut response) = client.get(url).send().await else { return Outcome::Failed };
     if response.status() == reqwest::StatusCode::NOT_FOUND || response.status() == reqwest::StatusCode::GONE {
         return Outcome::Unavailable;

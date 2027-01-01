@@ -45,7 +45,7 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 
 import { capturesApi, routeParams, videoEditorProgressEvent, type VideoEditorAction, type VideoEditorLoad } from "../../lib/captures";
 import { useI18n } from "../../lib/i18n";
@@ -96,6 +96,47 @@ function speedLabel(speed: number, locale: string) {
   return `${speed.toLocaleString(locale)}×`;
 }
 
+/** Where playback is, in source seconds. On its own: it changes with every
+ * frame, and only the clock and the playhead show it. */
+interface Clock {
+  get: () => number;
+  set: (time: number) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function makeClock(): Clock {
+  const listeners = new Set<() => void>();
+  let time = 0;
+  return {
+    get: () => time,
+    set: (next) => {
+      if (next === time) return;
+      time = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+function ClockText({ clock, edits }: { clock: Clock; edits: Edits }) {
+  const { t } = useI18n();
+  const outputTime = toOutput(edits, useSyncExternalStore(clock.subscribe, clock.get));
+  return (
+    <Text size={200} className="video-editor-clock">
+      {outputTime === null ? t("Cut") : `${precise(outputTime)} / ${precise(outputDuration(edits))}`}
+    </Text>
+  );
+}
+
+function Playhead({ clock, x }: { clock: Clock; x: (seconds: number) => number }) {
+  return <div className="video-editor-playhead" style={{ left: x(useSyncExternalStore(clock.subscribe, clock.get)) }} />;
+}
+
 export default function VideoEditor() {
   const { t, locale } = useI18n();
   const params = useMemo(routeParams, []);
@@ -103,7 +144,7 @@ export default function VideoEditor() {
   const [load, setLoad] = useState<VideoEditorLoad | null>(null);
   const [history, setHistory] = useState<History | null>(null);
   const [saved, setSaved] = useState<Edits | null>(null);
-  const [time, setTime] = useState(0);
+  const [clock] = useState(makeClock);
   const [playing, setPlaying] = useState(false);
   const [selection, setSelection] = useState<Range | null>(null);
   const [selectedGap, setSelectedGap] = useState<Range | null>(null);
@@ -137,10 +178,10 @@ export default function VideoEditor() {
         setLoad(loaded);
         setHistory({ past: [], present: first, future: [] });
         setSaved(first);
-        setTime(first.ranges[0][0]);
+        clock.set(first.ranges[0][0]);
       })
       .catch((reason) => setError(String(reason)));
-  }, [captureId, params]);
+  }, [captureId, params, clock]);
 
   // The timeline's width follows the window.
   useEffect(() => {
@@ -173,9 +214,12 @@ export default function VideoEditor() {
       .then(setPeaks)
       .catch(() => {});
   }, [load, captureId]);
+  // Of the edits, the waveform only shows what's muted: a trim or a cut
+  // keeps that list the same.
+  const muted = edits?.muted;
   useEffect(() => {
     const canvas = waveRef.current;
-    if (!canvas || !edits) return;
+    if (!canvas || !muted) return;
     const height = 36;
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.round(timelineWidth * ratio);
@@ -186,15 +230,16 @@ export default function VideoEditor() {
     context.clearRect(0, 0, timelineWidth, height);
     if (!peaks.length) return;
     const style = getComputedStyle(document.documentElement);
+    const quiet = style.getPropertyValue("--colorNeutralStroke1") || "#888";
+    const loud = style.getPropertyValue("--colorBrandForeground1") || "#0f6cbd";
     for (let index = 0; index < timelineWidth; index++) {
       const at = (index / timelineWidth) * duration;
       const peak = peaks[Math.min(peaks.length - 1, Math.floor((index / timelineWidth) * peaks.length))] ?? 0;
-      const quiet = isMutedAt(edits, at);
-      context.fillStyle = quiet ? style.getPropertyValue("--colorNeutralStroke1") || "#888" : style.getPropertyValue("--colorBrandForeground1") || "#0f6cbd";
+      context.fillStyle = isMutedAt({ muted }, at) ? quiet : loud;
       const bar = Math.max(1, peak * (height - 2));
       context.fillRect(index, (height - bar) / 2, 1, bar);
     }
-  }, [peaks, edits, timelineWidth, duration]);
+  }, [peaks, muted, timelineWidth, duration]);
 
   const commit = useCallback((change: (current: Edits) => Edits) => {
     setHistory((current) => {
@@ -221,8 +266,8 @@ export default function VideoEditor() {
     const video = videoRef.current;
     const clamped = Math.min(Math.max(0, seconds), duration);
     if (video) video.currentTime = clamped;
-    setTime(clamped);
-  }, [duration]);
+    clock.set(clamped);
+  }, [duration, clock]);
   useEffect(() => {
     const video = videoRef.current;
     if (video && edits) video.playbackRate = edits.speed;
@@ -238,17 +283,17 @@ export default function VideoEditor() {
       if (next === null) {
         video.pause();
         setPlaying(false);
-        setTime(trimOf(edits)[1]);
+        clock.set(trimOf(edits)[1]);
         return;
       }
       if (next !== now) video.currentTime = next;
       video.muted = isMutedAt(edits, next);
-      setTime(next);
+      clock.set(next);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, edits]);
+  }, [playing, edits, clock]);
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video || !edits) return;
@@ -414,8 +459,10 @@ export default function VideoEditor() {
         event.preventDefault();
         step(key === "arrowright" ? 1 : -1);
       } else if (key === "i") {
+        const time = clock.get();
         setSelection((current) => [time, Math.max(time + 0.1, current?.[1] ?? duration)]);
       } else if (key === "o") {
+        const time = clock.get();
         setSelection((current) => [Math.min(current?.[0] ?? 0, time - 0.1), time]);
       } else if (key === "delete" || key === "backspace") {
         event.preventDefault();
@@ -427,7 +474,7 @@ export default function VideoEditor() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [asking, busy, undo, redo, togglePlay, step, cutSelection, time, duration]);
+  }, [asking, busy, undo, redo, togglePlay, step, cutSelection, clock, duration]);
 
   if (!load || !edits || !history) {
     return (
@@ -447,7 +494,6 @@ export default function VideoEditor() {
 
   const [trimStart, trimEnd] = trimOf(edits);
   const allMuted = isAllMuted(edits);
-  const outputTime = toOutput(edits, time);
   const iconButton = (label: string, icon: React.JSX.Element, onClick: () => void, disabled = false) => (
     <Tooltip content={label} relationship="label">
       <Button appearance="subtle" icon={icon} onClick={onClick} disabled={disabled || busy} />
@@ -529,9 +575,7 @@ export default function VideoEditor() {
         <video ref={videoRef} src={convertFileSrc(load.path)} preload="auto" onClick={togglePlay} onEnded={() => setPlaying(false)} />
       </div>
       <div className="video-editor-times">
-        <Text size={200} className="video-editor-clock">
-          {outputTime === null ? t("Cut") : `${precise(outputTime)} / ${precise(outputDuration(edits))}`}
-        </Text>
+        <ClockText clock={clock} edits={edits} />
         {selection ? (
           <Text size={200}>{t("Selected: {0} to {1}", precise(selection[0]), precise(selection[1]))}</Text>
         ) : (
@@ -573,7 +617,7 @@ export default function VideoEditor() {
           {selection && <div className="video-editor-selection" style={{ left: x(selection[0]), width: x(selection[1]) - x(selection[0]) }} />}
           <div className="video-editor-handle" data-handle="start" style={{ left: x(trimStart) - 6 }} />
           <div className="video-editor-handle" data-handle="end" style={{ left: x(trimEnd) - 6 }} />
-          <div className="video-editor-playhead" style={{ left: x(time) }} />
+          <Playhead clock={clock} x={x} />
         </div>
       </div>
       <Dialog open={asking} onOpenChange={(_, data) => !data.open && setAsking(false)}>

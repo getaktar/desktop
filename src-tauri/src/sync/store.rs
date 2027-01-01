@@ -212,12 +212,45 @@ pub struct MergeOutcome {
 #[derive(Clone)]
 pub struct SyncStore {
     connection: Arc<Mutex<Connection>>,
-    /// When the local changes were last in the parts (`merge`).
+    /// When the local changes were last in the parts (`collect`, `merge`).
+    /// Always locked after `connection`.
     collected: Arc<Mutex<Option<Collected>>>,
 }
 
-/// The database's change counter, and this device's destinations.
-type Collected = (u64, Vec<LocalDestination>);
+/// The database and the destinations as they were when the local changes
+/// were last collected.
+#[derive(Debug, Clone)]
+struct Collected {
+    /// The last comparison found nothing at all to change, and nothing was
+    /// merged since: another one would find nothing either. (A merged
+    /// upload can be the first one of a destination here, which then has to
+    /// be written.)
+    settled: bool,
+    /// Rows changed through this connection, the only one the app has:
+    /// history, Library, short links, text index and ledger share it.
+    changes: u64,
+    /// SQLite's count of commits by other connections, should there be one.
+    version: i64,
+    locals: Vec<LocalDestination>,
+}
+
+impl Collected {
+    fn now(connection: &Connection, resolver: &Resolver, settled: bool) -> rusqlite::Result<Self> {
+        Ok(Self {
+            settled,
+            changes: connection.total_changes(),
+            version: connection.query_row("PRAGMA data_version", [], |row| row.get(0))?,
+            locals: resolver.locals.clone(),
+        })
+    }
+
+    /// Whether nothing was written since, here or by another connection.
+    fn holds(&self, connection: &Connection, resolver: &Resolver) -> bool {
+        self.changes == connection.total_changes()
+            && self.locals == resolver.locals
+            && connection.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)).is_ok_and(|version| version == self.version)
+    }
+}
 
 type PartKey = (String, String, String);
 
@@ -233,6 +266,19 @@ impl SyncStore {
         self.connection.lock().unwrap()
     }
 
+    /// Runs `work`, whose writes `collect` never looks at (which files were
+    /// read and written, the devices' names), without making the next one
+    /// compare the whole history again. Every other write does.
+    fn bookkeeping<T>(&self, work: impl FnOnce(&mut Connection) -> T) -> T {
+        let mut connection = self.lock();
+        let before = connection.total_changes();
+        let result = work(&mut connection);
+        if let Some(collected) = self.collected.lock().unwrap().as_mut().filter(|collected| collected.changes == before) {
+            collected.changes = connection.total_changes();
+        }
+        result
+    }
+
     // MARK: - State
 
     pub fn state(&self) -> SyncState {
@@ -240,13 +286,14 @@ impl SyncStore {
     }
 
     pub fn update_state(&self, change: impl FnOnce(&mut SyncState)) -> SyncState {
-        let connection = self.lock();
-        let mut state = read_state(&connection);
-        change(&mut state);
-        if let Err(error) = write_state(&connection, &state) {
-            log::error!("Could not save the sync state: {error}");
-        }
-        state
+        self.bookkeeping(|connection| {
+            let mut state = read_state(connection);
+            change(&mut state);
+            if let Err(error) = write_state(connection, &state) {
+                log::error!("Could not save the sync state: {error}");
+            }
+            state
+        })
     }
 
     /// Turning sync off: the group, device id, seen table and stamps are
@@ -255,6 +302,7 @@ impl SyncStore {
         if let Err(error) = self.lock().execute_batch("DELETE FROM sync_state; DELETE FROM sync_seen; DELETE FROM sync_parts; DELETE FROM sync_devices;") {
             log::error!("Could not clear the sync data: {error}");
         }
+        *self.collected.lock().unwrap() = None;
     }
 
     /// A new device id with nothing seen: the parts keep their stamps, and
@@ -292,7 +340,7 @@ impl SyncStore {
     /// Sets how far a device was read without merging anything (a gap
     /// skipped, a first sync's `covers`).
     pub fn set_seen(&self, device: &str, epoch: u32, seq: u64, snapshot_seq: Option<u64>) {
-        let _ = set_seen(&self.lock(), device, epoch, seq, snapshot_seq);
+        let _ = self.bookkeeping(|connection| set_seen(connection, device, epoch, seq, snapshot_seq));
     }
 
     // MARK: - Devices
@@ -319,11 +367,14 @@ impl SyncStore {
     }
 
     pub fn save_device(&self, device: &Device) {
-        if let Err(error) = self.lock().execute(
-            "INSERT INTO sync_devices (id, name, platform, app, last_seen, left_group, removed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (id) DO UPDATE SET name = ?2, platform = ?3, app = ?4, last_seen = ?5, left_group = ?6, removed = MAX(removed, ?7)",
-            params![device.id, device.name, device.platform, device.app, device.last_seen, device.left, device.removed],
-        ) {
+        let saved = self.bookkeeping(|connection| {
+            connection.execute(
+                "INSERT INTO sync_devices (id, name, platform, app, last_seen, left_group, removed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (id) DO UPDATE SET name = ?2, platform = ?3, app = ?4, last_seen = ?5, left_group = ?6, removed = MAX(removed, ?7)",
+                params![device.id, device.name, device.platform, device.app, device.last_seen, device.left, device.removed],
+            )
+        });
+        if let Err(error) = saved {
             log::error!("Could not save a sync device: {error}");
         }
     }
@@ -360,17 +411,18 @@ impl SyncStore {
     /// Clears the dirty flag of parts that were written, unless they
     /// changed again in the meantime.
     pub fn written(&self, entities: &[Entity]) {
-        let mut connection = self.lock();
-        let Ok(transaction) = connection.transaction() else { return };
-        for entity in entities {
-            for (name, part) in &entity.parts {
-                let _ = transaction.execute(
-                    "UPDATE sync_parts SET dirty = 0 WHERE type = ?1 AND id = ?2 AND part = ?3 AND u = ?4 AND d = ?5",
-                    params![entity.entity_type, entity.id, name, part.u, part.d],
-                );
+        self.bookkeeping(|connection| {
+            let Ok(transaction) = connection.transaction() else { return };
+            for entity in entities {
+                for (name, part) in &entity.parts {
+                    let _ = transaction.execute(
+                        "UPDATE sync_parts SET dirty = 0 WHERE type = ?1 AND id = ?2 AND part = ?3 AND u = ?4 AND d = ?5",
+                        params![entity.entity_type, entity.id, name, part.u, part.d],
+                    );
+                }
             }
-        }
-        let _ = transaction.commit();
+            let _ = transaction.commit();
+        })
     }
 
     /// The directory of destinations (id -> fingerprint, name).
@@ -388,14 +440,23 @@ impl SyncStore {
     }
 
     /// Stamps local changes (see the module's notes). Returns how many
-    /// parts changed.
+    /// parts changed. It compares the whole history, so it's skipped while
+    /// nothing was written since a time it found nothing.
     pub fn collect(&self, resolver: &Resolver, now: i64) -> rusqlite::Result<usize> {
         let mut connection = self.lock();
+        let mut collected = self.collected.lock().unwrap();
+        if collected.as_ref().is_some_and(|collected| collected.settled && collected.holds(&connection, resolver)) {
+            return Ok(0);
+        }
+        *collected = None;
         let transaction = connection.transaction()?;
         let mut state = read_state(&transaction);
+        let before = transaction.total_changes();
         let count = collect(&transaction, &mut state, resolver, now)?;
+        let settled = transaction.total_changes() == before;
         write_state(&transaction, &state)?;
         transaction.commit()?;
+        *collected = Collected::now(&connection, resolver, settled).ok();
         Ok(count)
     }
 
@@ -412,12 +473,13 @@ impl SyncStore {
     ) -> rusqlite::Result<MergeOutcome> {
         let mut connection = self.lock();
         let mut collected = self.collected.lock().unwrap();
+        let is_collected = collected.as_ref().is_some_and(|collected| collected.holds(&connection, resolver));
+        *collected = None;
         let transaction = connection.transaction()?;
         let mut state = read_state(&transaction);
         // Collecting compares the whole history. A device that was away
         // merges file after file, and nothing is written in between unless
         // something was changed here (every writer uses this connection).
-        let is_collected = collected.as_ref().is_some_and(|(changes, locals)| *changes == transaction.total_changes() && *locals == resolver.locals);
         if !is_collected {
             collect(&transaction, &mut state, resolver, now)?;
         }
@@ -427,7 +489,7 @@ impl SyncStore {
         }
         write_state(&transaction, &state)?;
         transaction.commit()?;
-        *collected = Some((connection.total_changes(), resolver.locals.clone()));
+        *collected = Collected::now(&connection, resolver, false).ok();
         Ok(outcome)
     }
 
@@ -1600,6 +1662,102 @@ mod tests {
             locals: vec![LocalDestination { id: "D1".into(), fingerprint: "s3|h|b".into(), name: "R2".into(), kind: "s3".into(), is_default: true }],
             directory: HashMap::new(),
         }
+    }
+
+    fn is_settled(store: &SyncStore, resolver: &Resolver) -> bool {
+        let connection = store.lock();
+        let collected = store.collected.lock().unwrap();
+        collected.as_ref().is_some_and(|collected| collected.settled && collected.holds(&connection, resolver))
+    }
+
+    /// The whole history is compared again after any write but sync's own
+    /// notes to itself.
+    #[test]
+    fn collecting_is_skipped_only_while_nothing_changed() {
+        let connection = database();
+        let store = store(&connection, "A");
+        let library = crate::library::store::LibraryStore::new(connection.clone());
+        let history = crate::history::History::for_tests(connection.clone());
+        insert(&connection, "R1", "D1", "a.png");
+        let resolver = resolver();
+        let skips = |resolver: &Resolver| is_settled(&store, resolver);
+        assert!(!skips(&resolver));
+        assert!(store.collect(&resolver, 100).unwrap() > 0);
+        // Only a comparison that found nothing lets the next one be skipped.
+        assert!(!skips(&resolver));
+        assert_eq!(store.collect(&resolver, 101).unwrap(), 0);
+        assert!(skips(&resolver));
+
+        // What an idle sync writes.
+        store.update_state(|state| state.last_sync_at = Some(5));
+        store.set_seen("B", 1, 3, None);
+        store.save_device(&Device { id: "B".into(), name: "Laptop".into(), ..Default::default() });
+        store.written(&store.dirty());
+        assert!(skips(&resolver));
+        assert_eq!(store.collect(&resolver, 200).unwrap(), 0);
+
+        // Every edit counts, also one with bookkeeping after it.
+        let tag = library.create(GroupKind::Tag, "Bug", None, 300).unwrap();
+        store.update_state(|state| state.last_sync_at = Some(6));
+        type Edit<'a> = (&'a str, Box<dyn Fn() + 'a>);
+        let edits: Vec<Edit> = vec![
+            ("tag", Box::new(|| {})),
+            ("membership", Box::new(|| drop(library.add_members(GroupKind::Tag, &tag.id, &["R1".into()], 310).unwrap()))),
+            ("star", Box::new(|| drop(library.set_starred(&["R1".into()], true, 320).unwrap()))),
+            ("restored star", Box::new(|| library.restore_stars(&[("R1".into(), None)], 330).unwrap())),
+            ("note", Box::new(|| library.set_note("R1", "hello", 340).unwrap())),
+            ("upload", Box::new(|| insert(&connection, "R2", "D1", "b.png"))),
+            ("trash", Box::new(|| history.set_trashed("R2", 350, ".aktar-trash/2026-12-31/b.png"))),
+            ("delete", Box::new(|| history.delete("R2"))),
+        ];
+        for (index, (name, edit)) in edits.iter().enumerate() {
+            edit();
+            store.update_state(|state| state.last_sync_at = Some(7));
+            store.set_seen("B", 1, 4, None);
+            assert!(!skips(&resolver), "{name}");
+            assert!(store.collect(&resolver, 1_000 + index as i64).unwrap() > 0, "{name}");
+            assert_eq!(store.collect(&resolver, 2_000 + index as i64).unwrap(), 0, "{name}");
+            assert!(skips(&resolver), "{name}");
+        }
+
+        // So does a destination that changed, and turning sync off.
+        let mut renamed = resolver.clone();
+        renamed.locals[0].name = "Images".into();
+        assert!(!skips(&renamed));
+        assert!(store.collect(&renamed, 3_000).unwrap() > 0);
+        store.collect(&renamed, 3_001).unwrap();
+        assert!(skips(&renamed));
+        // Merging anything asks for a comparison.
+        store.merge(&[], &renamed, 3_002, None).unwrap();
+        assert!(!skips(&renamed));
+        store.collect(&renamed, 3_003).unwrap();
+        assert!(skips(&renamed));
+        store.forget();
+        assert!(!skips(&renamed));
+    }
+
+    /// Two copies of the store share what they know, as every
+    /// `History::sync_store` does.
+    #[test]
+    fn copies_of_the_store_share_the_marker_and_other_connections_break_it() {
+        let folder = std::env::temp_dir().join(format!("aktar-sync-store-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("history.sqlite");
+        let open = Connection::open(&path).unwrap();
+        crate::history::prepare_for_tests(&open);
+        let connection = Arc::new(Mutex::new(open));
+        let store = store(&connection, "A");
+        insert(&connection, "R1", "D1", "a.png");
+        store.clone().collect(&resolver(), 100).unwrap();
+        store.clone().collect(&resolver(), 101).unwrap();
+        assert!(is_settled(&store, &resolver()));
+        // Nothing in the app opens the file twice; if something did, its
+        // edits would still be seen.
+        let other = Arc::new(Mutex::new(Connection::open(&path).unwrap()));
+        insert(&other, "R2", "D1", "b.png");
+        assert!(store.collect(&resolver(), 200).unwrap() > 0);
+        drop((other, store, connection));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

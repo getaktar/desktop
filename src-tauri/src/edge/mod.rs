@@ -46,7 +46,7 @@ use crate::destinations::DestinationConfig;
 pub const WORKER_SCRIPT: &str = include_str!("../../resources/aktar-edge.mjs");
 /// Its version and the compatibility date it's uploaded with, as the
 /// vectors have them (`worker.version`, `worker.compatibilityDate`).
-pub const WORKER_VERSION: &str = "1.0.1";
+pub const WORKER_VERSION: &str = "1.1.0";
 pub const COMPATIBILITY_DATE: &str = "2026-12-01";
 /// The module's name in the upload.
 pub const MAIN_MODULE: &str = "aktar-edge.mjs";
@@ -512,9 +512,9 @@ pub(crate) mod tests {
         assert_eq!(parse_version("2.0.0-beta.1"), Some((2, 0, 0)));
         assert_eq!(parse_version("x"), None);
         assert_eq!(parse_version("1.2.3.4"), None);
-        assert_eq!(version_state(Some("1.0.1")), VersionState::UpToDate);
+        assert_eq!(version_state(Some("1.1.0")), VersionState::UpToDate);
         assert_eq!(version_state(Some("0.9.9")), VersionState::UpdateAvailable);
-        assert_eq!(version_state(Some("1.0.2")), VersionState::NewerThanApp);
+        assert_eq!(version_state(Some("1.1.1")), VersionState::NewerThanApp);
         assert_eq!(version_state(None), VersionState::Unknown);
     }
 

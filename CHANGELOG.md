@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Small files don't wait for big ones: while three large uploads are going, a
+  screenshot or another small file you upload starts right away. Up to six
+  small files go up at once to R2, S3 and other S3-compatible storage.
+- A new file starts uploading at once instead of being read through first to
+  see if it was uploaded before.
+- Scrolling and selecting in the Library, previews, searching a large bucket
+  and the video trim editor are smoother with many files.
+- Edits to tags, notes and destinations no longer hold up the windows or the
+  shortcuts while they're saved.
+- Deleting many files is faster on storage that deletes one file at a time,
+  such as WebDAV and SFTP.
+- History Sync reads another device's changes a few files at a time, and skips
+  comparing the whole history when nothing changed.
+
+### Fixed
+
+- Two files with the same name uploaded at the same moment could get the same
+  link; the second one is numbered now.
+
 ## [0.32.1] - 2026-12-29
 
 ### Changed

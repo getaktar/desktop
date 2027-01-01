@@ -101,10 +101,21 @@ pub async fn available_key(
     folder: &str,
     claimed: &[String],
 ) -> Result<String, StorageError> {
+    available_key_where(storage, filename, folder, |key| !claimed.iter().any(|claimed| claimed == key)).await
+}
+
+/// `available_key` that tries only the names `may_try` lets it: asked right
+/// before the storage is, so it can claim the name.
+pub async fn available_key_where(
+    storage: &Backend,
+    filename: &str,
+    folder: &str,
+    may_try: impl Fn(&str) -> bool,
+) -> Result<String, StorageError> {
     let mut counter = 1;
     loop {
         let candidate = numbered_key(folder, filename, counter);
-        if !claimed.contains(&candidate) && !storage.object_exists(&candidate).await? {
+        if may_try(&candidate) && !storage.object_exists(&candidate).await? {
             return Ok(candidate);
         }
         if counter >= MAX_NUMBERED {
@@ -114,7 +125,7 @@ pub async fn available_key(
     }
     let suffix: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
     let candidate = suffixed_key(folder, filename, &suffix);
-    if !claimed.contains(&candidate) && !storage.object_exists(&candidate).await? {
+    if may_try(&candidate) && !storage.object_exists(&candidate).await? {
         return Ok(candidate);
     }
     Err(StorageError::Unknown(t!("An object named “{0}” already exists.", format!("{folder}{filename}"))))

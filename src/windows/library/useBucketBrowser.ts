@@ -6,21 +6,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, canDo, errorMessage, hasKeyLinks, events, type BucketObject, type DestinationConfig, type UploadSucceeded } from "../../lib/api";
-import { folderDisplayName, nameOfKey, parentOfFolder, parentOfKey, resolvePublicUrl, storageRootName } from "../../lib/format";
+import { BucketIndex } from "../../lib/bucketSearch";
+import { nameOfKey, parentOfFolder, parentOfKey, resolvePublicUrl, storageRootName } from "../../lib/format";
 import { useTauriEvent } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
+import { runPool } from "../../lib/pool";
 
-export const MAX_SEARCH_RESULTS = 2000;
+/** Files deleted at a time, as Clean Up does. */
+const DELETES_AT_A_TIME = 4;
 
 export type SearchScope = "bucket" | "folder";
-
-interface SearchIndex {
-  prefix: string;
-  objects: BucketObject[];
-  folders: Set<string>;
-  next: string | null;
-  complete: boolean;
-}
 
 interface SearchState {
   results: BucketObject[];
@@ -32,25 +27,6 @@ interface SearchState {
 }
 
 const emptySearch: SearchState = { results: [], folderResults: [], searching: false, scanned: 0, complete: false, error: null };
-
-/** Case- and accent-insensitive, like Foundation's localizedStandardContains. */
-function fold(text: string) {
-  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
-}
-
-/** The folders between `prefix` and `key`, e.g. "a/" and "a/b/" for
- * "a/b/c.png" under the bucket root. */
-function foldersContaining(key: string, prefix: string) {
-  if (!key.startsWith(prefix)) return [];
-  const parts = key.slice(prefix.length).split("/").slice(0, -1);
-  const result: string[] = [];
-  let running = prefix;
-  for (const part of parts) {
-    running += `${part}/`;
-    result.push(running);
-  }
-  return result;
-}
 
 /** The folder directly under `prefix` that contains `key`, if any. */
 function topLevelFolder(key: string, prefix: string) {
@@ -87,7 +63,7 @@ export function useBucketBrowser(destination: DestinationConfig) {
   const hasLoadedMore = useRef(false);
   const prefixRef = useRef(prefix);
   prefixRef.current = prefix;
-  const index = useRef<SearchIndex | null>(null);
+  const index = useRef<BucketIndex<BucketObject> | null>(null);
   const previewURLs = useRef(new Map<string, { url: string; expires: number }>());
 
   const query = searchText.trim();
@@ -161,22 +137,8 @@ export function useBucketBrowser(destination: DestinationConfig) {
   const applySearch = useCallback((text: string) => {
     const current = index.current;
     if (!current) return;
-    const needle = fold(text);
-    const results: BucketObject[] = [];
-    for (const object of current.objects) {
-      if (fold(nameOfKey(object.key)).includes(needle)) {
-        results.push(object);
-        if (results.length >= MAX_SEARCH_RESULTS) break;
-      }
-    }
-    const folderResults = [...current.folders].filter((folder) => fold(folderDisplayName(folder)).includes(needle)).sort();
-    setSearch((state) => ({
-      ...state,
-      results,
-      folderResults,
-      scanned: current.objects.length,
-      complete: current.complete,
-    }));
+    const found = current.find(text);
+    setSearch((state) => ({ ...state, ...found, complete: current.complete }));
   }, []);
 
   useEffect(() => {
@@ -188,7 +150,7 @@ export function useBucketBrowser(destination: DestinationConfig) {
     // Wait for a pause in typing before listing anything.
     const timer = window.setTimeout(async () => {
       if (index.current?.prefix !== searchPrefix) {
-        index.current = { prefix: searchPrefix, objects: [], folders: new Set(), next: null, complete: false };
+        index.current = new BucketIndex(searchPrefix);
       }
       setSearch((state) => ({ ...state, error: null }));
       applySearch(query);
@@ -207,11 +169,7 @@ export function useBucketBrowser(destination: DestinationConfig) {
           // An overlapping search (the user kept typing) already added this
           // page; carry on from where it got to.
           if (current.next !== token) continue;
-          current.objects.push(...page.objects);
-          page.folders.forEach((folder) => current.folders.add(folder));
-          for (const object of page.objects) {
-            foldersContaining(object.key, searchPrefix).forEach((folder) => current.folders.add(folder));
-          }
+          current.add(page.objects, page.folders);
           current.next = page.nextContinuationToken;
           current.complete = page.nextContinuationToken === null;
           if (!cancelled) applySearch(query);
@@ -232,20 +190,18 @@ export function useBucketBrowser(destination: DestinationConfig) {
     (object: BucketObject) => {
       const current = index.current;
       if (!current || !object.key.startsWith(current.prefix)) return;
-      current.objects = current.objects.filter((existing) => existing.key !== object.key);
-      current.objects.push(object);
-      foldersContaining(object.key, current.prefix).forEach((folder) => current.folders.add(folder));
+      current.put(object);
       if (query) applySearch(query);
     },
     [query, applySearch],
   );
 
   const removeFromIndex = useCallback((key: string) => {
-    if (index.current) index.current.objects = index.current.objects.filter((object) => object.key !== key);
+    index.current?.remove(key);
     setSearch((state) => ({
       ...state,
       results: state.results.filter((object) => object.key !== key),
-      scanned: index.current?.objects.length ?? 0,
+      scanned: index.current?.size ?? 0,
     }));
   }, []);
 
@@ -366,7 +322,7 @@ export function useBucketBrowser(destination: DestinationConfig) {
         const folder = await api.bucketCreateFolder(id, prefixRef.current, name);
         setFolders((current) => (current.includes(folder) ? current : [...current, folder].sort()));
         if (index.current && folder.startsWith(index.current.prefix)) {
-          index.current.folders.add(folder);
+          index.current.addFolder(folder);
           if (query) applySearch(query);
         }
       } catch (error) {
@@ -376,29 +332,36 @@ export function useBucketBrowser(destination: DestinationConfig) {
     [id, query, applySearch],
   );
 
-  /** Deletes one after another and stops at the first failure. Returns the
-   * keys that were deleted. */
+  /** Deletes a few at a time. After a failure nothing new starts, the ones
+   * going on are waited for, and the message says what happened to each.
+   * Returns the keys that were deleted. */
   const deleteKeys = useCallback(
     async (keys: string[]) => {
-      const deleted: string[] = [];
-      for (const key of keys) {
+      const { done, failed, notStarted } = await runPool(keys, DELETES_AT_A_TIME, async (key) => {
         setBusy(key, true);
         try {
           await api.bucketDelete(id, key);
-          deleted.push(key);
           setObjects((current) => current.filter((object) => object.key !== key));
           removeFromIndex(key);
           previewURLs.current.delete(key);
-        } catch (error) {
-          setActionError(errorMessage(error));
+        } finally {
           setBusy(key, false);
-          break;
         }
-        setBusy(key, false);
+      });
+      if (failed.length > 0) {
+        setActionError(
+          keys.length === 1
+            ? errorMessage(failed[0].error)
+            : [
+                ...failed.map(({ item, error }) => `${nameOfKey(item)}: ${errorMessage(error)}`),
+                t("Deleted {0} files.", done.length),
+                ...(notStarted.length > 0 ? [`${t("Not started")}: ${notStarted.length}`] : []),
+              ].join("\n"),
+        );
       }
-      return deleted;
+      return done;
     },
-    [id, removeFromIndex],
+    [id, removeFromIndex, t],
   );
 
   /** Renames or moves an object: the target is a full key, so changing the

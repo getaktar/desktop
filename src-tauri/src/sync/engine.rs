@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use futures_util::StreamExt;
 use serde_json::json;
 
 use super::crypto::{self, FileType, Key, OpenError};
@@ -21,6 +22,8 @@ pub const SNAPSHOT_INTERVAL: i64 = 7 * 86_400_000;
 pub const SEGMENT_KEEP: i64 = 14 * 86_400_000;
 /// A damaged file is skipped once a later one opens and it's this old.
 pub const DAMAGED_GRACE: i64 = 3_600_000;
+/// How many of a device's segments are fetched at once.
+const READ_AHEAD: usize = 4;
 /// A device with nothing in the current epoch for this long is removed
 /// at compaction.
 pub const ABANDONED: i64 = 30 * 86_400_000;
@@ -386,7 +389,8 @@ impl<R: Remote> Engine<'_, R> {
         }
 
         // 6. Write this device's changes.
-        self.store.collect(&self.resolver, self.now)?;
+        let (store, resolver, now) = (self.store.clone(), self.resolver.clone(), self.now);
+        tauri::async_runtime::spawn_blocking(move || store.collect(&resolver, now)).await.map_err(|error| SyncError::Database(error.to_string()))??;
         let state = self.state();
         let compaction_due = state.segments_since_snapshot >= SEGMENTS_PER_SNAPSHOT
             || (state.wrote_since_snapshot && state.snapshot_at.is_none_or(|at| self.now - at >= SNAPSHOT_INTERVAL));
@@ -541,11 +545,19 @@ impl<R: Remote> Engine<'_, R> {
                 }
             }
         }
-        for (index, (seq, listed)) in segments.iter().enumerate() {
+        // A few are fetched at once and merged in order: a device that was
+        // away for a while has many small ones to read.
+        let after = position;
+        let unread = segments.iter().enumerate().filter(|(_, (seq, _))| after.is_none_or(|after| *seq > after));
+        let fetches: Vec<_> = unread.map(|(index, (seq, listed))| async move { (index, seq, self.fetch(device, FileName::Segment { epoch, seq: *seq }, listed).await) }).collect();
+        let mut fetched = futures_util::stream::iter(fetches).buffered(READ_AHEAD);
+        while let Some((index, seq, document)) = fetched.next().await {
+            // A snapshot read in the meantime covers it.
             if position.is_some_and(|position| *seq <= position) {
                 continue;
             }
-            match self.fetch(device, FileName::Segment { epoch, seq: *seq }, listed).await? {
+            let listed = segments[index].1;
+            match document? {
                 Ok(document) => {
                     self.merge(&document, Some((device, epoch, *seq, None)), report)?;
                     position = Some(*seq);

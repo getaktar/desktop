@@ -137,7 +137,8 @@ impl SessionStore {
     /// Adds the session, or replaces the one with its ID.
     pub fn put(&self, session: Session) {
         self.change(|sessions| match sessions.iter_mut().find(|existing| existing.id == session.id) {
-            Some(existing) => *existing = session,
+            // Its hash may have been worked out since `session` was read.
+            Some(existing) => *existing = Session { sha256: session.sha256.clone().or(existing.sha256.take()), ..session },
             None => sessions.push(session),
         });
     }
@@ -147,6 +148,15 @@ impl SessionStore {
             if let Some(session) = sessions.iter_mut().find(|session| session.id == id) {
                 session.parts.retain(|existing| existing.number != part.number);
                 session.parts.push(part);
+            }
+        });
+    }
+
+    /// The hash of what's uploaded, worked out while it goes up.
+    pub fn set_sha256(&self, id: &str, sha256: &str) {
+        self.change(|sessions| {
+            if let Some(session) = sessions.iter_mut().find(|session| session.id == id) {
+                session.sha256 = Some(sha256.to_string());
             }
         });
     }
@@ -178,6 +188,19 @@ impl SessionStore {
                         || (candidate.sha256.is_some() && session.sha256.as_deref() == candidate.sha256))
             })
             .collect()
+    }
+
+    /// Whether an open upload could only be told to be `candidate`'s by its
+    /// contents, which takes the hash: one of the same size, started for a
+    /// file at another path or with another date.
+    pub fn needs_hash(&self, candidate: &Candidate) -> bool {
+        self.all().iter().any(|session| {
+            session.destination_id == candidate.destination_id
+                && session.bucket == candidate.bucket
+                && session.file_size == candidate.file_size
+                && session.sha256.is_some()
+                && (candidate.source.is_none() || session.source.as_ref() != candidate.source)
+        })
     }
 
     /// Open uploads of the file at `path` that it has changed since.
@@ -396,6 +419,30 @@ mod tests {
         assert!(part_fits(&session, &UploadedPart { number: 3, etag: "e".into(), size: 8 * MIB + 5 }));
         assert!(!part_fits(&session, &UploadedPart { number: 3, etag: "e".into(), size: 16 * MIB }));
         assert!(!part_fits(&session, &UploadedPart { number: 4, etag: "e".into(), size: 1 }));
+    }
+
+    #[test]
+    fn a_hash_worked_out_during_the_upload_reaches_its_session() {
+        let directory = std::env::temp_dir().join(format!("aktar-multipart-test-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = SessionStore::load(&directory);
+        let source = SourceFile { path: "/a/big.bin".into(), size: 10, modified: 1 };
+        let moved = SourceFile { path: "/b/big.bin".into(), ..source.clone() };
+        let open = Session { source: Some(source.clone()), created_at: crate::util::now_millis(), ..session(10) };
+        store.put(open.clone());
+        let needs_hash = |source: &SourceFile, file_size: u64| store.needs_hash(&Candidate { destination_id: "D", bucket: "b", file_size, source: Some(source), sha256: None });
+        // Without a hash of its own it can't be found by one.
+        assert!(!needs_hash(&moved, 10));
+        store.set_sha256("S", "abc");
+        assert!(needs_hash(&moved, 10));
+        // Found by its path and date, or another size: no hash is needed.
+        assert!(!needs_hash(&source, 10));
+        assert!(!needs_hash(&moved, 11));
+        // Written back by a try that read it before the hash was there.
+        store.put(Session { upload_id: "U2".into(), ..open });
+        let kept = store.get("S").unwrap();
+        assert_eq!((kept.upload_id.as_str(), kept.sha256.as_deref()), ("U2", Some("abc")));
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

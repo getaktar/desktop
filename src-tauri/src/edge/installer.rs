@@ -743,9 +743,9 @@ mod tests {
             },
             ("POST", "/accounts/acc1/workers/scripts/aktar-edge-aktar/subdomain") => ok("{}"),
             ("POST", "/accounts/acc1/challenges/widgets") => ok(r#"{"sitekey":"0x4AAAAsite","secret":"0x4AAAAsecret"}"#),
-            ("GET", "/_aktar/v1/info") => Reply::json(200, r#"{"app":"aktar-edge","version":"1.0.1","schema":1,"features":[]}"#),
+            ("GET", "/_aktar/v1/info") => Reply::json(200, r#"{"app":"aktar-edge","version":"1.1.0","schema":1,"features":[]}"#),
             ("PUT", "/_aktar/v1/admin/config") => Reply::json(200, r#"{"notifyKinds":[],"hasTurnstileSecret":true}"#),
-            ("GET", "/_aktar/v1/admin/status") => Reply::json(200, r#"{"version":"1.0.1","counts":{"lastEvent":7}}"#),
+            ("GET", "/_aktar/v1/admin/status") => Reply::json(200, r#"{"version":"1.1.0","counts":{"lastEvent":7}}"#),
             ("PUT", "/_aktar/v1/admin/origins") => Reply::json(200, r#"{"origins":[{"id":"s3-b2dest","kind":"s3","hasSecret":true}],"r2":false}"#),
             (_, path) if path.starts_with("/zones/zone1/workers/routes/") || path.starts_with("/accounts/acc1/") => ok("null"),
             _ => Reply::json(404, r#"{"success":false,"errors":[{"message":"no such thing"}]}"#),
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(installed.edge.database_id, "db-uuid-1");
         assert_eq!((installed.edge.zone_id.as_deref(), installed.edge.route_id.as_deref()), (Some("zone1"), Some("route1")));
         assert_eq!(installed.edge.turnstile_site_key.as_deref(), Some("0x4AAAAsite"));
-        assert_eq!(installed.edge.version.as_deref(), Some("1.0.1"));
+        assert_eq!(installed.edge.version.as_deref(), Some("1.1.0"));
         assert_eq!(installed.last_event, 7);
         assert!(crate::edge::is_edge_key(&installed.key) && installed.turnstile);
         assert!(seen.lock().unwrap().iter().all(|(_, state)| *state != StageState::Failed));
@@ -959,7 +959,7 @@ mod tests {
         let mut edge = crate::edge::tests::sample();
         edge.account_id = "acc1".into();
         let version = make_installer(&base).update(&edge, "edge_kept-key-0000000000", Some("aktar"), &|_, _| {}).await.unwrap();
-        assert_eq!(version, "1.0.1");
+        assert_eq!(version, "1.1.0");
         let upload = requests(&log).into_iter().find(|request| request.method == "PUT" && request.path().ends_with("/scripts/aktar-edge-aktar")).unwrap();
         let text = upload.text();
         assert!(text.contains(r#""id":"11111111-2222-3333-4444-555555555555""#) && text.contains("edge_kept-key-0000000000"));
@@ -1007,7 +1007,7 @@ mod tests {
         assert_eq!(body["origins"][0]["secretAccessKey"], "SECRET");
         // Update leaves the binding out too.
         let version = installer.update(&installed.edge, &installed.key, None, &|_, _| {}).await.unwrap();
-        assert_eq!(version, "1.0.1");
+        assert_eq!(version, "1.1.0");
         let uploads: Vec<String> = requests(&log).iter().filter(|request| request.method == "PUT" && request.path().ends_with("/scripts/aktar-edge-aktar")).map(|request| request.text()).collect();
         assert!(!uploads.last().unwrap().contains("r2_bucket"));
 

@@ -114,12 +114,27 @@ impl TextIndex {
         }
     }
 
-    /// Queues an upload unless it has a row already (Index Older Uploads).
-    pub fn enqueue_if_missing(&self, upload_id: &str) -> bool {
-        self.lock()
-            .execute("INSERT INTO upload_text (upload_id, status, attempts) VALUES (?1, 'pending', 0) ON CONFLICT (upload_id) DO NOTHING", [upload_id])
-            .map(|changed| changed > 0)
-            .unwrap_or(false)
+    /// Queues the uploads that don't have a row already (Index Older
+    /// Uploads), in one transaction. Returns how many.
+    pub fn enqueue_missing<'a>(&self, upload_ids: impl Iterator<Item = &'a str>) -> usize {
+        let mut connection = self.lock();
+        let queued = (|| -> rusqlite::Result<usize> {
+            let transaction = connection.transaction()?;
+            let mut count = 0;
+            {
+                let mut statement =
+                    transaction.prepare("INSERT INTO upload_text (upload_id, status, attempts) VALUES (?1, 'pending', 0) ON CONFLICT (upload_id) DO NOTHING")?;
+                for upload_id in upload_ids {
+                    count += statement.execute([upload_id])?;
+                }
+            }
+            transaction.commit()?;
+            Ok(count)
+        })();
+        queued.unwrap_or_else(|error| {
+            log::error!("Could not queue older images for the text index: {error}");
+            0
+        })
     }
 
     /// The ids with a row of any status.
@@ -380,7 +395,7 @@ pub fn older_uploads_plan(core: &SharedCore) -> OlderUploads {
 
 pub fn index_older_uploads(core: &SharedCore) -> usize {
     let index = core.history.text_index();
-    let count = older_uploads(core).iter().filter(|record| index.enqueue_if_missing(&record.id)).count();
+    let count = index.enqueue_missing(older_uploads(core).iter().map(|record| record.id.as_str()));
     core.text_indexer.wake();
     notify(core);
     count
@@ -668,6 +683,17 @@ mod tests {
         index.clear();
         assert!(index.matching("receipt").is_empty());
         assert_eq!(index.counts(), (0, 0));
+    }
+
+    #[test]
+    fn older_uploads_are_queued_once() {
+        let index = index();
+        index.enqueue("U1");
+        index.store("U1", "Invoice", "winocr:tr", 10);
+        assert_eq!(index.enqueue_missing(["U1", "U2", "U3", "U2"].into_iter()), 2);
+        assert_eq!(index.counts(), (1, 2));
+        assert_eq!(index.text("U1").as_deref(), Some("Invoice"));
+        assert_eq!(index.enqueue_missing(["U2"].into_iter()), 0);
     }
 
     #[test]

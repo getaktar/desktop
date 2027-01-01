@@ -1,6 +1,6 @@
 import { Button, SearchBox, Text } from "@fluentui/react-components";
 import { CopyRegular, DismissRegular, PlayFilled, QrCodeRegular, StarFilled } from "@fluentui/react-icons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { FileIcon, useHasNoThumbnail, useThumbnailURL } from "../../components/FileVisuals";
 import type { DestinationConfig, UploadRecord } from "../../lib/api";
@@ -283,7 +283,8 @@ export function Inspector(props: {
 export function useIncremental<T>(items: T[], step = 200): [T[], () => void, boolean] {
   const [count, setCount] = useState(step);
   useEffect(() => setCount(step), [items.length === 0, step]);
-  return [items.slice(0, count), () => setCount((current) => current + step), items.length > count];
+  const shown = useMemo(() => items.slice(0, count), [items, count]);
+  return [shown, () => setCount((current) => current + step), items.length > count];
 }
 
 export function ShowMore({ onClick }: { onClick: () => void }) {

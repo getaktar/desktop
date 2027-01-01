@@ -367,7 +367,7 @@ fn encode(image: &DynamicImage, target: Target, icc: Option<&[u8]>, exif: Option
             DynamicImage::ImageRgb8(on_white(image)).write_with_encoder(encoder).map_err(failed)?;
         }
         Target::Png => {
-            let mut encoder = PngEncoder::new_with_quality(&mut output, CompressionType::Best, PngFilter::Adaptive);
+            let mut encoder = PngEncoder::new_with_quality(&mut output, CompressionType::Default, PngFilter::Adaptive);
             attach(&mut encoder, icc, exif);
             image.write_with_encoder(encoder).map_err(failed)?;
         }

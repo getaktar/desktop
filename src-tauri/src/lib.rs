@@ -12,6 +12,7 @@ mod clipboard;
 mod clipboard_text;
 mod cloudflare;
 mod cloudflare_setup;
+mod command_lanes;
 mod commands;
 mod copied_link;
 mod core;
@@ -32,6 +33,7 @@ mod hotkey;
 mod http;
 mod i18n;
 mod image_metadata;
+mod key_claims;
 mod library;
 mod link_health;
 mod image_processing;
@@ -175,7 +177,7 @@ pub fn run() {
             setup(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(command_lanes::in_lanes(tauri::generate_handler![
             commands::app_info,
             commands::list_destinations,
             commands::storage_presets,
@@ -525,7 +527,7 @@ pub fn run() {
             commands::show_folder,
             commands::take_settings_request,
             commands::take_library_reveal,
-        ])
+        ]))
         .build(tauri::generate_context!());
     let app = match app {
         Ok(app) => app,

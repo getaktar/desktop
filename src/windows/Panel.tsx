@@ -99,7 +99,7 @@ import {
   withoutScheme,
   deleteMessage,
 } from "../lib/format";
-import { steppedProgress, useDestinations, useJobs, useLive, useRecentUploads, useReducedMotion, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
+import { steppedProgress, useDestinations, useGrowingCount, useJobs, useLive, useRecentUploads, useReducedMotion, useSettings, useTauriEvent, useWatched } from "../lib/hooks";
 import { sharex, type ShareXStatus } from "../lib/sharex";
 import { useI18n } from "../lib/i18n";
 import { LargeBatchBanners, PauseControl, watchingStatus } from "./settings/WatchedFolders";
@@ -264,6 +264,8 @@ export default function Panel() {
   });
 
   const activeJobs = jobs.filter((job) => job.state.kind !== "succeeded" && job.state.kind !== "cancelled");
+  // A few hundred files at once: the rest of the rows as they scroll into view.
+  const shownJobs = useGrowingCount(activeJobs.length, 30, ".recent-list");
   const currentDestination = defaultDestination(destinations);
   // Off for a destination whose bucket doesn't have the lifecycle rules,
   // whatever the setting says: nothing uploaded there expires.
@@ -508,9 +510,10 @@ export default function Panel() {
               // Scrolls once there are many uploads in flight, so the list
               // never pushes past the bottom of the screen.
               <div className="recent-list">
-                {activeJobs.map((job) => (
+                {activeJobs.slice(0, shownJobs.count).map((job) => (
                   <JobRow key={job.id} job={job} />
                 ))}
+                {shownJobs.hasMore && <div ref={shownJobs.end} aria-hidden />}
                 {recent.slice(0, Math.max(1, 4 - activeJobs.length)).map((record) => (
                   <RecentRow
                     key={record.id}

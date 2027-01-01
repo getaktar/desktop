@@ -101,7 +101,7 @@ export function toSource(edits: Edits, t: number): number {
   return edits.ranges[edits.ranges.length - 1]?.[1] ?? 0;
 }
 
-export function isMutedAt(edits: Edits, t: number): boolean {
+export function isMutedAt(edits: Pick<Edits, "muted">, t: number): boolean {
   return edits.muted.some(([start, end]) => t >= start && t < end);
 }
 

@@ -114,10 +114,32 @@ type Loaded = { state: "loading" } | { state: "failed" } | { state: "ready"; dat
 /** The biggest file downloaded for a preview; Rust stops there too. */
 const MAX_PREVIEW_BYTES = 25 * 1024 * 1024;
 
+/** How long a preview waits before it downloads its file when another one
+ * was showing right before: held arrow keys go past files without
+ * downloading each of them. */
+const NEXT_PREVIEW_DELAY_MS = 180;
+/** The next preview shows this soon after the one before it went away. */
+const NEXT_PREVIEW_GAP_MS = 150;
+let lastPreviewEnd = -Infinity;
+
+/** When the shown file may be downloaded (`performance.now()` time): right
+ * away, unless it took the place of another preview. */
+function useDownloadTime(filename: string) {
+  const time = useRef(0);
+  useEffect(() => {
+    const now = performance.now();
+    time.current = now - lastPreviewEnd < NEXT_PREVIEW_GAP_MS ? now + NEXT_PREVIEW_DELAY_MS : now;
+    return () => {
+      lastPreviewEnd = performance.now();
+    };
+  }, [filename]);
+  return time;
+}
+
 /** Downloads a file for an inline preview (PDF, text, Markdown). The
  * uploaded file isn't kept locally, so this fetches it each time; from its
  * link, else through storage when there's a way (`throughStorage`). */
-function useRemoteFile(url: string | null, enabled: boolean, throughStorage?: () => Promise<ArrayBuffer>): Loaded {
+function useRemoteFile(url: string | null, enabled: boolean, throughStorage: (() => Promise<ArrayBuffer>) | undefined, notBefore: RefObject<number>): Loaded {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // The latest one, without fetching again when a caller makes a new one.
   const storage = useRef(throughStorage);
@@ -126,6 +148,15 @@ function useRemoteFile(url: string | null, enabled: boolean, throughStorage?: ()
     if (!enabled) return;
     let cancelled = false;
     setLoaded({ state: "loading" });
+    const after = (load: () => unknown) => {
+      const wait = notBefore.current - performance.now();
+      const timer = wait > 0 ? window.setTimeout(load, wait) : undefined;
+      if (timer === undefined) load();
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
+    };
     const throughStorage = storage.current;
     const fromStorage = () =>
       throughStorage
@@ -134,16 +165,14 @@ function useRemoteFile(url: string | null, enabled: boolean, throughStorage?: ()
             .catch(() => !cancelled && setLoaded({ state: "failed" }))
         : setLoaded({ state: "failed" });
     if (!url) {
-      if (throughStorage) void fromStorage();
-      return;
+      return throughStorage ? after(fromStorage) : undefined;
     }
-    api
-      .fetchRemote(url)
-      .then((data) => !cancelled && setLoaded({ state: "ready", data }))
-      .catch(() => !cancelled && void fromStorage());
-    return () => {
-      cancelled = true;
-    };
+    const fetchLink = () =>
+      api
+        .fetchRemote(url)
+        .then((data) => !cancelled && setLoaded({ state: "ready", data }))
+        .catch(() => !cancelled && void fromStorage());
+    return after(fetchLink);
   }, [url, enabled]);
   return loaded;
 }
@@ -305,7 +334,8 @@ export function Preview({ url, filename, mimeType, browserURL, placeholder, medi
   // Nothing past 25 MB is read through storage either.
   const fallback = tooBig ? undefined : throughStorage;
   const downloaded = (kind.kind === "pdf" || kind.kind === "text") && !tooBig;
-  const file = useRemoteFile(url, downloaded, fallback);
+  const notBefore = useDownloadTime(filename);
+  const file = useRemoteFile(url, downloaded, fallback, notBefore);
   const [imageState, setImageState] = useState<"loading" | "ready" | "failed">("loading");
   /** The image's link didn't load (or there's none): read it through storage. */
   const [imageLinkFailed, setImageLinkFailed] = useState(false);

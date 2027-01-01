@@ -74,6 +74,16 @@ function hex(value: number) {
   return value.toString(16).padStart(2, "0").toUpperCase();
 }
 
+/** Gives a canvas its size, which also empties it and makes the browser
+ * allocate it again (a whole monitor's worth): only when it's another one.
+ * Whether it was. */
+function sizeCanvas(canvas: HTMLCanvasElement, width: number, height: number) {
+  if (canvas.width === width && canvas.height === height) return false;
+  canvas.width = width;
+  canvas.height = height;
+  return true;
+}
+
 export default function Overlay() {
   const { t } = useI18n();
   const stillRef = useRef<HTMLCanvasElement>(null);
@@ -184,17 +194,25 @@ export default function Overlay() {
   );
 
   // Marks: the dimming, the area or the window under the pointer, the ruler.
-  useEffect(() => {
+  // Drawn once a frame, and only when one of these changes: the pointer
+  // moving over the same window changes nothing. Every move renders, so the
+  // gesture and the window's size and scale are read here.
+  const shown = area ?? (gesture.current.kind === "none" && !ruler.on ? hoveredWindow(cursor) : null);
+  const withHandles = area !== null && gesture.current.kind !== "drawing";
+  const scale = window.devicePixelRatio || 1;
+  const viewWidth = window.innerWidth;
+  const viewHeight = window.innerHeight;
+  const drawMarks = useRef(() => {});
+  const marksFrame = useRef(0);
+  drawMarks.current = () => {
     const canvas = marksRef.current;
-    if (!canvas || !info) return;
-    const scale = window.devicePixelRatio || 1;
-    canvas.width = Math.round(window.innerWidth * scale);
-    canvas.height = Math.round(window.innerHeight * scale);
-    const ctx = canvas.getContext("2d")!;
-    const k = (scale * window.innerWidth) / info.width;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx || !info) return;
+    const k = (scale * viewWidth) / info.width;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setLineDash([]);
     ctx.setTransform(k, 0, 0, k, 0, 0);
-    ctx.clearRect(0, 0, info.width, info.height);
-    const shown = area ?? (gesture.current.kind === "none" && !ruler.on ? hoveredWindow(cursor) : null);
     ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
     ctx.beginPath();
     ctx.rect(0, 0, info.width, info.height);
@@ -205,7 +223,7 @@ export default function Overlay() {
       ctx.strokeStyle = area ? "#ffffff" : "#3b82f6";
       ctx.lineWidth = (area ? 1 : 3) * line;
       ctx.strokeRect(shown.x + ctx.lineWidth / 2, shown.y + ctx.lineWidth / 2, shown.width - ctx.lineWidth, shown.height - ctx.lineWidth);
-      if (area && gesture.current.kind !== "drawing") {
+      if (area && withHandles) {
         ctx.fillStyle = "#ffffff";
         const size = 7 * line;
         for (const [x, y] of [
@@ -233,7 +251,29 @@ export default function Overlay() {
       ctx.lineWidth = line;
       ctx.strokeRect(Math.min(ruler.from.x, ruler.to.x), Math.min(ruler.from.y, ruler.to.y), Math.abs(ruler.to.x - ruler.from.x), Math.abs(ruler.to.y - ruler.from.y));
     }
-  }, [info, area, cursor, ruler, hoveredWindow]);
+  };
+  useEffect(() => {
+    const canvas = marksRef.current;
+    if (!canvas || !info) return;
+    // At another size it's empty: drawn now, not with the next frame (the
+    // window is only shown once the first ones are there).
+    if (sizeCanvas(canvas, Math.round(viewWidth * scale), Math.round(viewHeight * scale))) {
+      drawMarks.current();
+      return;
+    }
+    if (marksFrame.current) return;
+    marksFrame.current = requestAnimationFrame(() => {
+      marksFrame.current = 0;
+      drawMarks.current();
+    });
+  }, [info, shown, withHandles, ruler, scale, viewWidth, viewHeight]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(marksFrame.current);
+      marksFrame.current = 0;
+    },
+    [],
+  );
 
   // The magnifier: 11 x 11 still pixels at 8x, the middle one outlined.
   useEffect(() => {
@@ -241,9 +281,7 @@ export default function Overlay() {
     const still = stillRef.current;
     if (!canvas || !still || !cursor || !info) return;
     const size = MAGNIFIER_GRID * MAGNIFIER_ZOOM;
-    const scale = window.devicePixelRatio || 1;
-    canvas.width = size * scale;
-    canvas.height = size * scale;
+    sizeCanvas(canvas, Math.floor(size * scale), Math.floor(size * scale));
     canvas.style.width = `${size}px`;
     canvas.style.height = `${size}px`;
     const ctx = canvas.getContext("2d")!;
@@ -265,7 +303,7 @@ export default function Overlay() {
     }
     ctx.strokeStyle = "#ffffff";
     ctx.strokeRect(half * MAGNIFIER_ZOOM + 0.5, half * MAGNIFIER_ZOOM + 0.5, MAGNIFIER_ZOOM - 1, MAGNIFIER_ZOOM - 1);
-  }, [cursor, info]);
+  }, [cursor, info, scale]);
 
   const colorAt = (point: Point | null) => {
     if (!point || !info || !pixels.current || point.x < 0 || point.y < 0 || point.x >= info.width || point.y >= info.height) return null;

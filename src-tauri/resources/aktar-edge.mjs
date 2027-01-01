@@ -1,4 +1,132 @@
-// Aktar Edge 1.0.1 (schema 1). MIT License. Source: https://github.com/getaktar/edge
+// Aktar Edge 1.1.0 (schema 1). MIT License. Source: https://github.com/getaktar/edge
+
+// src/env.ts
+var VERSION = "1.1.0";
+var APP = "aktar-edge";
+var FEATURES = ["stats", "events", "notify", "limits", "links", "feedback", "origins", "redirects"];
+var RESERVED = "_aktar/";
+var LIMITED_PREFIX = "aktar-limited/";
+function json(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers }
+  });
+}
+function error(status, message) {
+  return json({ error: message }, status);
+}
+function notFound() {
+  return new Response("Not found", {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+function now() {
+  return Math.floor(Date.now() / 1e3);
+}
+var UNFURLER = /bot\b|crawler|spider|slurp|facebookexternalhit|facebookcatalog|embedly|quora link preview|outbrain|pinterest|vkshare|w3c_validator|whatsapp|telegrambot|discordbot|slackbot|slack-imgproxy|twitterbot|linkedinbot|skypeuripreview|redditbot|applebot|bingpreview|google-pagerenderer|googleother|mastodon|iframely|headlesschrome/i;
+function isUnfurler(request) {
+  return UNFURLER.test(request.headers.get("user-agent") ?? "");
+}
+function isBot(request) {
+  const agent = request.headers.get("user-agent") ?? "";
+  return agent === "" || /^(curl|wget)\//i.test(agent) || UNFURLER.test(agent);
+}
+function keyFromPath(pathname) {
+  try {
+    const key = decodeURIComponent(pathname.replace(/^\/+/, ""));
+    if (key === "" || key.includes("\0")) return null;
+    return key;
+  } catch {
+    return null;
+  }
+}
+async function readJSON(request, maxBytes = 1e6) {
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (length > maxBytes) return null;
+  try {
+    const text = await request.text();
+    if (text.length > maxBytes) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+// src/cache.ts
+var MAX_SECONDS = 60;
+var MAX_BYTES = 8 * 1024 * 1024;
+var UNTIL = "x-aktar-until";
+var OWN = "x-aktar-cache-control";
+var ENCRYPTED = /(^|\/)e\/[0-9A-Za-z]{22}$/;
+var MARKUP = /^(text\/html|application\/xhtml\+xml|application\/json|[^;]*\+json)\s*(;|$)/i;
+function cacheURL(url, key) {
+  if (url.protocol !== "https:" || /(^|\.)workers\.dev$|^localhost$|^[\d.]+$|^\[/.test(url.hostname)) return null;
+  if (key.startsWith("tmp/") || key.startsWith(LIMITED_PREFIX) || key.includes(`/${LIMITED_PREFIX}`)) return null;
+  if (key.split("/").some((part) => part.startsWith(".")) || ENCRYPTED.test(key)) return null;
+  if (/\.(x?html?|json)$/i.test(key)) return null;
+  return `https://${url.host}/${RESERVED}cache/${key.split("/").map(encodeURIComponent).join("/")}`;
+}
+async function fromCache(address, request) {
+  const headers = new Headers();
+  for (const name of ["range", "if-none-match", "if-modified-since"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  if (headers.get("range")?.includes(",")) return null;
+  for (const name of ["if-range", "if-match", "if-unmodified-since"]) if (request.headers.has(name)) return null;
+  let hit;
+  try {
+    hit = await caches.default.match(new Request(address, { headers }));
+  } catch {
+    return null;
+  }
+  if (!hit) return null;
+  if (![200, 206, 304].includes(hit.status) || !(Number(hit.headers.get(UNTIL)) > Date.now())) {
+    await hit.body?.cancel();
+    return null;
+  }
+  const response = new Response(hit.body, hit);
+  const own = response.headers.get(OWN);
+  if (own) response.headers.set("cache-control", own);
+  else response.headers.delete("cache-control");
+  for (const name of [UNTIL, OWN, "cf-cache-status"]) response.headers.delete(name);
+  return response;
+}
+function cacheSeconds(status, headers) {
+  if (status !== 200) return 0;
+  const type = headers.get("content-type") ?? "";
+  if (MARKUP.test(type) || headers.has("set-cookie") || headers.has("vary") || headers.has("content-encoding")) return 0;
+  const length = headers.get("content-length");
+  if (length === null || !/^\d+$/.test(length) || Number(length) > MAX_BYTES) return 0;
+  const rules = new Map(
+    (headers.get("cache-control") ?? "").toLowerCase().split(",").map((part) => part.trim().split("=")).map(([name, value]) => [name.trim(), (value ?? "").trim().replace(/^"|"$/g, "")])
+  );
+  if (["no-store", "no-cache", "private"].some((name) => rules.has(name))) return 0;
+  const age = rules.get("s-maxage") ?? rules.get("max-age");
+  if (age !== void 0) return /^\d+$/.test(age) ? Math.min(MAX_SECONDS, Number(age)) : 0;
+  const expires = headers.get("expires");
+  if (expires !== null) {
+    const left = Math.floor((Date.parse(expires) - Date.now()) / 1e3);
+    return left > 0 ? Math.min(MAX_SECONDS, left) : 0;
+  }
+  return MAX_SECONDS;
+}
+async function intoCache(address, copy, seconds, readAt) {
+  copy.headers.set(OWN, copy.headers.get("cache-control") ?? "");
+  copy.headers.set(UNTIL, String(readAt + seconds * 1e3));
+  copy.headers.set("cache-control", `public, max-age=${seconds}`);
+  try {
+    await caches.default.put(address, copy);
+  } catch {
+    await copy.body?.cancel().catch(() => {
+    });
+  }
+}
+async function dropFromCache(url, keys) {
+  const addresses = keys.map((key) => cacheURL(url, key)).filter((address) => address !== null);
+  await Promise.all(addresses.map((address) => caches.default.delete(address).catch(() => false)));
+}
 
 // src/crypto.ts
 var encoder = new TextEncoder();
@@ -166,59 +294,6 @@ async function writeConfig(env, input) {
   if (statements.length > 0) await env.DB.batch(statements);
   clearConfigCache();
   return null;
-}
-
-// src/env.ts
-var VERSION = "1.0.1";
-var APP = "aktar-edge";
-var FEATURES = ["stats", "events", "notify", "limits", "links", "feedback", "origins", "redirects"];
-var RESERVED = "_aktar/";
-var LIMITED_PREFIX = "aktar-limited/";
-function json(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers }
-  });
-}
-function error(status, message) {
-  return json({ error: message }, status);
-}
-function notFound() {
-  return new Response("Not found", {
-    status: 404,
-    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
-  });
-}
-function now() {
-  return Math.floor(Date.now() / 1e3);
-}
-var UNFURLER = /bot\b|crawler|spider|slurp|facebookexternalhit|facebookcatalog|embedly|quora link preview|outbrain|pinterest|vkshare|w3c_validator|whatsapp|telegrambot|discordbot|slackbot|slack-imgproxy|twitterbot|linkedinbot|skypeuripreview|redditbot|applebot|bingpreview|google-pagerenderer|googleother|mastodon|iframely|headlesschrome/i;
-function isUnfurler(request) {
-  return UNFURLER.test(request.headers.get("user-agent") ?? "");
-}
-function isBot(request) {
-  const agent = request.headers.get("user-agent") ?? "";
-  return agent === "" || /^(curl|wget)\//i.test(agent) || UNFURLER.test(agent);
-}
-function keyFromPath(pathname) {
-  try {
-    const key = decodeURIComponent(pathname.replace(/^\/+/, ""));
-    if (key === "" || key.includes("\0")) return null;
-    return key;
-  } catch {
-    return null;
-  }
-}
-async function readJSON(request, maxBytes = 1e6) {
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > maxBytes) return null;
-  try {
-    const text = await request.text();
-    if (text.length > maxBytes) return null;
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
 }
 
 // src/stats.ts
@@ -494,24 +569,37 @@ async function remember(env, hash2, action) {
     env.DB.prepare(`DELETE FROM visitors WHERE at < ?`).bind(at - 2 * 86400)
   ]);
 }
+var commentsQuery = (env, page, limit) => env.DB.prepare(`SELECT id, name, body, at FROM comments WHERE page = ? ORDER BY id DESC LIMIT ?`).bind(page, limit);
+var reactionsQuery = (env, page) => env.DB.prepare(`SELECT emoji, count FROM reactions WHERE page = ?`).bind(page);
 async function listComments(env, page, limit = 200) {
-  const { results } = await env.DB.prepare(`SELECT id, name, body, at FROM comments WHERE page = ? ORDER BY id DESC LIMIT ?`).bind(page, limit).all();
+  const { results } = await commentsQuery(env, page, limit).all();
   return (results ?? []).reverse();
 }
 async function reactionCounts(env, page) {
-  const { results } = await env.DB.prepare(`SELECT emoji, count FROM reactions WHERE page = ?`).bind(page).all();
+  const { results } = await reactionsQuery(env, page).all();
+  return countsOf(results ?? []);
+}
+function countsOf(rows) {
   const out = {};
-  for (const row of results ?? []) if (row.count > 0) out[row.emoji] = row.count;
+  for (const row of rows) if (row.count > 0) out[row.emoji] = row.count;
   return out;
 }
 async function getFeedback(env, url) {
   const page = url.searchParams.get("page") ?? "";
-  const settings = page ? await pageSettings(env, page) : null;
+  if (!page) return error(404, "Comments are off for this page.");
+  const [pages, comments, reactions, meta] = await env.DB.batch([
+    env.DB.prepare(`SELECT * FROM pages WHERE page = ?`).bind(page),
+    commentsQuery(env, page, 200),
+    reactionsQuery(env, page),
+    env.DB.prepare(`SELECT k, v FROM meta`)
+  ]);
+  const settings = pages.results?.[0];
   if (!settings) return error(404, "Comments are off for this page.");
+  primeConfig(meta.results ?? []);
   const config = await readConfig(env);
   return json({
-    comments: settings.comments === 1 ? await listComments(env, page) : null,
-    reactions: settings.reactions === 1 ? await reactionCounts(env, page) : null,
+    comments: settings.comments === 1 ? (comments.results ?? []).reverse() : null,
+    reactions: settings.reactions === 1 ? countsOf(reactions.results ?? []) : null,
     emoji: EMOJI,
     turnstileSiteKey: settings.comments === 1 && config.hasTurnstileSecret ? config.turnstileSiteKey : null
   });
@@ -946,6 +1034,10 @@ function describe(row) {
   };
 }
 var cache2 = null;
+var FRESH_MS = 3e4;
+var USABLE_MS = 5 * 6e4;
+var RETRY_MS = 5e3;
+var refreshedAt = 0;
 function clearOriginCache() {
   cache2 = null;
 }
@@ -954,7 +1046,10 @@ function primeOrigins(rows) {
   return rows;
 }
 async function listOrigins(env) {
-  if (cache2 && Date.now() - cache2.at < 3e4) return cache2.rows;
+  if (cache2 && Date.now() - cache2.at < FRESH_MS) return cache2.rows;
+  return readOrigins(env);
+}
+async function readOrigins(env) {
   const { results } = await env.DB.prepare(`SELECT * FROM origins ORDER BY position`).all();
   return primeOrigins(results ?? []);
 }
@@ -1026,15 +1121,7 @@ async function fetchObject(env, key, request, method, options) {
   early?.catch(() => {
   });
   let used = false;
-  try {
-    let failure = null;
-    const list = options.ready.then(() => activeOrigins(env)).catch((cause) => {
-      if (!options.lastKnown || !known) throw cause;
-      failure = cause;
-      return withDefault(env, known.rows);
-    });
-    const [allowed, origins] = await Promise.all([options.allowed ?? true, list]);
-    if (!allowed) return null;
+  const firstOf = async (origins) => {
     for (const origin of origins) {
       const isGuess = !!guess && samePlace(origin, guess);
       const found = await (isGuess ? early : read(env, origin, key, request, method));
@@ -1043,6 +1130,32 @@ async function fetchObject(env, key, request, method, options) {
         return { ...found, origin: origin.id };
       }
     }
+    return null;
+  };
+  try {
+    let failure = null;
+    if (options.lastKnown && known && !options.allowed) {
+      const age = Date.now() - known.at;
+      if (age >= FRESH_MS && age < USABLE_MS) {
+        if (Date.now() - refreshedAt >= RETRY_MS) {
+          refreshedAt = Date.now();
+          options.lastKnown.waitUntil(options.ready.then(() => readOrigins(env)).then(() => {
+          }, () => {
+          }));
+        }
+        const found2 = await firstOf(withDefault(env, known.rows));
+        if (found2) return found2;
+      }
+    }
+    const list = options.ready.then(() => activeOrigins(env)).catch((cause) => {
+      if (!options.lastKnown || !known) throw cause;
+      failure = cause;
+      return withDefault(env, known.rows);
+    });
+    const [allowed, origins] = await Promise.all([options.allowed ?? true, list]);
+    if (!allowed) return null;
+    const found = await firstOf(origins);
+    if (found) return found;
     if (failure) throw failure;
     return null;
   } finally {
@@ -1359,6 +1472,7 @@ async function admin(env, request, url, route) {
         remove("comments", "page"),
         remove("reactions", "page")
       ]);
+      await dropFromCache(url, keys);
     }
     return json({ ok: true });
   }
@@ -1528,17 +1642,33 @@ async function handle(request, env, ctx, url) {
   if (!key || isNestedLimitedKey(key)) return notFound();
   if (isLimitedKey(key)) return limited(request, env, ctx, key);
   const ready2 = ensureSchema(env);
+  const counted = (status) => {
+    const hit = classify(key, request, isBot(request));
+    if (hit && status < 300) ctx.waitUntil(ready2.then(() => count(env, key, hit, country(request))).catch(() => {
+    }));
+  };
+  const cached = request.method === "GET" ? cacheURL(url, key) : null;
+  if (cached) {
+    ready2.catch(() => {
+    });
+    const hit = await fromCache(cached, request);
+    if (hit) {
+      counted(hit.status);
+      return hit;
+    }
+  }
+  const readAt = Date.now();
   const feedback = key.endsWith(".html") && request.method === "GET" ? ready2.then(() => Promise.all([pageSettings(env, key), readConfig(env)])).catch(() => "failed") : null;
-  const fetched = await fetchObject(env, key, request, request.method, { ready: ready2, lastKnown: true });
+  const fetched = await fetchObject(env, key, request, request.method, { ready: ready2, lastKnown: ctx });
   if (!fetched) {
     const target = await findRedirect(env, url.hostname, path);
     if (target) return Response.redirect(target.startsWith("/") ? url.origin + target : target, 301);
     return notFound();
   }
-  const hit = classify(key, request, isBot(request));
-  if (hit && fetched.status < 300) ctx.waitUntil(count(env, key, hit, country(request)).catch(() => {
-  }));
+  counted(fetched.status);
   let response = toResponse(fetched, request.method);
+  const seconds = cached ? cacheSeconds(fetched.status, response.headers) : 0;
+  if (cached && seconds > 0) ctx.waitUntil(intoCache(cached, response.clone(), seconds, readAt));
   if (feedback && fetched.status === 200 && (fetched.headers.get("content-type") ?? "").startsWith("text/html")) {
     const answer = await feedback;
     if (answer === "failed") {

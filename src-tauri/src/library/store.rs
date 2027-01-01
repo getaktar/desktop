@@ -581,10 +581,12 @@ impl LibraryStore {
 
     /// Undo of `set_starred`.
     pub fn restore_stars(&self, previous: &[(String, Option<i64>)], now: i64) -> Result<()> {
-        let connection = self.lock();
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
         for (upload_id, starred_at) in previous {
-            connection.execute("UPDATE uploads SET starred_at = ?2, star_updated_at = ?3 WHERE id = ?1", params![upload_id, starred_at, now])?;
+            transaction.execute("UPDATE uploads SET starred_at = ?2, star_updated_at = ?3 WHERE id = ?1", params![upload_id, starred_at, now])?;
         }
+        transaction.commit()?;
         Ok(())
     }
 

@@ -2,11 +2,12 @@
 //! a photo or clean its metadata -> hash it -> reuse an earlier upload of
 //! the same bytes, or generate the object key and upload (in one request,
 //! or in parts) -> resolve the link -> store history -> format output ->
-//! copy to clipboard -> notify. Runs up to `MAX_CONCURRENT` jobs at once.
+//! copy to clipboard -> notify. `may_start` says how many jobs run at once.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -34,7 +35,14 @@ use crate::t;
 use crate::thumbnails::ThumbnailMode;
 use crate::windows::AppWindow;
 
+/// Uploads at once.
 const MAX_CONCURRENT: usize = 3;
+/// Uploads at once while every one is a small file going to S3, where most
+/// of the time is spent waiting for answers.
+const MAX_SMALL_CONCURRENT: usize = 6;
+/// Files up to this size are hashed before they go: it takes no time worth
+/// saving. Bigger ones only when something depends on it (`HashAhead`).
+const HASH_FIRST_LIMIT: u64 = 8 * 1024 * 1024;
 /// How many times an upload to a name picked as free looks for another
 /// one when the provider says it was taken in the meantime.
 const MAX_NAME_RETRIES: usize = 5;
@@ -325,6 +333,8 @@ pub(crate) struct Job {
     /// what was decided (a blurred or masked copy, perhaps), and isn't
     /// looked at again on a retry or by the fallback.
     pub(crate) sensitive_checked: bool,
+    /// One file, there already, that goes up in one request.
+    small: bool,
 }
 
 /// An upload going to (or gone to) its destination's fallback.
@@ -342,6 +352,7 @@ impl Job {
     fn new(id: String, input: UploadInput, destination: DestinationConfig, state: JobState, sender: watch::Sender<JobState>) -> Self {
         Self {
             id,
+            small: is_small(&input),
             input,
             destination,
             state,
@@ -435,6 +446,7 @@ pub struct UploadManager {
     /// The multipart upload (`multipart::Session` ID) each job is sending,
     /// or left unfinished, by job ID.
     job_sessions: Mutex<HashMap<String, String>>,
+    key_claims: crate::key_claims::KeyClaims,
     /// Files waiting for their name ("Rename and upload").
     pending_names: Mutex<Vec<PendingName>>,
     /// Uploads to an "Ask for a Password" destination waiting for it.
@@ -1209,24 +1221,110 @@ pub fn dismiss(core: &SharedCore, job_id: &str) {
     core.notify(events::JOBS_CHANGED);
 }
 
+/// Whether an input is a file that's there already and small enough to go
+/// up in one request.
+fn is_small(input: &UploadInput) -> bool {
+    input.remote.is_none()
+        && input.make_gif.is_none()
+        && input.live_session.is_none()
+        && std::fs::metadata(&input.path).is_ok_and(|metadata| metadata.is_file() && metadata.len() <= SINGLE_UPLOAD_LIMIT)
+}
+
+/// What `may_start` goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Slot {
+    small: bool,
+    /// Not a watched folder's file.
+    by_hand: bool,
+    /// Goes to S3 as it is: a file that's converted first, or goes through
+    /// a script, takes memory and a processor core rather than time on the
+    /// network.
+    light: bool,
+}
+
+impl Slot {
+    fn of(job: &Job) -> Self {
+        let destination = &job.destination;
+        let converts = destination.image_processing().is_some()
+            || destination.video_processing.is_some()
+            || destination.audio_processing.is_some()
+            || destination.before_upload_script.is_some();
+        Self { small: job.small, by_hand: job.input.watched.is_none(), light: destination.kind() == crate::destinations::StorageKind::S3 && !converts }
+    }
+}
+
+/// Whether `next` starts now, next to `running`. Three uploads at once; up
+/// to six while all of them are small and go to S3; and one more for a
+/// small file uploaded by hand while three big ones are going, so a
+/// screenshot never waits for a video. `passed`: an upload ahead of `next`
+/// is waiting for a slot, which small files must not keep taking from it.
+/// The same rules as the Mac app's (`UploadSlots`).
+fn may_start(running: &[Slot], next: Slot, passed: bool) -> bool {
+    let count = running.len();
+    if count < MAX_CONCURRENT {
+        return true;
+    }
+    if running.iter().all(|slot| slot.small && slot.light) {
+        return !passed && count < MAX_SMALL_CONCURRENT && next.small && next.light;
+    }
+    count == MAX_CONCURRENT && running.iter().all(|slot| !slot.small) && next.small && next.by_hand
+}
+
+/// Whether two uploads could go to the same key, or one could reuse the
+/// other's link: then they don't run side by side in the slots beyond
+/// `MAX_CONCURRENT`, and the later one finds what the first one left.
+fn may_share_key(one: &Job, other: &Job) -> bool {
+    if one.input.path == other.input.path {
+        return true;
+    }
+    if one.destination.bucket != other.destination.bucket {
+        return false;
+    }
+    // A converted photo's extension changes, so only the names count.
+    let stem = |name: &str| crate::util::split_extension(name).0.to_lowercase();
+    let exact = |job: &Job| job.input.object_key.as_deref().or(job.input.folder_key.as_deref()).map(stem);
+    let own_key = |job: &Job| {
+        let template = &job.destination.object_path_template;
+        ["{uuid}", "{random}", "{short}"].iter().any(|token| template.contains(token)) || output::uses_hashes(template)
+    };
+    match (exact(one), exact(other)) {
+        (Some(one), Some(other)) => one == other,
+        (None, None) => {
+            let named = |job: &Job| job.destination.object_path_template.contains("{filename}").then(|| stem(&job.display_name()));
+            !own_key(one) && !own_key(other) && (named(one).is_none() || named(one) == named(other))
+        }
+        (Some(_), None) => !own_key(other),
+        (None, Some(_)) => !own_key(one),
+    }
+}
+
 fn drain(core: &SharedCore) {
     {
         let mut jobs = core.uploads.jobs.lock().unwrap();
-        let mut active = jobs.iter().filter(|job| matches!(job.state, JobState::Uploading { .. } | JobState::Converting { .. })).count();
+        let mut running: Vec<usize> = (0..jobs.len()).filter(|&index| matches!(jobs[index].state, JobState::Uploading { .. } | JobState::Converting { .. })).collect();
+        let mut slots: Vec<Slot> = running.iter().map(|&index| Slot::of(&jobs[index])).collect();
+        let mut passed = false;
         // The user's own uploads first, then watched folders' files: a drop
         // of thousands into a watched folder never holds up a pasted
         // screenshot.
         let mut order: Vec<usize> = (0..jobs.len()).filter(|&index| jobs[index].input.watched.is_none()).collect();
         order.extend((0..jobs.len()).filter(|&index| jobs[index].input.watched.is_some()));
         for index in order {
-            let job = &mut jobs[index];
-            if active >= MAX_CONCURRENT {
+            if running.len() >= MAX_SMALL_CONCURRENT || (passed && running.len() > MAX_CONCURRENT) {
                 break;
             }
-            if job.state != JobState::Waiting {
+            if jobs[index].state != JobState::Waiting {
                 continue;
             }
-            active += 1;
+            let slot = Slot::of(&jobs[index]);
+            let is_extra = running.len() >= MAX_CONCURRENT;
+            if !may_start(&slots, slot, passed) || (is_extra && running.iter().any(|&other| may_share_key(&jobs[other], &jobs[index]))) {
+                passed = true;
+                continue;
+            }
+            running.push(index);
+            slots.push(slot);
+            let job = &mut jobs[index];
             job.state = JobState::Uploading { progress: 0.0, resuming: false };
             job.sender.send_replace(job.state.clone());
             job.first_attempt_at.get_or_insert_with(crate::util::now_millis);
@@ -1761,9 +1859,29 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         .as_ref()
         .and_then(|source| source.sha256.clone())
         .filter(|_| original_bytes && !destination.object_path_template.contains("{md5}"));
+    let source = (!zipped && encryption.is_none()).then(|| SourceFile::of(&input.path)).flatten();
+    let hashed_key = generated_key && pinned_key.is_none() && output::uses_hashes(&destination.object_path_template);
+    let mut hash_ahead = None;
     let hashes = if let Some(sha256) = known {
         Some(ContentHashes { md5: String::new(), sha256 })
-    } else if reuse_links || (generated_key && pinned_key.is_none() && output::uses_hashes(&destination.object_path_template)) {
+    } else if reuse_links
+        && !hash_goes_first(
+            file_size,
+            // Without keys (a custom uploader) nothing can be asked about
+            // an earlier file, so the history alone decides.
+            hashed_key || input.watched.is_some() || input.replacing.is_some() || !has_keys,
+            || generated_key && input.group.is_none() && core.history.may_have_content(&destination.id, file_size),
+            || {
+                let candidate = Candidate { destination_id: &destination.id, bucket: &destination.bucket, file_size, source: source.as_ref(), sha256: None };
+                parts.is_some() && core.upload_sessions.needs_hash(&candidate)
+            },
+        )
+    {
+        // Nothing here waits for it: it's worked out while the file goes
+        // up, for the next time the same file is uploaded.
+        hash_ahead = Some(HashAhead::start(core, job_id, &path));
+        None
+    } else if reuse_links || hashed_key {
         let hashed = path.clone();
         let md5 = destination.object_path_template.contains("{md5}");
         let hashes = tauri::async_runtime::spawn_blocking(move || crate::util::content_hashes(&hashed, md5))
@@ -1826,7 +1944,6 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
 
     // A big file continues an upload of it left unfinished, under its key.
     // Never an encrypted one: its bytes are new every time.
-    let source = (!zipped && encryption.is_none()).then(|| SourceFile::of(&input.path)).flatten();
     let key_basis = generated_key.then(|| key_basis_for(input, destination, &filename));
     let mut resumed = None;
     // A recording's session: it was made for this key basis and "Delete
@@ -1903,13 +2020,16 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
     if has_keys {
         crate::bucket::check_not_sync(&object_key).map_err(Failure::refused)?;
     }
+    // Until this upload ends, no other one picks its key as a free name.
+    let claims = core.uploads.key_claims.of(job_id, destination);
+    let is_own = has_keys && claims.claim(&object_key);
     // A converted photo going to a name picked in the bucket browser must
     // not land on another file that has its new name.
     if let (Some(original), true, None, true) = (&input.object_key, new_extension.is_some(), &resumed, has_keys) {
-        if *original != object_key && provider.object_exists(&object_key).await.unwrap_or(false) {
+        if *original != object_key && (!is_own || provider.object_exists(&object_key).await.unwrap_or(false)) {
             let (folder, name) = object_key.rsplit_once('/').map_or(("", object_key.as_str()), |(folder, name)| (folder, name));
             let folder = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-            object_key = crate::bucket::available_key(&provider, name, &folder, &[]).await.map_err(|error| error.to_string())?;
+            object_key = crate::bucket::available_key_where(&provider, name, &folder, |key| claims.claim(key)).await.map_err(|error| error.to_string())?;
         }
     }
     let content_type = match encryption {
@@ -1929,6 +2049,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
         file_size,
         source: source.clone(),
         sha256: hashes.as_ref().map(|hashes| hashes.sha256.clone()),
+        hash_ahead: hash_ahead.as_ref().map(|hash| hash.found.clone()),
         key_basis: key_basis.clone(),
         progress: progress.clone(),
         live: resumed.as_ref().is_some_and(|session| Some(&session.id) == live.as_ref().map(|live| &live.id)),
@@ -1966,7 +2087,7 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                         taken.push(key.clone());
                         let (folder, _) = crate::bucket::split_key(&key);
                         let name = crate::bucket::split_key(&object_key).1;
-                        key = crate::bucket::available_key(&provider, name, folder, &taken).await?;
+                        key = crate::bucket::available_key_where(&provider, name, folder, |key| !taken.iter().any(|taken| taken == key) && claims.claim(key)).await?;
                     }
                     // A custom uploader's link comes from its answer, as do
                     // links that aren't made from the key (Nextcloud's
@@ -2054,6 +2175,10 @@ async fn run(core: &SharedCore, job_id: &str, input: &UploadInput, destination: 
                     (Some(_), Some(early)) if early.object_key == object_key => link,
                     (Some(page), _) => page.link.clone(),
                     (None, _) => link,
+                };
+                let content_hash = match hash_ahead.take() {
+                    Some(hash) => hash.finish().await,
+                    None => content_hash,
                 };
                 return Ok(Outcome {
                     input: input.clone(),
@@ -2251,6 +2376,8 @@ struct Sending<'a> {
     file_size: u64,
     source: Option<SourceFile>,
     sha256: Option<String>,
+    /// Where the hash will be, when it's worked out meanwhile.
+    hash_ahead: Option<Arc<OnceLock<String>>>,
     key_basis: Option<String>,
     progress: Arc<Progress>,
     /// It continues a screen recording's parts, whatever its size.
@@ -2295,6 +2422,10 @@ impl Sending<'_> {
             }
         };
         self.core.uploads.job_sessions.lock().unwrap().insert(self.job_id.to_string(), session.id.clone());
+        // Whichever comes second, this or the hash, puts it in the session.
+        if let Some(sha256) = self.hash_ahead.as_ref().and_then(|found| found.get()) {
+            self.core.upload_sessions.set_sha256(&session.id, sha256);
+        }
         if resuming {
             set_resuming(self.core, self.job_id);
         }
@@ -2378,6 +2509,97 @@ impl ShortKeyTarget for ShortUpload<'_> {
             Err(StorageError::AlreadyExists) if self.is_own_earlier_write(key).await => Ok(()),
             other => other,
         }
+    }
+}
+
+/// Whether a file's hash is waited for before it's sent. `needed`: its key,
+/// a watched folder or a replace goes by it. `may_be_uploaded`: an earlier
+/// upload could have the same contents. `may_continue`: so could an open
+/// multipart upload.
+fn hash_goes_first(file_size: u64, needed: bool, may_be_uploaded: impl FnOnce() -> bool, may_continue: impl FnOnce() -> bool) -> bool {
+    file_size <= HASH_FIRST_LIMIT || needed || may_be_uploaded() || (file_size > SINGLE_UPLOAD_LIMIT && may_continue())
+}
+
+/// A file as it is on disk, to tell whether it changed while it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: std::time::SystemTime,
+    /// Another file put in its place has another one.
+    created: Option<std::time::SystemTime>,
+    /// Device, inode and change time.
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        size: metadata.len(),
+        modified: metadata.modified().ok()?,
+        created: metadata.created().ok(),
+        #[cfg(unix)]
+        identity: (metadata.dev(), metadata.ino(), metadata.ctime(), metadata.ctime_nsec()),
+    })
+}
+
+/// The hash of a file worked out while it goes up. Dropped (the upload
+/// failed or was cancelled), it stops reading.
+struct HashAhead {
+    path: PathBuf,
+    /// The file before anything of it was read.
+    stamp: Option<FileStamp>,
+    /// The SHA-256, once it's known.
+    found: Arc<OnceLock<String>>,
+    stop: Arc<AtomicBool>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl HashAhead {
+    /// Starts hashing for `job_id`, whose multipart upload (if it has one)
+    /// gets the hash too, to be recognized by after a restart.
+    fn start(core: &SharedCore, job_id: &str, path: &Path) -> Self {
+        let (core, job_id) = (core.clone(), job_id.to_string());
+        Self::start_then(path, move |sha256| {
+            let session = core.uploads.job_sessions.lock().unwrap().get(&job_id).cloned();
+            if let Some(session) = session {
+                core.upload_sessions.set_sha256(&session, sha256);
+            }
+        })
+    }
+
+    fn start_then(path: &Path, then: impl FnOnce(&str) + Send + 'static) -> Self {
+        let mut hash = Self { path: path.to_path_buf(), stamp: file_stamp(path), found: Arc::default(), stop: Arc::default(), task: None };
+        let (path, stamp, found, stop) = (hash.path.clone(), hash.stamp, hash.found.clone(), hash.stop.clone());
+        hash.task = Some(tauri::async_runtime::spawn_blocking(move || match crate::util::content_hashes_until(&path, false, &stop) {
+            Ok(hashes) if stamp.is_some() && file_stamp(&path) == stamp => {
+                let _ = found.set(hashes.sha256.clone());
+                then(&hashes.sha256);
+            }
+            Ok(_) => {}
+            Err(error) if stop.load(Ordering::Relaxed) => drop(error),
+            Err(error) => log::info!("Could not hash {}: {error}", path.display()),
+        }));
+        hash
+    }
+
+    /// The hash once the file is up, or None when it couldn't be read or
+    /// isn't the file that was there at the start: a wrong hash would hand
+    /// out this link for another file.
+    async fn finish(mut self) -> Option<String> {
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+        let sha256 = self.found.get().cloned()?;
+        (file_stamp(&self.path) == self.stamp).then_some(sha256)
+    }
+}
+
+impl Drop for HashAhead {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -2565,7 +2787,7 @@ fn report_progress(core: &SharedCore, job_id: &str, fraction: f64) {
         job.state = JobState::Uploading { progress: fraction, resuming };
         job.sender.send_replace(job.state.clone());
     }
-    core.notify(events::JOBS_CHANGED);
+    core.tell_progress();
 }
 
 /// "Converting..." with a percentage while a video is re-encoded, and back
@@ -2587,7 +2809,7 @@ fn set_converting(core: &SharedCore, job_id: &str, progress: Option<f64>, gif: b
         };
         job.sender.send_replace(job.state.clone());
     }
-    core.notify(events::JOBS_CHANGED);
+    core.tell_progress();
 }
 
 fn set_state(core: &SharedCore, job_id: &str, state: JobState) {
@@ -3764,6 +3986,131 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(missing_public_address(&folder), None);
+    }
+
+    #[test]
+    fn small_files_get_more_slots() {
+        let photo = Slot { small: true, by_hand: true, light: true };
+        let watched = Slot { by_hand: false, ..photo };
+        let video = Slot { small: false, ..photo };
+        // On WebDAV, or converted first.
+        let elsewhere = Slot { light: false, ..photo };
+        // Three of anything.
+        for running in [vec![], vec![video], vec![video, video]] {
+            assert!(may_start(&running, video, false));
+            assert!(may_start(&running, watched, false));
+        }
+        assert!(!may_start(&[video; 3], video, false));
+        // One small file by hand goes past three big ones, on any storage.
+        assert!(may_start(&[video; 3], photo, true));
+        assert!(may_start(&[video; 3], elsewhere, true));
+        assert!(!may_start(&[video; 3], watched, false));
+        assert!(!may_start(&[video, video, video, photo], photo, false));
+        // One of the three is small: it's done soon.
+        assert!(!may_start(&[video, video, photo], photo, false));
+        assert!(!may_start(&[video, video, photo], video, false));
+        // Up to six while all are small and go to S3 as they are.
+        for count in 3..6 {
+            let running = vec![photo; count];
+            assert!(may_start(&running, photo, false));
+            assert!(may_start(&running, watched, false));
+            assert!(!may_start(&running, elsewhere, false));
+            assert!(!may_start(&running, video, false));
+            // Never past one that's waiting for a slot.
+            assert!(!may_start(&running, photo, true));
+        }
+        assert!(!may_start(&[photo; 6], photo, false));
+        assert!(!may_start(&[photo, photo, elsewhere], photo, false));
+    }
+
+    #[test]
+    fn converted_files_take_no_extra_slot() {
+        let small = |change: fn(&mut DestinationConfig)| {
+            let mut to = destination("D", "https://f.example.com", "https://s3.example.com");
+            change(&mut to);
+            Slot::of(&Job::new("1".into(), UploadInput::from_path(PathBuf::from("/a/x.png")), to, JobState::Waiting, watch::channel(JobState::Waiting).0)).light
+        };
+        assert!(small(|_| {}));
+        assert!(!small(|to| to.before_upload_script = Some("s".into())));
+        assert!(!small(|to| to.video_processing = Some(Default::default())));
+        assert!(!small(|to| to.audio_processing = Some(Default::default())));
+    }
+
+    #[test]
+    fn uploads_that_could_meet_at_a_key_do_not_share_the_extra_slots() {
+        let job = |template: &str, path: &str| {
+            let destination = DestinationConfig { object_path_template: template.into(), ..destination("D", "https://f.example.com", "https://s3.example.com") };
+            Job::new(path.into(), UploadInput::from_path(PathBuf::from(path)), destination, JobState::Waiting, watch::channel(JobState::Waiting).0)
+        };
+        let named = "{year}/{filename}.{ext}";
+        assert!(may_share_key(&job(named, "/a/x.png"), &job(named, "/b/X.jpg")));
+        assert!(!may_share_key(&job(named, "/a/x.png"), &job(named, "/a/y.png")));
+        // A fixed name, or one a second long.
+        assert!(may_share_key(&job("latest.{ext}", "/a/x.png"), &job("latest.{ext}", "/a/y.png")));
+        assert!(may_share_key(&job("{date}/{time}.{ext}", "/a/x.png"), &job("{date}/{time}.{ext}", "/a/y.png")));
+        // A code of its own each, but the same file reuses its link.
+        assert!(!may_share_key(&job("{short}.{ext}", "/a/x.png"), &job("{short}.{ext}", "/b/x.png")));
+        assert!(may_share_key(&job("{short}.{ext}", "/a/x.png"), &job("{short}.{ext}", "/a/x.png")));
+        // Exact keys.
+        let exact = |key: &str, path: &str| {
+            let mut job = job("{short}.{ext}", path);
+            job.input.object_key = Some(key.into());
+            job
+        };
+        assert!(may_share_key(&exact("k/a.png", "/a/1"), &exact("k/a.png", "/a/2")));
+        assert!(!may_share_key(&exact("k/a.png", "/a/1"), &exact("k/b.png", "/a/2")));
+        assert!(may_share_key(&exact("k/a.png", "/a/1"), &job(named, "/a/2.png")));
+        assert!(!may_share_key(&exact("k/a.png", "/a/1"), &job("{uuid}", "/a/2.png")));
+        // Another bucket.
+        let mut elsewhere = job(named, "/b/x.png");
+        elsewhere.destination.bucket = "other".into();
+        assert!(!may_share_key(&job(named, "/a/x.png"), &elsewhere));
+    }
+
+    #[test]
+    fn hashes_first_only_when_something_waits_for_it() {
+        const BIG: u64 = SINGLE_UPLOAD_LIMIT + 1;
+        let first = |size, needed, uploaded, continued| hash_goes_first(size, needed, || uploaded, || continued);
+        assert!(!first(BIG, false, false, false));
+        assert!(first(BIG, true, false, false));
+        assert!(first(BIG, false, true, false));
+        assert!(first(BIG, false, false, true));
+        // Never in parts, so there's nothing to continue.
+        assert!(!first(HASH_FIRST_LIMIT + 1, false, false, true));
+        assert!(first(HASH_FIRST_LIMIT, false, false, false));
+    }
+
+    #[tokio::test]
+    async fn a_hash_worked_out_meanwhile_is_of_the_file_that_went_up() {
+        let folder = std::env::temp_dir().join(format!("aktar-hash-ahead-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("a.bin");
+        std::fs::write(&path, b"hello").unwrap();
+        let told = Arc::new(Mutex::new(None));
+        let heard = told.clone();
+        let hash = HashAhead::start_then(&path, move |sha256| *heard.lock().unwrap() = Some(sha256.to_string()));
+        let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        assert_eq!(hash.finish().await.as_deref(), Some(expected));
+        assert_eq!(told.lock().unwrap().as_deref(), Some(expected));
+
+        // Changed while it went up, after it was hashed.
+        let mut hash = HashAhead::start_then(&path, |_| {});
+        hash.task.take().unwrap().await.unwrap();
+        assert!(hash.found.get().is_some());
+        std::fs::write(&path, b"other bytes").unwrap();
+        assert_eq!(hash.finish().await, None);
+
+        // Changed before it was read to the end: a hash of neither file.
+        let mut hash = HashAhead::start_then(&path, |_| {});
+        hash.stamp = hash.stamp.map(|stamp| FileStamp { modified: std::time::SystemTime::UNIX_EPOCH, ..stamp });
+        assert_eq!(hash.finish().await, None);
+
+        // Gone, or given up.
+        let hash = HashAhead::start_then(&folder.join("missing"), |_| {});
+        assert_eq!(hash.finish().await, None);
+        let stopped = AtomicBool::new(true);
+        assert!(crate::util::content_hashes_until(&path, false, &stopped).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

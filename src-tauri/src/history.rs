@@ -343,6 +343,9 @@ pub struct History {
     /// the same database.
     connection: Arc<Mutex<Connection>>,
     pub thumbnails: LocalStore,
+    /// One for as long as the app runs: it remembers when the local changes
+    /// were last collected.
+    sync: crate::sync::store::SyncStore,
 }
 
 macro_rules! columns {
@@ -383,7 +386,12 @@ impl History {
         // The ledger writes from other threads; wait for it rather than fail.
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         prepare(&connection)?;
-        Ok(Self { connection: Arc::new(Mutex::new(connection)), thumbnails })
+        Ok(Self::on(Arc::new(Mutex::new(connection)), thumbnails))
+    }
+
+    /// A history on a database that's set up (`prepare`).
+    fn on(connection: Arc<Mutex<Connection>>, thumbnails: LocalStore) -> Self {
+        Self { sync: crate::sync::store::SyncStore::new(connection.clone()), connection, thumbnails }
     }
 
     /// The short links of uploads, in this database.
@@ -468,7 +476,7 @@ impl History {
 
     /// History sync's tables, in this database.
     pub fn sync_store(&self) -> crate::sync::store::SyncStore {
-        crate::sync::store::SyncStore::new(self.connection.clone())
+        self.sync.clone()
     }
 
     /// How many records there are, the trash included.
@@ -479,7 +487,7 @@ impl History {
     /// A history on a database the tests set up.
     #[cfg(test)]
     pub(crate) fn for_tests(connection: Arc<Mutex<Connection>>) -> History {
-        History { connection, thumbnails: LocalStore::open(std::env::temp_dir().join(format!("aktar-history-test-{}", crate::util::new_id())), None) }
+        History::on(connection, LocalStore::open(std::env::temp_dir().join(format!("aktar-history-test-{}", crate::util::new_id())), None))
     }
 
     /// The text found in images, in this database.
@@ -674,6 +682,21 @@ impl History {
             .query_map(params![destination_id, content_hash], |row| self.record_from_row(row))
             .map(|rows| rows.filter_map(Result::ok).collect())
             .unwrap_or_default()
+    }
+
+    /// Whether `with_content` could find an upload of a file this big in
+    /// `destination_id`, for telling before the file is hashed: the same
+    /// bytes are the same size. One whose size isn't known could be any.
+    pub fn may_have_content(&self, destination_id: &str, byte_size: u64) -> bool {
+        self.connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM uploads WHERE destination_id = ?1 AND content_hash IS NOT NULL AND trashed_at IS NULL AND (byte_size = ?2 OR byte_size <= 0))",
+                params![destination_id, byte_size as i64],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(true)
     }
 
     /// Whether a record of the object at `object_key` in `destination_id`
@@ -1502,7 +1525,7 @@ mod tests {
         }
 
         let thumbnails = LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None);
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails };
+        let history = History::on(Arc::new(Mutex::new(connection)), thumbnails);
         let old = history.get("A").unwrap();
         assert_eq!(old.local_filename, "a.png");
         assert_eq!(old.expires_at, None);
@@ -1518,7 +1541,7 @@ mod tests {
     fn removing_a_record_removes_its_memberships_and_text() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1559,7 +1582,7 @@ mod tests {
     fn keeps_an_uploads_download_limit() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1588,7 +1611,7 @@ mod tests {
     fn app_mode_expiry_survives_clear_expiry() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let new = |key: &'static str| NewRecord {
             local_filename: "a.png",
@@ -1623,7 +1646,7 @@ mod tests {
     fn a_moved_destinations_uploads_keep_their_keys_and_links() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let source = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1657,7 +1680,7 @@ mod tests {
         assert_eq!(share_url("https://cdn.example.com/e/X", "e/X", "e/X.html", Some("KEY")), "https://cdn.example.com/e/X.html#k=KEY");
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let new = |key: &'static str, page: Option<&'static str>, encryption: Option<(&'static str, Option<&'static str>)>| NewRecord {
             local_filename: "a.png",
@@ -1776,7 +1799,7 @@ mod tests {
     fn hides_uploads_in_the_trash() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1829,7 +1852,7 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
         assert!(has_column(&connection, "uploads", "replaced_at").unwrap());
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1870,7 +1893,7 @@ mod tests {
     fn tracks_expiring_uploads() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1915,7 +1938,7 @@ mod tests {
     fn clears_expiry_when_the_rules_go() {
         let connection = Connection::open_in_memory().unwrap();
         prepare(&connection).unwrap();
-        let history = History { connection: Arc::new(Mutex::new(connection)), thumbnails: LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None) };
+        let history = History::on(Arc::new(Mutex::new(connection)), LocalStore::open(std::env::temp_dir().join("aktar-history-test"), None));
         let destination = destination();
         let record = history.insert(NewRecord {
             local_filename: "a.png",
@@ -1936,6 +1959,15 @@ mod tests {
         assert_eq!(history.with_content(&destination.id, "abc").len(), 1);
         assert!(history.with_content("other", "abc").is_empty());
         assert!(history.with_content(&destination.id, "abd").is_empty());
+        // Before hashing: only a file of the same size (5 bytes) can be it.
+        assert!(history.may_have_content(&destination.id, 5));
+        assert!(!history.may_have_content(&destination.id, 6));
+        assert!(!history.may_have_content("other", 5));
+        // A record that doesn't know its size could be any file.
+        history.connection.lock().unwrap().execute("UPDATE uploads SET byte_size = 0", []).unwrap();
+        assert!(history.may_have_content(&destination.id, 6));
+        history.connection.lock().unwrap().execute("UPDATE uploads SET content_hash = NULL", []).unwrap();
+        assert!(!history.may_have_content(&destination.id, 6));
         history.clear_expiry("other");
         assert!(history.get(&record.id).unwrap().expires_at.is_some());
         history.clear_expiry(&destination.id);

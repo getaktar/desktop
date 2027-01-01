@@ -103,6 +103,8 @@ pub struct Core {
     pub edge_cleanups: crate::edge::cleanups::CleanupStore,
     history_told: crate::util::Throttle,
     library_told: crate::util::Throttle,
+    jobs_told: crate::util::Throttle,
+    progress_told: crate::util::Throttle,
 }
 
 pub type SharedCore = Arc<Core>;
@@ -154,6 +156,8 @@ impl Core {
             edge_cleanups: crate::edge::cleanups::CleanupStore::load(&local_data_dir),
             history_told: Default::default(),
             library_told: Default::default(),
+            jobs_told: Default::default(),
+            progress_told: Default::default(),
         }))
     }
 
@@ -161,15 +165,27 @@ impl Core {
         let _ = self.app.emit(event, payload);
     }
 
-    /// Tells the windows about a change. They load the whole history again
-    /// on the two events a batch of uploads would send by the hundred, so
-    /// those go out a few times a second at most (`Throttle`).
+    /// Tells the windows about a change. They load the whole history (or
+    /// every job) again on the events a batch of uploads would send by the
+    /// hundred, so those go out a few times a second at most (`Throttle`).
     pub fn tell(&self, event: &str) {
         let throttle = match event {
             events::HISTORY_CHANGED => &self.history_told,
             crate::library::events::LIBRARY_CHANGED => &self.library_told,
+            events::JOBS_CHANGED => &self.jobs_told,
             _ => return self.emit(event, ()),
         };
+        self.tell_through(throttle, event);
+    }
+
+    /// An upload got a little further. Paced apart from the other changes
+    /// to the jobs, so one that starts or finishes right after a step of
+    /// progress shows at once.
+    pub fn tell_progress(&self) {
+        self.tell_through(&self.progress_told, events::JOBS_CHANGED);
+    }
+
+    fn tell_through(&self, throttle: &crate::util::Throttle, event: &str) {
         let (app, event) = (self.app.clone(), event.to_string());
         throttle.run(move || {
             let _ = app.emit(&event, ());
