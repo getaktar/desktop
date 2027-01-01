@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.2] - 2027-01-01
+
 ### Changed
 
 - Small files don't wait for big ones: while three large uploads are going, a
